@@ -81,14 +81,23 @@ def time_limit(seconds: float):
         signal.signal(signal.SIGALRM, previous)
 
 
-def init(columns: dict, trac: dict[str, set[str]]) -> None:
-    """Etat d'un process : dictionnaire {schema: {table: {colonne: type}}} et TRAC_DATA."""
-    sys.setrecursionlimit(5000)  # les CTE tres imbriquees depassent la limite par defaut
+def owners_index(columns: dict) -> dict[str, list[str]]:
+    """{table: [schemas qui la portent]}, pour resoudre une cible donnee sans schema."""
     owners: dict[str, list[str]] = {}
     for owner, tables in columns.items():
         for table in tables:
             owners.setdefault(table, []).append(owner)
-    _state.update(schema=ensure_schema(columns, dialect="oracle"), owners=owners, trac=trac)
+    return owners
+
+
+def init(columns: dict, trac: dict[str, set[str]]) -> None:
+    """Etat d'un process : dictionnaire {schema: {table: {colonne: type}}} et TRAC_DATA."""
+    sys.setrecursionlimit(5000)  # les CTE tres imbriquees depassent la limite par defaut
+    _state.update(
+        schema=ensure_schema(columns, dialect="oracle"),
+        owners=owners_index(columns),
+        trac=trac,
+    )
 
 
 def target_of(cible: str | None) -> str:
@@ -117,9 +126,66 @@ def short_error(err: Exception) -> str:
 
 
 def odd_templates(sql: str) -> list[str]:
-    """Formes de `#` que le masquage ne reconnait pas : hors `#MOT#`, `NUM#`, chaines."""
+    """Formes que le masquage ne reconnait pas : `#` hors `#MOT#`/`NUM#`, et les variables de
+    substitution `&var` / `&&var` (elles cassent le parsing sans etre des templates)."""
     text = re.sub(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", " ", mask_templates(sql), flags=re.S)
-    return sorted({m[0].lower() for m in re.finditer(r"(?<![\w$])#[^\s,;()=]{0,30}", text)})[:5]
+    found = re.finditer(r"(?<![\w$])#[^\s,;()=]{0,30}|&{1,2}\w+", text)
+    return sorted({m[0].lower() for m in found})[:5]
+
+
+# Premier mot significatif du SQL : dit le type d'instruction sans rien parser.
+STATEMENTS = {
+    "select": re.compile(r"^\s*(WITH|SELECT)\b", re.I),
+    "insert": re.compile(r"^\s*INSERT\b", re.I),
+    "merge": re.compile(r"^\s*MERGE\b", re.I),
+    "update": re.compile(r"^\s*UPDATE\b", re.I),
+    "delete": re.compile(r"^\s*DELETE\b", re.I),
+    "create": re.compile(r"^\s*CREATE\b", re.I),
+    "truncate": re.compile(r"^\s*TRUNCATE\b", re.I),
+}
+
+
+def statement_kind(sql: str) -> str:
+    return next((k for k, rx in STATEMENTS.items() if rx.search(sql)), "autre")
+
+
+def preflight(ops: list[tuple], columns: dict) -> str:
+    """Les trois faits que le corpus donne sans analyse : forme de la cible declaree, type
+    d'instruction, formes non reconnues. Imprime avant l'analyse, donc disponible meme si
+    elle echoue ensuite."""
+    owners = owners_index(columns)
+    kinds: Counter = Counter()
+    cibles: Counter = Counter()
+    formes: Counter = Counter()
+    ambigues = []
+    for op in ops:
+        cible, sql = (op[4] or "").strip().upper(), op[5] or ""
+        kinds[statement_kind(sql)] += 1
+        formes.update(odd_templates(sql))
+        if not cible:
+            cibles["absente"] += 1
+        elif "." in cible:
+            cibles["qualifiee"] += 1
+        else:
+            candidats = [o for o in owners.get(cible, []) if o.endswith("TRG")] or owners.get(
+                cible, []
+            )
+            if len(candidats) == 1:
+                cibles["resolue par le dictionnaire"] += 1
+            elif candidats:
+                cibles["ambigue (plusieurs schemas)"] += 1
+                ambigues.append(f"{op_id(op)} -> {cible} dans {', '.join(candidats)}")
+            else:
+                cibles["hors dictionnaire"] += 1
+    n = len(ops) or 1
+    lines = [f"Pre-vol sur {len(ops)} operations", "", "Table cible declaree (M_OPERATION) :"]
+    lines += [f"  {k:30} {v:6}  {v / n:4.0%}" for k, v in cibles.most_common()]
+    lines += [f"    ex. {x}" for x in ambigues[:5]]
+    lines += ["", "Type d'instruction :"]
+    lines += [f"  {k:30} {v:6}  {v / n:4.0%}" for k, v in kinds.most_common()]
+    lines += ["", "Formes non reconnues par le masquage (#..., &var) :"]
+    lines += [f"  {v:4} x {k}" for k, v in formes.most_common(10)] or ["  aucune"]
+    return "\n".join(lines)
 
 
 def error_context(err: Exception) -> str | None:
@@ -246,8 +312,13 @@ def summarize(rows: list[dict]) -> str:
         if message in example:
             lines.append(f"         ex. {example[message]}")
     odd = Counter(t for r in rows for t in r.get("templates", ()))
-    lines += ["", "Formes de # non reconnues par le masquage (operations concernees) :"]
-    lines += [f"  {v:4} x {k}" for k, v in odd.most_common(10)]
+    lines += ["", "Formes non reconnues par le masquage (operations concernees) :"]
+    lines += [f"  {v:4} x {k}" for k, v in odd.most_common(10)] or ["  aucune"]
+    # Les formes non reconnues expliquent-elles les echecs ? Reponse chiffree, pas une intuition.
+    with_form = sum(1 for r in failed if r.get("templates"))
+    lines.append(
+        f"  erreurs d'analyse portant une forme non reconnue : {with_form}/{len(failed) or 1}"
+    )
     unknown = Counter(t for r in ok for t in r["inconnues"])
     lines += ["", "Tables lues absentes du dictionnaire :"]
     lines += [f"  {v:4} x {k}" for k, v in unknown.most_common(10)]
@@ -260,6 +331,63 @@ def summarize(rows: list[dict]) -> str:
         :10
     ]
     return "\n".join(lines)
+
+
+def dump_failures(rows: list[dict], ops: list[tuple], limit: int = 12) -> int:
+    """Un fichier SQL par mode d'echec distinct, dans failures/ : de quoi corriger le parseur
+    sans repasser par la base. Le nom du fichier porte le nombre d'operations concernees."""
+    out = OUT / "failures"
+    for old in out.glob("*.sql"):
+        old.unlink()
+    out.mkdir(parents=True, exist_ok=True)
+    sql_of = {op_id(op): (op[5] or "") for op in ops}
+    broken = [r for r in rows if r["statut"] in ("erreur", "timeout")]
+    modes = Counter(r.get("message", r["statut"]) for r in broken)
+    for rank, (mode, count) in enumerate(modes.most_common(limit), 1):
+        row = next(r for r in broken if r.get("message", r["statut"]) == mode)
+        slug = re.sub(r"\W+", "_", mode.lower())[:60].strip("_")
+        header = (
+            f"-- {count} operation(s) : {mode}\n-- premiere : {row['op']}"
+            f" (cible {row.get('cible')}, {row.get('lignes')} lignes)\n"
+            f"-- formes non reconnues : {row.get('templates') or 'aucune'}\n"
+            f"-- contexte : {row.get('contexte') or '-'}\n\n"
+        )
+        (out / f"{rank:02d}_{count:04d}_{slug}.sql").write_text(header + sql_of.get(row["op"], ""))
+    return len(modes)
+
+
+def write_sample(ops: list[tuple], rows: list[dict], n: int, trac: dict[str, set[str]]) -> int:
+    """Pour `n` operations analysees sans erreur : les aretes colonne calculees en face des
+    sources declarees dans TRAC_DATA. Sert a verifier que le lignage est JUSTE, pas seulement
+    present : la couverture ne mesure que le second."""
+    out = OUT / "sample"
+    for old in out.glob("*.md"):
+        old.unlink()
+    out.mkdir(parents=True, exist_ok=True)
+    sql_of = {op_id(op): (op[5] or "", op[4]) for op in ops}
+    good = [r for r in rows if r["statut"] == "ok"][:: max(1, len(rows) // max(n, 1))][:n]
+    for row in good:
+        sql, cible = sql_of.get(row["op"], ("", None))
+        target = target_of(cible) or None
+        edges = lineage(sql, columns=True, schema=_state["schema"], target=target)
+        declared = sorted(trac.get(trac_name(cible or ""), ()))
+        aretes = sorted(edges, key=lambda e: e["target"])
+        lines = [
+            f"# {row['op']} -> {target}",
+            "",
+            f"Sources declarees (V_M_TRAC_DATA) : {', '.join(declared) or 'aucune'}",
+            f"Couverture : {row['exactes']}/{row['colonnes']} colonnes avec source",
+            "",
+            "## Aretes colonne calculees",
+            *(f"- `{e['source']}` -> `{e['target']}`" for e in aretes),
+            "",
+            "## SQL",
+            "```sql",
+            sql.strip(),
+            "```",
+        ]
+        (out / f"{row['op']}.md").write_text("\n".join(lines))
+    return len(good)
 
 
 def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict, dict]:
@@ -294,11 +422,22 @@ def main() -> None:
     parser.add_argument(
         "--resume", action="store_true", help="reprend report.jsonl : refait seulement les erreurs"
     )
+    parser.add_argument(
+        "--sample", type=int, default=10, help="operations exportees dans sample/ (0 : aucune)"
+    )
+    parser.add_argument(
+        "--preflight", action="store_true", help="n'imprime que le pre-vol, sans analyser"
+    )
     args = parser.parse_args()
 
     ops, columns, trac = load([c.upper() for c in args.cibles], args.n)
     print(f"{len(ops)} operations, {sum(map(len, columns.values()))} tables au dictionnaire")
     OUT.mkdir(parents=True, exist_ok=True)
+    before = preflight(ops, columns)
+    (OUT / "preflight.txt").write_text(before + "\n")
+    print(before)
+    if args.preflight:
+        return
     report = OUT / "report.jsonl"
     kept = (
         [json.loads(x) for x in report.read_text().splitlines()]
@@ -322,6 +461,13 @@ def main() -> None:
             if i % 100 == 0:
                 print(f"  {i}/{len(jobs)}", file=sys.stderr)
     summary = summarize(rows)
+    modes = dump_failures(rows, ops)
+    init(columns, trac)  # meme etat que les process, pour l'echantillon ci-dessous
+    sampled = write_sample(ops, rows, args.sample, trac) if args.sample else 0
+    summary += (
+        f"\n\n{modes} mode(s) d'echec distinct(s) dans {OUT / 'failures'} (un .sql chacun)."
+        f"\n{sampled} operation(s) a relire dans {OUT / 'sample'}."
+    )
     (OUT / "summary.txt").write_text(summary + "\n")
     print(summary)
 

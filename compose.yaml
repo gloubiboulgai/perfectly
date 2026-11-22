@@ -53,7 +53,7 @@ services:
   mcp:
     build: { context: ., dockerfile: docker/mcp.Dockerfile }
     environment:
-      ORACLE_DSN: ${ORACLE_DSN:?set it in .env}
+      ORACLE_DSN: ${ORACLE_DSN_DOCKER:-${ORACLE_DSN:?set it in .env}}
       ORACLE_USER: ${ORACLE_USER:?set it in .env}
       ORACLE_PASSWORD: ${ORACLE_PASSWORD:?set it in .env}
     restart: unless-stopped

@@ -21,10 +21,12 @@ vivia-lineage = "lineage:main"
 vivia-lineage-coverage = "vivia.lineage_coverage:main"
 vivia-retrodoc = "vivia.retrodoc.cli:main"
 vivia-feedback-backfill = "vivia.feedback_backfill:main"
+vivia-eval = "vivia.eval:main"
 
 [dependency-groups]
 ops = ["httpx>=0.28"]
 dev = [
+    "arize-phoenix-client>=1.0",
     "arize-phoenix-otel>=0.9",
     "openinference-semantic-conventions>=0.1",
     "pytest>=8",

@@ -1,3 +1,6 @@
+import pytest
+from sqlglot.errors import ParseError
+
 from lineage import lineage, to_mermaid
 
 SQL = """
@@ -134,3 +137,40 @@ def test_templated_table_name_is_the_table():
     edges = lineage(sql, columns=True, schema=schema)
     assert edges == [{"source": "S.V_A.X", "target": "S.T.P"}]
     assert lineage(sql) == [{"source": "S.V_A", "target": "S.T"}]
+
+
+# Formes de `#` et de `&` rencontrees dans M_OPERATION : ce que le masquage accepte, et ce
+# qu'il refuse. Fige le comportement avant le run de couverture (voir docs/roadmap.md, P0).
+TEMPLATE_FORMS = {
+    "#S.T#": "S.T",  # le cas courant : le template porte le nom exact de la table
+    "#S#.T": "#S#.T",  # schema seul templatifie : le nom reste visible dans le graphe
+    "#S#.#T#": "#S#.#T#",
+    "#S_STG#.T": "#S_STG#.T",
+    "#S.T$1#": "S.T$1",  # `$` est un caractere d'identifiant Oracle valide
+    "#S$X.T#": "S$X.T",
+    "#S.T#@LNK": "S.T@LNK",
+    '"#S.T#"': "S.T",
+    "#A.B.C#": "A.B.C",
+}
+TEMPLATE_FORMS_REJECTED = (
+    "#S. T#",  # espace dans le nom qualifie
+    "#S.T-1#",  # `-` n'est pas un caractere d'identifiant
+    "&&sch..T",  # variable de substitution SQL*Plus, pas un template du framework
+    "&sch..T",
+)
+
+
+def test_every_template_form_resolves_to_a_table_name():
+    for form, expected in TEMPLATE_FORMS.items():
+        edges = lineage(f"SELECT a.id FROM {form} a", target="X.Y")
+        assert edges == [{"source": expected, "target": "X.Y"}], form
+
+
+def test_unsupported_forms_fail_loudly_and_are_reported():
+    from vivia.lineage_coverage import odd_templates
+
+    for form in TEMPLATE_FORMS_REJECTED:
+        sql = f"SELECT a.id FROM {form} a"
+        with pytest.raises(ParseError):
+            lineage(sql, target="X.Y")
+        assert odd_templates(sql), form  # jamais un echec muet : la forme est signalee

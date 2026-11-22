@@ -15,9 +15,10 @@ from sqlglot.lineage import lineage as _column_lineage
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.schema import Schema, ensure_schema
 
-_TPL = re.compile(r"#(\w+)#")
-_TPL_TABLE = re.compile(r"#(\w+(?:\.\w+)+)#")  # #SCHEMA.TABLE# : une table templatifiee
-_MASK = re.compile(r"TPL#(\w+)#")
+# `$` est un caractere d'identifiant Oracle valide : il apparait dans des noms reels (T$, P_X$1).
+_TPL = re.compile(r"#([\w$]+)#")
+_TPL_TABLE = re.compile(r"#([\w$]+(?:\.[\w$]+)+)#")  # #SCHEMA.TABLE# : une table templatifiee
+_MASK = re.compile(r"TPL#([\w$]+)#")
 _WRITES = exp.Insert | exp.Merge | exp.Update | exp.Create
 # Chaines, commentaires (a laisser tels quels) ou marqueur de jointure externe `(+)`.
 _JOIN_MARK = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/|\(\s*\+\s*\)", re.S)

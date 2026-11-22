@@ -184,6 +184,26 @@ pas de convention de TTFT, l'attribut reste dans le namespace `openwebui`. Sans 
 ou avant Open WebUI 0.12 (pas de hook `request`, donc pas de debut d'appel), il est absent
 plutot qu'estime.
 
+## Évaluation
+
+`src/vivia/eval.py` mesure l'agent réellement déployé : chaque question de
+`src/vivia/eval_questions.toml` (une table `[[questions]]` : la question, les chaînes
+attendues dans la réponse, l'outil qui devrait être appelé) part dans un dataset Phoenix,
+puis une expérience rejoue le tout contre Open WebUI (`POST /api/chat/completions`, modèle
+dérivé portant les tools MCP) et note les réponses.
+
+```sh
+uv run vivia-eval push   # crée ou rafraîchit le dataset Phoenix
+uv run vivia-eval run    # lance l'expérience (--model, --dataset pour changer de cible)
+```
+
+Les URL d'Open WebUI et de Phoenix viennent de `vivia.toml` (`[openwebui]`, `[phoenix]`),
+les identifiants admin de `vivia.users.toml` — pas de variable d'environnement propre à
+l'éval. Résultats et comparaison des expériences dans l'onglet Datasets de Phoenix.
+
+Les trois evaluators (`chaines_attendues`, `outil_attendu`, `latence`) sont volontairement
+naïfs : de la recherche de sous-chaînes, aucun LLM-as-judge, qui viendra plus tard.
+
 ## Exploration Oracle
 
 `src/vivia/mcp/explore.py` expose 10 outils de lecture du DWH Oracle (compte lecture seule),
@@ -229,6 +249,19 @@ docker compose -f docker/oracle-test/docker-compose.yml up -d   # Oracle Free, s
 ORACLE_DSN=localhost:1521/FREEPDB1 ORACLE_USER=AGENT ORACLE_PASSWORD=Welcome_1 \
   uv run --group dev --group ops pytest tests/test_oracle_explore.py
 ```
+
+`init.sql` n'est joue qu'a la **premiere** initialisation, et le conteneur ne monte aucun volume
+de donnees : la base vit dans sa couche d'ecriture. Apres toute modification de `init.sql`, il faut
+donc `down` puis `up -d` (le conteneur est recree, le script rejoue) ; un simple `up -d` reutilise
+l'ancienne base et le log dit seulement `the database is already initialized`. Un schema de test
+perime se voit a l'execution : `LookupError: ... colonne(s) chain_name, ... absente(s)`.
+
+Le DSN n'a pas la meme valeur des deux cotes : depuis l'hote (`uv run`, `pytest`) la base de
+test est sur `localhost:1521`, depuis le conteneur `mcp` elle est sur `host.docker.internal:1521`
+(`localhost` y designerait le conteneur lui-meme). `.env` porte donc `ORACLE_DSN` pour l'hote et
+`ORACLE_DSN_DOCKER` pour les conteneurs, que `compose.yaml` prefere quand il est defini. Avec un
+DSN de prod joignable des deux cotes, `ORACLE_DSN` seul suffit. Lancer un outil de l'hote avec le
+DSN du conteneur donne `socket.gaierror: Name or service not known`.
 
 Sans ce conteneur, `tests/test_oracle_explore.py` se saute proprement (`unittest.SkipTest`) ;
 `test_sql_guard.py` et `test_oracle_identifiers.py` tournent sans base.

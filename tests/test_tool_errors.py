@@ -10,7 +10,6 @@ import oracledb
 from vivia.oracle import client
 from vivia.oracle.identifiers import UnknownObject
 from vivia.tools.errors import guarded
-from vivia.tools.explore.compile_sql import compile_sql
 from vivia.tools.explore.get_dependencies import get_dependencies
 from vivia.tools.explore.run_select import run_select
 
@@ -65,8 +64,7 @@ class GuardedTests(unittest.TestCase):
 
 class RealToolsTests(unittest.TestCase):
     def test_rejected_sql_never_reaches_the_database(self):
-        for tool in (run_select, compile_sql):
-            self.assertTrue(tool("DROP TABLE t").startswith("Rejete"), tool.__name__)
+        self.assertTrue(run_select("DROP TABLE t").startswith("Rejete"))
 
     def test_an_oracle_failure_inside_a_tool_is_returned(self):
         def fetch(*args, **kwargs):
@@ -74,7 +72,7 @@ class RealToolsTests(unittest.TestCase):
 
         with (
             mock.patch.object(client, "fetch", fetch),
-            mock.patch("vivia.tools.explore.framework.union", return_value="V"),
+            mock.patch("vivia.oracle.framework.union", return_value="V"),
         ):
             text = get_dependencies("P_FLUX")
         self.assertIn("Erreur Oracle ORA-00904", text)

@@ -4,10 +4,10 @@ from typing import Annotated
 
 from pydantic import Field
 
-from vivia.oracle import client
+from vivia.oracle import client, framework
 from vivia.oracle import format as fmt
 from vivia.tools.errors import guarded
-from vivia.tools.explore import framework, queries
+from vivia.tools.explore import queries
 
 
 @guarded

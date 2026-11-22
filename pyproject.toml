@@ -50,3 +50,10 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+# Meme analyse pour Pylance dans l'editeur et `pyright` en ligne de commande.
+[tool.pyright]
+include = ["src", "tests", "openwebui"]
+venvPath = "."
+venv = ".venv"
+typeCheckingMode = "standard"

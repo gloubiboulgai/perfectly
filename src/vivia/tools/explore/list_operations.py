@@ -4,9 +4,10 @@ from typing import Annotated
 
 from pydantic import Field
 
+from vivia.oracle import client, framework
 from vivia.oracle import format as fmt
 from vivia.tools.errors import guarded
-from vivia.tools.explore.operations import fetch_operations
+from vivia.tools.explore import queries
 
 LIMIT = 500
 
@@ -26,7 +27,9 @@ def list_operations(
     if flux:
         where.append("flow_name = :flux")
         params["flux"] = flux.strip().upper()
-    rows = fetch_operations(
-        where, params, last_col="REGEXP_COUNT(operation, CHR(10)) + 1", max_rows=LIMIT + 1
+    sql = queries.OPERATIONS_SIZES.format(
+        source=framework.union(framework.OPERATIONS, queries.OPERATION_SOURCE),
+        where=" AND ".join(where),
     )
+    _, rows = client.fetch(sql, params, max_rows=LIMIT + 1)
     return fmt.list_operations_report(chaine, flux, rows, LIMIT)

@@ -22,13 +22,32 @@ from sqlglot.schema import ensure_schema
 
 from lineage import lineage, mask_templates
 from vivia.configure.client import ROOT
-from vivia.oracle import client
-from vivia.tools.explore import framework, queries
-from vivia.tools.explore.operations import fetch_operations, in_list
+from vivia.oracle import client, framework
 
 OUT = ROOT / "artifacts" / "lineage_coverage"
 ALL = 10_000_000
 LOAD_SECONDS = 600
+
+# SQL propre a ce script (il ne partage rien avec les outils du MCP explore).
+OPERATION_SOURCE = (
+    "chain_name, flow_name, operation_nr, operation_description, target_table, "
+    "operation, validity_end_date"
+)
+OPERATIONS = (
+    "SELECT chain_name, flow_name, operation_nr, operation_description, target_table, operation "
+    "FROM ({source}) WHERE validity_end_date > SYSDATE AND {where} "
+    "ORDER BY chain_name, flow_name, operation_nr"
+)
+# Dictionnaire des schemas zone + type, colonnes dans l'ordre de la table (COLUMN_ID).
+DICTIONARY_COLUMNS = (
+    "SELECT owner, table_name, column_name, data_type FROM all_tab_columns "
+    "WHERE REGEXP_LIKE(owner, '^(SDA|SDE|DMD)(STG|TRG|INT)$') "
+    "ORDER BY owner, table_name, column_id"
+)
+# Toutes les sources declarees, par cible.
+TRAC_DATA_ALL = (
+    "SELECT DISTINCT target_name, source_name FROM ({source}) WHERE validity_end_date > SYSDATE"
+)
 # SQL qu'on ne sait pas analyser : a signaler, jamais a ignorer en silence.
 UNSUPPORTED = {
     "plsql": re.compile(r"^\s*(BEGIN|DECLARE)\b|EXECUTE\s+IMMEDIATE", re.I),
@@ -245,15 +264,17 @@ def summarize(rows: list[dict]) -> str:
 
 def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict, dict]:
     """Operations, dictionnaire et TRAC_DATA, lus en base."""
-    where, params = [], {}
-    if cibles:
-        where.append(in_list("target_table", cibles, params))
-    ops = fetch_operations(where, params, max_rows=limit or ALL, max_seconds=LOAD_SECONDS)
+    params = {f"cible_{i}": c.strip().upper() for i, c in enumerate(cibles)}
+    where = f"target_table IN ({', '.join(':' + n for n in params)})" if cibles else "1 = 1"
+    sql = OPERATIONS.format(
+        source=framework.union(framework.OPERATIONS, OPERATION_SOURCE), where=where
+    )
+    _, ops = client.fetch(sql, params, max_rows=limit or ALL, max_seconds=LOAD_SECONDS)
     columns: dict = {}
-    _, rows = client.fetch(queries.DICTIONARY_COLUMNS, max_rows=ALL, max_seconds=LOAD_SECONDS)
+    _, rows = client.fetch(DICTIONARY_COLUMNS, max_rows=ALL, max_seconds=LOAD_SECONDS)
     for owner, table, column, data_type in rows:
         columns.setdefault(owner, {}).setdefault(table, {})[column] = data_type
-    sql = queries.TRAC_DATA_ALL.format(
+    sql = TRAC_DATA_ALL.format(
         source=framework.union(framework.TRAC_DATA, "source_name, target_name, validity_end_date")
     )
     trac: dict[str, set[str]] = {}

@@ -6,13 +6,12 @@ from typing import Annotated
 import oracledb
 from pydantic import Field
 
-from vivia.oracle import client
+from vivia.oracle import client, framework
 from vivia.oracle import format as fmt
 from vivia.oracle.sql_guard import RejectedSQL, ensure_single_select
 from vivia.tools.errors import guarded
-from vivia.tools.explore import queries
-from vivia.tools.explore import templates as sql_templates
-from vivia.tools.explore.operations import by_flux, fetch_operations
+from vivia.tools.text_to_sql import queries
+from vivia.tools.text_to_sql import templates as sql_templates
 
 _DEFAULT_MAX_SECONDS = client.CALL_TIMEOUT_MS / 1000
 
@@ -35,7 +34,17 @@ class AmbiguousOperation(LookupError):
 
 def _lookup_operation(flux: str, operation: int, chaine: str | None) -> str:
     """SQL de l'operation `operation` du flux, dans V_M_OPERATION (operation_nr unique par flux)."""
-    rows = fetch_operations(*by_flux(flux, operation, chaine))
+    params = {"flux": flux.strip().upper(), "nr": operation}
+    if chaine:
+        params["chaine"] = chaine.strip().upper()
+    sql = queries.OPERATION_SQL.format(
+        source=framework.union(
+            framework.OPERATIONS,
+            "chain_name, flow_name, operation_nr, operation, validity_end_date",
+        ),
+        chaine="AND chain_name = :chaine" if chaine else "",
+    )
+    _, rows = client.fetch(sql, params)
     if not rows:
         raise OperationNotFound(flux, operation)
     if len(rows) > 1:

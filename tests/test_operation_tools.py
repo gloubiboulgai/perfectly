@@ -4,8 +4,8 @@ import re
 import unittest
 from unittest import mock
 
-from vivia.oracle import client
-from vivia.tools.explore import framework, queries
+from vivia.oracle import client, framework
+from vivia.tools.explore import queries
 from vivia.tools.explore.get_dependencies import get_dependencies
 from vivia.tools.explore.get_operation import get_operation
 from vivia.tools.explore.list_operations import list_operations
@@ -27,11 +27,12 @@ class OperationToolsTests(unittest.TestCase):
     def setUp(self):
         self.calls = []
 
-        def fetch(sql, params=None, max_rows=0, max_seconds=None):
+        def fetch(sql, params: dict | None = None, max_rows=0, max_seconds=None):
+            params = params or {}
             self.calls.append((sql, params))
-            if sql == queries.VIEW_OWNERS:
+            if sql == framework.VIEW_OWNERS:
                 return [], [("SDEINT",), ("DMDINT",)]
-            if sql == queries.VIEW_COLUMNS:
+            if sql == framework.VIEW_COLUMNS:
                 return [], [(o, c) for o in ("SDEINT", "DMDINT") for c in REAL_COLUMNS]
             if "target_name = :target" in sql:
                 return [], TRAC.get(params["target"], [])

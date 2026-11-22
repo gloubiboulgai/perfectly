@@ -11,15 +11,18 @@ import importlib.util
 import tomllib
 from collections import Counter
 from pathlib import Path
+from types import ModuleType
 
 from vivia.configure.client import ROOT, OpenWebUI
 
 FUNCTION = ROOT / "openwebui" / "functions" / "phoenix_feedback.py"
 
 
-def load_function():
+def load_function() -> ModuleType:
     """Importe la fonction Open WebUI par son chemin (elle vit hors du package)."""
     spec = importlib.util.spec_from_file_location("phoenix_feedback", FUNCTION)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"fonction Open WebUI illisible : {FUNCTION}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -51,7 +54,7 @@ def backfill(items: list[dict], project: str, endpoint: str, dry_run: bool = Fal
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--config", type=Path, default=ROOT / "vivia.toml")
     parser.add_argument(
         "--endpoint", default="http://localhost:6006", help="Phoenix, vu depuis l'hote"

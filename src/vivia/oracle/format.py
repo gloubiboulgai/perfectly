@@ -62,7 +62,7 @@ def internal_error(tool: str, err: Exception) -> str:
 # --- run_select --------------------------------------------------------------------------------
 
 
-def _cell_truncated(value, limit: int = 200):
+def _cell_truncated(value: object, limit: int = 200) -> str | None:
     text = str(value) if value is not None else None
     return text if text is None or len(text) <= limit else text[:limit] + "…"
 
@@ -75,29 +75,24 @@ def run_select_table(columns: list[str], rows: list[tuple], limit: int) -> str:
 # --- check_grain ---------------------------------------------------------------------------------
 
 
-def too_many_rows(obj, num_rows: int, limit: int) -> str:
+def too_many_rows(obj: object, num_rows: int, limit: int) -> str:
     return (
         f"Erreur : {obj} fait ~{num_rows:,} lignes, un filtre est obligatoire au-dela de {limit:,}."
     )
 
 
-def check_grain_report(keys: str, total: int, distinct: int, dup_cols=None, dup_rows=None) -> str:
+def check_grain_report(
+    keys: str,
+    total: int,
+    distinct: int,
+    dup_cols: list[str] | None = None,
+    dup_rows: list[tuple] | None = None,
+) -> str:
     lines = [f"lignes : {total} — cles distinctes ({keys}) : {distinct}"]
     if total != distinct:
-        lines += ["", "### Exemples de doublons", markdown_table(dup_cols, dup_rows, limit=5)]
+        table = markdown_table(dup_cols or [], dup_rows or [], limit=5)
+        lines += ["", "### Exemples de doublons", table]
     return "\n".join(lines)
-
-
-# --- column_stats --------------------------------------------------------------------------------
-
-
-def column_stats_live(cols: list[str], columns: list[str], rows: list[tuple]) -> str:
-    row = dict(zip(columns, rows[0], strict=True)) if rows else {}
-    return "\n".join(
-        f"- `{c}` : {row.get(f'{c}_D')} distinctes, {row.get(f'{c}_N')} nulls, "
-        f"min={row.get(f'{c}_LO')}, max={row.get(f'{c}_HI')}"
-        for c in cols
-    )
 
 
 # --- compile_sql -----------------------------------------------------------------------------
@@ -250,21 +245,6 @@ def describe_table_report(
     return "\n".join(lines)
 
 
-# --- get_source ------------------------------------------------------------------------------
-
-
-def no_source_lines(obj, lo: int, hi: int) -> str:
-    return (
-        f"Aucune ligne pour {obj} entre {lo} et {hi} — objet inconnu d'ALL_SOURCE, "
-        "deja termine, ou acces restreint pour ce compte."
-    )
-
-
-def source_page(obj, lo: int, hi: int, rows: list[tuple]) -> str:
-    body = "".join(text for _, text in rows)
-    return f"```sql\n-- {obj}, lignes {lo}-{hi}\n{body}```"
-
-
 # --- search_objects --------------------------------------------------------------------------
 
 
@@ -286,6 +266,24 @@ def distinct_values_report(col: str, rows: list[tuple], limit: int) -> str:
     if len(rows) >= limit:
         text += f" … (limite a {limit}, augmenter `limite` si besoin)"
     return text
+
+
+# --- glossary ----------------------------------------------------------------------------------
+
+MAX_UNKNOWN = 10  # au-dela, l'entree est un SQL ou une liste longue : lister les inconnus noierait
+
+
+def glossary_report(found: dict[str, dict[str, str]], unknown: list[str]) -> str:
+    """Une ligne par definition ; les segments inconnus ne sont listes que sur une entree courte."""
+    if not found:
+        return "Aucun terme du glossaire dans cette entree."
+    roles = {"prefix": ", prefixe", "suffix": ", suffixe", "none": ""}
+    lines = [
+        f"- **{key}** ({e['type']}{roles[e['role']]}) : {e['terme']}" for key, e in found.items()
+    ]
+    if unknown and len(unknown) + len(found) <= MAX_UNKNOWN:
+        lines.append(f"\nSans definition : {', '.join(unknown)}.")
+    return "\n".join(lines)
 
 
 # --- get_dependencies ----------------------------------------------------------------------------

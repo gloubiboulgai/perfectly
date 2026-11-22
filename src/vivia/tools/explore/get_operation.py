@@ -1,12 +1,15 @@
 """SQL des operations ELT d'un flux, tel qu'execute par le framework (templates #NOM# compris)."""
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import Field
 
+from vivia.oracle import client, framework
 from vivia.oracle import format as fmt
 from vivia.tools.errors import guarded
-from vivia.tools.explore.operations import by_flux, fetch_operations
+from vivia.tools.explore import queries
+
+_MAX_OPERATIONS = 1000
 
 
 @guarded
@@ -28,4 +31,18 @@ def get_operation(
 
     Exemple : get_operation("P_TIERS"), ou get_operation("P_FLUX", operation_nr=2)
     """
-    return fmt.operations_sql(flux, fetch_operations(*by_flux(flux, operation_nr, chaine)))
+    where = ["flow_name = :flux"]
+    params: dict[str, Any] = {"flux": flux.strip().upper()}
+    if operation_nr is not None:
+        where.append("operation_nr = :nr")
+        params["nr"] = operation_nr
+    if chaine:
+        where.append("chain_name = :chaine")
+        params["chaine"] = chaine.strip().upper()
+
+    sql = queries.OPERATIONS_SQL.format(
+        source=framework.union(framework.OPERATIONS, queries.OPERATION_SOURCE),
+        where=" AND ".join(where),
+    )
+    _, rows = client.fetch(sql, params, max_rows=_MAX_OPERATIONS)
+    return fmt.operations_sql(flux, rows)

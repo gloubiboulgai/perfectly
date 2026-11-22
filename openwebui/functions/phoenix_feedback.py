@@ -96,7 +96,9 @@ class Event:
         if event.get("event") not in ("feedback.created", "feedback.updated"):
             return
         try:
-            from open_webui.models.feedbacks import Feedbacks
+            from open_webui.models.feedbacks import (  # pyright: ignore[reportMissingImports]
+                Feedbacks,
+            )
 
             feedback = await Feedbacks.get_feedback_by_id((event.get("subject") or {}).get("id"))
             item = feedback and annotation(feedback.model_dump(), self.valves.project_name)

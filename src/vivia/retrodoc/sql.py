@@ -1,5 +1,5 @@
 """Requetes propres a la retro-doc. Vues du framework en (vue, colonnes) : leurs schemas sont
-decouverts par `vivia.tools.explore.framework.union`.
+decouverts par `vivia.oracle.framework.union`.
 """
 
 # Qui lit quoi : une ligne par (flux, table cible, table source).
@@ -19,6 +19,21 @@ OPERATIONS = """
     SELECT chain_name, flow_name, operation_nr, target_table, operation FROM ops
     WHERE (chain_name, flow_name) IN (SELECT chain_name, flow_name FROM ops WHERE target_table = :t)
     ORDER BY chain_name, flow_name, operation_nr
+"""
+
+# Vue -> table(s) qu'elle lit : les flux lisent SDEINT.V_X, ecrit dans SDETRG.X.
+VIEW_TABLES = (
+    "SELECT owner || '.' || name, referenced_owner || '.' || referenced_name "
+    "FROM all_dependencies WHERE type = 'VIEW' AND referenced_type = 'TABLE' "
+    "AND owner LIKE '%INT'"
+)
+
+PK = """
+    SELECT acc.column_name
+    FROM all_constraints ac JOIN all_cons_columns acc
+      ON acc.owner = ac.owner AND acc.constraint_name = ac.constraint_name
+    WHERE ac.owner = :owner AND ac.table_name = :name AND ac.constraint_type = 'P'
+    ORDER BY acc.position
 """
 
 TABLE_COMMENT = "SELECT comments FROM all_tab_comments WHERE owner = :owner AND table_name = :name"

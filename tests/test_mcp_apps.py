@@ -8,8 +8,10 @@ externe est rejete ou rendu vide, sans message exploitable cote chat.
 import json
 import re
 import unittest
+from typing import Any
 
 from fastmcp import Client
+from mcp.types import TextResourceContents
 
 from vivia.mcp import mcp
 from vivia.tools.rendering import views
@@ -36,6 +38,13 @@ async def call(name, **arguments):
         return await client.call_tool(name, arguments)
 
 
+async def payload(name, **arguments) -> dict[str, Any]:
+    """`structured_content`, le contrat lu par le widget : jamais absent pour ces tools."""
+    data = (await call(name, **arguments)).structured_content
+    assert data is not None
+    return data
+
+
 class WiringTests(unittest.IsolatedAsyncioTestCase):
     async def test_ui_tools_declare_their_resource(self):
         async with Client(mcp) as client:
@@ -60,9 +69,10 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
             for uri in APPS.values():
                 with self.subTest(uri=uri):
                     self.assertEqual(listed[uri].mime_type, APP_MIME_TYPE)
-                    contents = await client.read_resource(uri)
-                    self.assertEqual(contents[0].mime_type, APP_MIME_TYPE)
-                    self.assertTrue(contents[0].text.startswith("<!doctype html>"))
+                    content = (await client.read_resource(uri))[0]
+                    assert isinstance(content, TextResourceContents)
+                    self.assertEqual(content.mime_type, APP_MIME_TYPE)
+                    self.assertTrue(content.text.startswith("<!doctype html>"))
 
     async def test_every_declared_resource_exists(self):
         async with Client(mcp) as client:
@@ -119,7 +129,7 @@ class DocumentTests(unittest.TestCase):
         for uri, html in DOCUMENTS.items():
             with self.subTest(uri=uri):
                 measure = re.search(r"const height = (.+);", html)
-                self.assertIsNotNone(measure)
+                assert measure is not None
                 self.assertIn("document.body.getBoundingClientRect()", measure.group(1))
                 self.assertNotIn("scrollHeight", measure.group(1))
 
@@ -133,45 +143,41 @@ class PayloadTests(unittest.IsolatedAsyncioTestCase):
     """Le widget lit `structuredContent` : la forme du retour est un contrat."""
 
     async def test_chart_payload(self):
-        result = await call(
+        data = await payload(
             "chart",
             labels=["a", "b"],
             series=[{"name": "s", "values": [1, 2]}],
             title="T",
             kind="line",
         )
-        data = result.structured_content
         self.assertEqual(data["labels"], ["a", "b"])
         self.assertEqual(data["series"][0]["values"], [1, 2])
         self.assertEqual(data["kind"], "line")
         self.assertEqual(data["title"], "T")
 
     async def test_graph_payload_keeps_implicit_nodes_empty(self):
-        result = await call("graph", edges=[{"source": "a", "target": "b"}], directed=True)
-        data = result.structured_content
+        data = await payload("graph", edges=[{"source": "a", "target": "b"}], directed=True)
         # Les noeuds non declares sont crees cote vue, pas inventes ici.
         self.assertEqual(data["nodes"], [])
         self.assertTrue(data["directed"])
 
     async def test_sql_lineage_payload_groups_columns_by_table(self):
         sql = "SELECT #pndate#, o.id FROM #SCH#.orders o"
-        result = await call("sql_lineage", sql=sql, columns=True, target="dwh.f")
-        data = result.structured_content
+        data = await payload("sql_lineage", sql=sql, columns=True, target="dwh.f")
         self.assertEqual(data["edges"], [{"source": "#SCH#.ORDERS.ID", "target": "DWH.F.ID"}])
         self.assertEqual(data["nodes"][0], {"id": "#SCH#.ORDERS.ID", "group": "#SCH#.ORDERS"})
         self.assertTrue(data["directed"])
 
     async def test_table_payload_omits_absent_columns(self):
-        result = await call("table", rows=[{"a": 1}])
-        self.assertIsNone(result.structured_content["columns"])
+        data = await payload("table", rows=[{"a": 1}])
+        self.assertIsNone(data["columns"])
 
     async def test_table_payload_keeps_explicit_columns(self):
-        result = await call("table", rows=[[1, 2]], columns=["x", "y"])
-        self.assertEqual(result.structured_content["columns"], ["x", "y"])
+        data = await payload("table", rows=[[1, 2]], columns=["x", "y"])
+        self.assertEqual(data["columns"], ["x", "y"])
 
     async def test_payloads_are_json_serialisable(self):
-        result = await call("chart", labels=["a"], series=[{"name": "s", "values": [1]}])
-        json.dumps(result.structured_content)
+        json.dumps(await payload("chart", labels=["a"], series=[{"name": "s", "values": [1]}]))
 
 
 class ColorTests(unittest.TestCase):
@@ -179,7 +185,7 @@ class ColorTests(unittest.TestCase):
         for uri, html in DOCUMENTS.items():
             with self.subTest(uri=uri):
                 colors = re.search(r"const COLORS = \[(.*?)\]", html, re.S)
-                self.assertIsNotNone(colors)
+                assert colors is not None
                 self.assertEqual(len(re.findall(r"#[0-9a-f]{6}", colors.group(1))), 8)
 
 

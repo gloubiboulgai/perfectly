@@ -3,7 +3,9 @@
 from functools import cache
 
 from vivia.oracle import client
-from vivia.tools.explore import queries
+
+VIEW_OWNERS = "SELECT owner FROM all_views WHERE view_name = :name ORDER BY owner"
+VIEW_COLUMNS = "SELECT owner, column_name FROM all_tab_columns WHERE table_name = :name"
 
 OPERATIONS = "V_M_OPERATION"
 TRAC_DATA = "V_M_TRAC_DATA"
@@ -17,7 +19,7 @@ SCHEMAS = ("SDEINT", "DMDINT")
 @cache
 def schemas(view: str) -> tuple[str, ...]:
     """Schemas de `SCHEMAS` qui exposent `view`, verifies une fois dans ALL_VIEWS."""
-    _, rows = client.fetch(queries.VIEW_OWNERS, {"name": view})
+    _, rows = client.fetch(VIEW_OWNERS, {"name": view})
     owners = tuple(owner for (owner,) in rows if owner in SCHEMAS)
     if not owners:
         raise LookupError(f"vue {view} introuvable dans {', '.join(SCHEMAS)} (nom ou droits ?)")
@@ -27,7 +29,7 @@ def schemas(view: str) -> tuple[str, ...]:
 @cache
 def columns_of(view: str) -> dict[str, tuple[str, ...]]:
     """{schema: colonnes reelles} de `view`, lues une fois dans ALL_TAB_COLUMNS."""
-    _, rows = client.fetch(queries.VIEW_COLUMNS, {"name": view})
+    _, rows = client.fetch(VIEW_COLUMNS, {"name": view})
     return {s: tuple(c for o, c in rows if o == s) for s in schemas(view)}
 
 

@@ -1,0 +1,44 @@
+# vivia
+
+Tout se lance depuis la racine du depot. Avant de pousser : `make lint`, `make test`,
+`uv run pyright` (0 erreur).
+
+## Code
+
+- Le plus simple possible : pour chaque fonction, classe, argument ou option, se demander s'il
+  est utile, s'il peut etre plus simple, s'il peut avoir moins d'options, et s'il existe une
+  facon plus simple de resoudre le probleme.
+- Toutes les fonctions sont typees, `-> None` compris (regle ruff `ANN`).
+- Configuration : `from vivia.settings import settings`, jamais `os.getenv`/`os.environ`.
+- Chemins relatifs a la racine (`Path("vivia.toml")`), jamais calcules depuis `__file__`.
+
+## Ajouter un outil MCP
+
+Un outil = un fichier `src/vivia/tools/<categorie>/<verbe_objet>.py`, dont la fonction du meme
+nom est decoree par `@tool`. Rien d'autre a enregistrer : `vivia.mcp` importe tous les modules
+de `vivia.tools`. Modele a copier : `tools/explore/list_distinct_values.py`.
+
+Le fichier a trois sections, dans cet ordre (une section vide est omise) :
+
+1. `# --- queries ---` : le SQL en constantes. Binds `:nom` pour les valeurs ; `{...}` seulement
+   pour des identifiants deja valides (`resolve`, `ensure_identifier`).
+2. `# --- format ---` : les fonctions `_report(...)` qui produisent le texte renvoye.
+3. `# --- tool ---` : la fonction `@tool` : normaliser l'entree, construire le SQL,
+   `client.fetch`, formater.
+
+Ce qui sert a plusieurs outils vit dans `vivia/oracle/` (`format.py`, `framework.py`,
+`identifiers.py`...), jamais dans `vivia/tools/` : tout module de `tools/` est un outil.
+
+Regles, verifiees par `tests/test_tools_architecture.py` :
+
+- Interface en anglais : nom `verbe_objet` en snake_case, arguments en snake_case, docstring et
+  descriptions. Les messages renvoyes au modele restent en francais.
+- Docstring de 100 a 500 caracteres. Premiere ligne : une phrase de 100 caracteres au plus, qui
+  commence par une majuscule et finit par un point. Une ligne `Example: outil(...)`, appel
+  valide de l'outil avec ses vrais arguments.
+- Chaque argument : `Annotated[type, Field(description=...)]`, description de 20 a 200
+  caracteres ; pour un texte libre, une valeur d'exemple `(e.g. ...)`.
+- Retour `str`. Pour une erreur, lever `LookupError` ou `ValueError` avec un message qui dit
+  quoi faire ; `@tool` le renvoie en texte, jamais en exception.
+- Lecture seule : SQL libre valide par `ensure_single_select`, fragment `WHERE` par
+  `ensure_safe_fragment`.

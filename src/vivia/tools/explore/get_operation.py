@@ -53,7 +53,7 @@ def get_operation(
     ] = None,
     chain: Annotated[
         str | None,
-        Field(description="Chain of the flow, when the flow name exists in several chains."),
+        Field(description="Chain of the flow, when its name exists in several chains (e.g. 'SDE_LOAD')."),
     ] = None,
 ) -> str:
     """Return the full SQL of a flow's operations (or of one), with target table and description.

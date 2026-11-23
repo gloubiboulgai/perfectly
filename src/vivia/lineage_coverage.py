@@ -16,17 +16,17 @@ import time
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
+from pathlib import Path
 
 from sqlglot import exp
 from sqlglot.schema import ensure_schema
 
-from lineage import lineage, mask_templates
-from vivia.configure.client import ROOT
+from vivia.lineage import lineage, mask_templates
 from vivia.oracle import client
 from vivia.tools.explore import framework, queries
 from vivia.tools.explore.operations import fetch_operations, in_list
 
-OUT = ROOT / "artifacts" / "lineage_coverage"
+OUT = Path("artifacts/lineage_coverage")
 ALL = 10_000_000
 LOAD_SECONDS = 600
 # SQL qu'on ne sait pas analyser : a signaler, jamais a ignorer en silence.

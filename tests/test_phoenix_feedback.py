@@ -4,12 +4,12 @@ import sys
 import tomllib
 import types
 import unittest
+from pathlib import Path
 from typing import ClassVar
 from unittest.mock import AsyncMock, patch
 
 from openwebui.functions import phoenix_feedback as fn
 from openwebui.functions import phoenix_tracing as tracing
-from vivia.configure import ROOT
 
 FEEDBACK = {
     "id": "fb-1",
@@ -189,7 +189,7 @@ class AnnotationTests(unittest.TestCase):
 class ConfigTests(unittest.TestCase):
     def test_feedback_targets_the_tracing_project(self):
         # Le projet entre dans le hachage du span : un ecart rendrait tous les votes orphelins.
-        cfg = tomllib.loads((ROOT / "vivia.toml").read_text())
+        cfg = tomllib.loads((Path("vivia.toml")).read_text())
         valves = {f["id"]: f.get("valves", {}) for f in cfg["functions"]}
         self.assertEqual(
             valves["phoenix_feedback"]["project_name"], valves["phoenix_tracing"]["project_name"]

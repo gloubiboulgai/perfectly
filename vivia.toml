@@ -84,7 +84,7 @@ TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE = ""
 # charge le contenu utile avec l'outil integre `view_skill` (function_calling "native" requis).
 # public = true : lisibles par tous les comptes, sinon seul l'admin y aurait acces.
 [[skills]]
-path = "openwebui/skills/oracle-elt"
+path = "src/openwebui/skills/oracle-elt"
 public = true
 
 # Entrees de modele : attache les tools au modele pour qu'ils soient toujours
@@ -174,7 +174,7 @@ notifications = false
 id = "phoenix_tracing"
 name = "Phoenix Tracing"
 type = "filter"
-path = "openwebui/functions/phoenix_tracing.py"
+path = "src/openwebui/functions/phoenix_tracing.py"
 description = "Trace les chats et tool calls vers Phoenix"
 active = true
 global = true
@@ -186,7 +186,7 @@ valves = { endpoint = "http://phoenix:6006", project_name = "open-webui" }
 id = "phoenix_feedback"
 name = "Phoenix Feedback"
 type = "event"
-path = "openwebui/functions/phoenix_feedback.py"
+path = "src/openwebui/functions/phoenix_feedback.py"
 description = "Annote dans Phoenix les tours notes 👍/👎"
 active = true
 valves = { endpoint = "http://phoenix:6006", project_name = "open-webui" }

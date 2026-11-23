@@ -1,13 +1,13 @@
 """Garde commune a tout SQL libre : une seule instruction, de type SELECT ou WITH.
 
 Les templates `#NOM#` du framework ELT sont masques avant l'analyse (sqlglot ne les
-comprend pas tels quels) via `lineage.mask_templates` ; le SQL rendu reste inchange.
+comprend pas tels quels) via `vivia.lineage.mask_templates` ; le SQL rendu reste inchange.
 """
 
 import sqlglot
 from sqlglot import exp
 
-from lineage import mask_templates
+from vivia.lineage import mask_templates
 
 
 class RejectedSQL(Exception):

@@ -56,7 +56,7 @@ qu'un contenu par skill. Les ids listes dans `meta.skillIds` d'un modele lui son
 le modele recoit leur liste (id + description) et charge le contenu dont il a besoin avec
 l'outil integre `view_skill`, ce qui demande `function_calling = "native"`.
 
-`openwebui/skills/oracle-elt/` aide a ecrire du SQL et du PL/SQL Oracle (26ai) qui compile :
+`src/openwebui/skills/oracle-elt/` aide a ecrire du SQL et du PL/SQL Oracle (26ai) qui compile :
 regles et pieges du dialecte dans `SKILL.md`, puis erreurs ORA, syntaxe 23ai/26ai, patterns
 de chargement ELT, performance, PL/SQL et dictionnaire en skills separes. Synthese filtree de
 <https://github.com/oracle/skills> (licence UPL 1.0), completee sur ce que ce depot couvre peu.
@@ -101,7 +101,7 @@ cette notification, jamais a `load`.
 
 ## Telemetrie
 
-La filter function `openwebui/functions/phoenix_tracing.py` (installee par `make configure`)
+La filter function `src/openwebui/functions/phoenix_tracing.py` (installee par `make configure`)
 emet une trace par tour de chat, dont la racine est un span CHAIN (question et reponse),
 puis des spans enfants LLM pour chaque appel au modele et TOOL pour les executions d'outils, au format
 OpenInference, vers `http://phoenix:6006/v1/traces`.
@@ -163,7 +163,7 @@ migrees : le regroupement s'applique aux tours emis avec cette version du filtre
 
 Chaque vote 👍/👎 devient une annotation Phoenix `user_rating` sur le span du tour note
 (`up`/`down`, score 1/0, commentaire en explication), des qu'il est donne : la fonction
-d'evenement `openwebui/functions/phoenix_feedback.py` (installee par `make configure`,
+d'evenement `src/openwebui/functions/phoenix_feedback.py` (installee par `make configure`,
 Open WebUI 0.10+) recoit `feedback.created` et `feedback.updated`, relit le vote et l'envoie
 a Phoenix. Le filtre derivant ses identifiants par hachage de (projet, utilisateur,
 `chat_id`, `message_id`), la fonction rejoue ce calcul sans etat partage ;
@@ -234,7 +234,7 @@ pour la journee ; la retro-doc utilise le meme calcul.
 
 ## Lineage SQL
 
-`src/lineage/` extrait le lineage d'un script SQL Oracle avec [sqlglot](https://github.com/tobymao/sqlglot)
+`src/vivia/lineage/` extrait le lineage d'un script SQL Oracle avec [sqlglot](https://github.com/tobymao/sqlglot)
 (parseur pur Python, dialecte Oracle). Sont lus `INSERT`, `MERGE`, `UPDATE` et `CREATE ... AS` ;
 les CTE et sous-requetes sont traversees.
 

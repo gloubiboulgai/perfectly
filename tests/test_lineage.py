@@ -1,4 +1,4 @@
-from lineage import lineage, to_mermaid
+from vivia.lineage import lineage, to_mermaid
 
 SQL = """
 INSERT INTO #SCH#.FACT_SALES (id, amount)
@@ -108,7 +108,7 @@ def test_insert_without_column_list_uses_the_dictionary_order():
 
 
 def test_join_marks_are_stripped_outside_strings_and_comments():
-    from lineage import strip_join_marks
+    from vivia.lineage import strip_join_marks
 
     sql = "WHERE a.ID = b.ID(+) AND c.X ( + ) = 1 AND d = '(+)' -- (+) reste\n AND e = f.G(+)"
     assert strip_join_marks(sql) == (

@@ -4,6 +4,7 @@ import os
 import re
 import tomllib
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from vivia import configure
@@ -60,8 +61,8 @@ class OnlyDeclaredModelsTests(unittest.TestCase):
 
 class SkillsTests(unittest.TestCase):
     def test_every_markdown_file_is_a_skill_attached_to_the_model(self):
-        cfg = tomllib.loads((configure.ROOT / "vivia.toml").read_text())
-        files = configure.skills.skill_files(configure.ROOT / cfg["skills"][0]["path"])
+        cfg = tomllib.loads((Path("vivia.toml")).read_text())
+        files = configure.skills.skill_files(Path(cfg["skills"][0]["path"]))
         skills = [configure.skills.read_skill(f) for f in files]
         ids = [s["id"] for s in skills]
         self.assertEqual(ids[0], "oracle-elt")
@@ -85,7 +86,7 @@ class SkillsTests(unittest.TestCase):
                 self.posts.append((path, body))
 
         api = Api({"oracle-elt"})
-        configure.sync_skills(api, [{"path": "openwebui/skills/oracle-elt", "public": True}])
+        configure.sync_skills(api, [{"path": "src/openwebui/skills/oracle-elt", "public": True}])
         self.assertEqual(api.posts[0][0], "/api/v1/skills/id/oracle-elt/update")
         self.assertTrue(all(p == "/api/v1/skills/create" for p, _ in api.posts[1:]))
         self.assertEqual(api.posts[0][1]["access_grants"][0]["principal_id"], "*")

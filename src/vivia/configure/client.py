@@ -1,11 +1,8 @@
 """Client REST d'Open WebUI, authentifie en admin."""
 
-from pathlib import Path
 from typing import Any
 
 import httpx
-
-ROOT = Path(__file__).resolve().parents[3]
 
 
 def deep_merge(base: Any, patch: dict) -> dict:

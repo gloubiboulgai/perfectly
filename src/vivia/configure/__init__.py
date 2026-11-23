@@ -8,7 +8,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from vivia.configure.client import ROOT, OpenWebUI, deep_merge
+from vivia.configure.client import OpenWebUI, deep_merge
 from vivia.configure.connections import sync_connections
 from vivia.configure.functions import sync_functions
 from vivia.configure.models import sync_models, upsert_model
@@ -17,7 +17,6 @@ from vivia.configure.skills import sync_skills
 from vivia.configure.users import sync_users
 
 __all__ = [
-    "ROOT",
     "OpenWebUI",
     "deep_merge",
     "main",
@@ -32,7 +31,7 @@ __all__ = [
 
 
 def main() -> None:
-    path = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "vivia.toml"
+    path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("vivia.toml")
     cfg = tomllib.loads(path.read_text())
 
     # Comptes et groupes : non commites (mots de passe en clair), dans un fichier a cote.

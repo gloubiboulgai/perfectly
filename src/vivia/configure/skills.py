@@ -8,7 +8,7 @@ chaque `references/*.md` sont donc des skills distincts, nommes par leur frontma
 
 from pathlib import Path
 
-from vivia.configure.client import ROOT, OpenWebUI
+from vivia.configure.client import OpenWebUI
 
 PUBLIC_READ = [{"principal_type": "user", "principal_id": "*", "permission": "read"}]
 
@@ -37,7 +37,7 @@ def skill_files(folder: Path) -> list[Path]:
 def sync_skills(api: OpenWebUI, entries: list[dict]) -> None:
     for entry in entries:
         grants = PUBLIC_READ if entry.get("public", False) else []
-        for path in skill_files(ROOT / entry["path"]):
+        for path in skill_files(Path(entry["path"])):
             skill = read_skill(path)
             payload = skill | {"meta": {"tags": []}, "is_active": True, "access_grants": grants}
             current = api.get(f"/api/v1/skills/id/{skill['id']}")

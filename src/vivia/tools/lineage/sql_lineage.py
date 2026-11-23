@@ -1,6 +1,6 @@
 from typing import Any
 
-import lineage as lineage_parser
+from vivia import lineage as lineage_parser
 from vivia.tools.rendering.graph import GraphEdge, GraphNode, graph
 
 

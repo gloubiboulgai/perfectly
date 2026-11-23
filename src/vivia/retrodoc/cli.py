@@ -12,11 +12,10 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from vivia.configure.client import ROOT
 from vivia.retrodoc import collect, llm
 from vivia.retrodoc.doc import Redaction, build
 
-STORE = ROOT / "artifacts" / "retrodoc"
+STORE = Path("artifacts/retrodoc")
 
 
 def load(path: Path, default: Any = None) -> Any:

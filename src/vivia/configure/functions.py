@@ -1,6 +1,8 @@
-"""Fonctions (filtres, evenements) chargees depuis openwebui/functions/."""
+"""Fonctions (filtres, evenements) chargees depuis src/openwebui/functions/."""
 
-from vivia.configure.client import ROOT, OpenWebUI
+from pathlib import Path
+
+from vivia.configure.client import OpenWebUI
 
 
 def sync_functions(api: OpenWebUI, functions: list[dict]) -> None:
@@ -9,7 +11,7 @@ def sync_functions(api: OpenWebUI, functions: list[dict]) -> None:
             "id": fn["id"],
             "name": fn["name"],
             "type": fn.get("type", "filter"),
-            "content": (ROOT / fn["path"]).read_text(),
+            "content": Path(fn["path"]).read_text(),
             "meta": {"description": fn.get("description", ""), "manifest": {}},
         }
         current = api.get(f"/api/v1/functions/id/{fn['id']}")

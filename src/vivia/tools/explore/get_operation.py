@@ -6,13 +6,13 @@ from pydantic import Field
 
 from vivia.oracle import client, framework
 from vivia.oracle import format as fmt
-from vivia.tools.errors import guarded
+from vivia.tools import tool
 from vivia.tools.explore import queries
 
 _MAX_OPERATIONS = 1000
 
 
-@guarded
+@tool
 def get_operation(
     flux: Annotated[str, Field(description="Nom du flux (ex. 'P_TIERS').")],
     operation_nr: Annotated[

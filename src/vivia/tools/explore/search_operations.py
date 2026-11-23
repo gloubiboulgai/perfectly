@@ -6,14 +6,14 @@ from pydantic import Field
 
 from vivia.oracle import client, framework
 from vivia.oracle import format as fmt
-from vivia.tools.errors import guarded
+from vivia.tools import tool
 from vivia.tools.explore import queries
 
 _FIELDS = ("flow_name", "operation_description", "operation")
 LIMIT = 25
 
 
-@guarded
+@tool
 def search_operations(
     texte: Annotated[
         str,

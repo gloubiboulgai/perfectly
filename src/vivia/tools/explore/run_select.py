@@ -7,13 +7,13 @@ from pydantic import Field
 from vivia.oracle import client
 from vivia.oracle import format as fmt
 from vivia.oracle.sql_guard import ensure_single_select
-from vivia.tools.errors import guarded
+from vivia.tools import tool
 from vivia.tools.explore import queries
 
 _DEFAULT_MAX_ROWS = 50
 
 
-@guarded
+@tool
 def run_select(
     sql: Annotated[
         str,

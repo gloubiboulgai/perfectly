@@ -8,13 +8,13 @@ from vivia.oracle import client
 from vivia.oracle import format as fmt
 from vivia.oracle.identifiers import ensure_identifier, resolve
 from vivia.oracle.sql_guard import ensure_safe_fragment
-from vivia.tools.errors import guarded
+from vivia.tools import tool
 from vivia.tools.explore import queries
 
 _FILTER_REQUIRED_ABOVE = 1_000_000  # lignes au-dela desquelles un filtre est obligatoire
 
 
-@guarded
+@tool
 def check_grain(
     table: Annotated[
         str, Field(description="Table ou vue a verifier, 'SCHEMA.NOM' ou nom seul si non ambigu.")

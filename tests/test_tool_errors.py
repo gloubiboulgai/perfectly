@@ -10,7 +10,7 @@ from unittest import mock
 import oracledb
 
 from vivia.oracle import client
-from vivia.tools.errors import guarded
+from vivia.tools import guarded
 from vivia.tools.explore.get_dependencies import get_dependencies
 from vivia.tools.explore.run_select import run_select
 
@@ -48,7 +48,7 @@ class GuardedTests(unittest.TestCase):
         )
 
     def test_a_bug_is_reported_with_the_tool_name_not_raised(self) -> None:
-        with self.assertLogs("vivia.tools.errors", "ERROR"):
+        with self.assertLogs("vivia.tools", "ERROR"):
             text = failing(RuntimeError("boom"))("x")
         self.assertIn("Erreur interne dans tool (RuntimeError : boom)", text)
 

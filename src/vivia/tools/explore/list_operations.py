@@ -6,13 +6,13 @@ from pydantic import Field
 
 from vivia.oracle import client, framework
 from vivia.oracle import format as fmt
-from vivia.tools.errors import guarded
+from vivia.tools import tool
 from vivia.tools.explore import queries
 
 LIMIT = 500
 
 
-@guarded
+@tool
 def list_operations(
     chaine: Annotated[str, Field(description="Chaine (ex. 'SDE_LOAD').")],
     flux: Annotated[

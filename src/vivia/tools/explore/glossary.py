@@ -8,10 +8,10 @@ from pydantic import Field
 
 from vivia.oracle import format as fmt
 from vivia.oracle.glossary import lookup
-from vivia.tools.errors import guarded
+from vivia.tools import tool
 
 
-@guarded
+@tool
 def glossary(
     termes: Annotated[
         list[str],

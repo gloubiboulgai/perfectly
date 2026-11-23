@@ -67,12 +67,10 @@ recoit que la question posee.
 
 ## Tools MCP
 
-`src/vivia/mcp/server.py` monte un sous-serveur FastMCP par categorie d'outils
-(`sanity.py`, `rendering.py`, `lineage.py`, `explore.py`, ...), sans namespace, en
-streamable-HTTP sur `http://mcp:8000/mcp`. La logique de chaque outil vit dans
-`src/vivia/tools/<categorie>/<outil>.py` (un fichier par outil) ; le module `mcp/<categorie>.py`
-ne fait que l'enregistrer (`@mcp.tool` ou `mcp.tool(...)`). `sanity.py` expose `now`, `calc`,
-`roll_dice` et `text_stats`, des outils jouets qui valident le mecanisme de tool call.
+Un outil = un fichier `src/vivia/tools/<categorie>/<outil>.py` dont la fonction du meme nom est
+decoree par `@tool` (`vivia/tools/__init__.py`). `src/vivia/mcp.py` importe tous les modules de
+`vivia.tools` : chaque `@tool` s'y enregistre, sans liste a tenir a jour. Le serveur tourne en
+streamable-HTTP sur `http://mcp:8000/mcp`. Regles d'ecriture d'un outil : `CLAUDE.md`.
 L'image embarque le code : apres modification, `docker compose build mcp` puis `up -d`.
 
 ## Telemetrie
@@ -189,7 +187,7 @@ un fichier par outil dans `src/vivia/tools/explore/` : `describe_table`, `search
 mode thin, pas de client Oracle a installer) lit `ORACLE_DSN`, `ORACLE_USER`, `ORACLE_PASSWORD`
 via `vivia.settings` (variables d'environnement, puis `.env`).
 
-Chaque outil est decore par `@guarded` (`tools/errors.py`) : une erreur ne remonte jamais en
+`@tool` applique `guarded` : une erreur ne remonte jamais en
 exception mais en texte que l'agent peut exploiter (objet inconnu, SQL rejete, erreur Oracle avec
 un conseil sur la suite a donner, bug interne). Les conseils par code ORA sont dans `oracle/format.py`.
 

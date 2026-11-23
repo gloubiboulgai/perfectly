@@ -7,13 +7,13 @@ from pydantic import Field
 from vivia.oracle import client
 from vivia.oracle import format as fmt
 from vivia.oracle.identifiers import ensure_identifier, resolve
-from vivia.tools.errors import guarded
+from vivia.tools import tool
 from vivia.tools.explore import queries
 
 LIMIT = 25
 
 
-@guarded
+@tool
 def distinct_values(
     table: Annotated[
         str, Field(description="Table ou vue source, 'SCHEMA.NOM' ou nom seul si non ambigu.")

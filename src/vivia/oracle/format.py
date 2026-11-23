@@ -53,13 +53,6 @@ def oracle_error(err: oracledb.Error) -> str:
     return " ".join(filter(None, [f"Erreur Oracle {code} : {message}", _HINTS.get(code)]))
 
 
-def internal_error(tool: str, err: Exception) -> str:
-    return (
-        f"Erreur interne dans {tool} ({type(err).__name__} : {err}). "
-        "Reformuler la demande ; si elle persiste, prevenir l'administrateur."
-    )
-
-
 # --- run_select --------------------------------------------------------------------------------
 
 

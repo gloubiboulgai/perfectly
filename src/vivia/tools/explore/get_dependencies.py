@@ -6,11 +6,11 @@ from pydantic import Field
 
 from vivia.oracle import client, framework
 from vivia.oracle import format as fmt
-from vivia.tools.errors import guarded
+from vivia.tools import tool
 from vivia.tools.explore import queries
 
 
-@guarded
+@tool
 def get_dependencies(
     table: Annotated[str, Field(description="Nom de la table, sans schema (ex. 'P_FLUX').")],
 ) -> str:

@@ -9,11 +9,11 @@ from vivia.oracle import client
 from vivia.oracle import format as fmt
 from vivia.oracle.identifiers import resolve
 from vivia.oracle.profile import profile_of_the_day
-from vivia.tools.errors import guarded
+from vivia.tools import tool
 from vivia.tools.explore import queries
 
 
-@guarded
+@tool
 def describe_table(
     table: Annotated[
         str,

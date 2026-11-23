@@ -1,6 +1,8 @@
 from vivia import lineage as lineage_parser
+from vivia.tools import tool
 
 
+@tool
 def sql_lineage(sql: str, columns: bool = False, target: str = "") -> str:
     """Lineage d'un script SQL Oracle (INSERT, MERGE, UPDATE, CREATE AS, ou SELECT + `target`) :
     graphe Mermaid source -> cible, puis la liste des aretes.

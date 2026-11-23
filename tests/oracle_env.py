@@ -4,18 +4,16 @@ Lit la meme configuration que `vivia.oracle.client` (`vivia.settings`), avec les
 conteneur `docker/oracle-test/docker-compose.yml` (compte AGENT, lecture seule).
 """
 
-import os
 import unittest
 
 import oracledb
 
 from vivia.oracle import client
-from vivia.settings import get_settings
+from vivia.settings import settings
 
-os.environ.setdefault("ORACLE_DSN", "localhost:1521/FREEPDB1")
-os.environ.setdefault("ORACLE_USER", "AGENT")
-os.environ.setdefault("ORACLE_PASSWORD", "Welcome_1")
-get_settings.cache_clear()  # `client` avait deja lu la config avant ces valeurs par defaut
+settings.oracle_dsn = settings.oracle_dsn or "localhost:1521/FREEPDB1"
+settings.oracle_user = settings.oracle_user or "AGENT"
+settings.oracle_password = settings.oracle_password or "Welcome_1"
 
 
 def require_oracle() -> None:

@@ -7,11 +7,8 @@ from pathlib import Path
 from typing import cast
 from unittest import mock
 
-from pydantic import SecretStr
-
 from vivia import configure
 from vivia.configure import OpenWebUI, connections, skills
-from vivia.settings import Settings
 
 
 class FakeOpenWebUI:
@@ -123,8 +120,7 @@ class ConnectionsTests(unittest.TestCase):
         }
         api = Api({"OPENAI_API_BASE_URLS": ["https://or/v1"], "OPENAI_API_KEYS": ["k0"],
                    "OPENAI_API_CONFIGS": {"0": {"enable": True}}})  # fmt: skip
-        settings = Settings.model_construct(llm_gateway_api_key=SecretStr("secret"))
-        with mock.patch.object(connections, "get_settings", return_value=settings):
+        with mock.patch.object(connections.settings, "llm_gateway_api_key", "secret"):
             configure.sync_connections(cast(OpenWebUI, api), [conn])
             path, body = api.posts[0]
             self.assertEqual(path, "/openai/config/update")
@@ -138,11 +134,7 @@ class ConnectionsTests(unittest.TestCase):
 
     def test_missing_key_stops_the_run(self) -> None:
         conn = {"url": "https://gw/v1", "api_key_env": "ABSENT_KEY"}
-        empty = Settings.model_construct()
-        with (
-            mock.patch.object(connections, "get_settings", return_value=empty),
-            self.assertRaises(SystemExit),
-        ):
+        with self.assertRaises(SystemExit):
             configure.sync_connections(mock.Mock(get=lambda path: {}), [conn])
 
 

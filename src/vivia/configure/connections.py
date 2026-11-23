@@ -1,9 +1,7 @@
 """Connexions OpenAI-compatibles `[[connections]]` : URL + cle lue dans `vivia.settings`."""
 
-from pydantic import SecretStr
-
 from vivia.configure.client import OpenWebUI
-from vivia.settings import get_settings
+from vivia.settings import settings
 
 
 def sync_connections(api: OpenWebUI, connections: list[dict]) -> None:
@@ -20,8 +18,7 @@ def sync_connections(api: OpenWebUI, connections: list[dict]) -> None:
     keys += [""] * (len(urls) - len(keys))
     configs = dict(current.get("OPENAI_API_CONFIGS") or {})
     for conn in connections:
-        secret = getattr(get_settings(), conn["api_key_env"].lower(), None)
-        key = secret.get_secret_value() if isinstance(secret, SecretStr) else ""
+        key = getattr(settings, conn["api_key_env"].lower(), "")
         if not key:
             raise SystemExit(f"{conn['api_key_env']} vide ou absente de vivia.settings (voir .env)")
         url = conn["url"].rstrip("/")

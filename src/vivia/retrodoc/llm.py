@@ -10,10 +10,10 @@ import httpx
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from pydantic import BaseModel, ValidationError
 
-from vivia.settings import get_settings
+from vivia.settings import settings
 
-URL = get_settings().retrodoc_llm_url
-MODEL = get_settings().retrodoc_model
+URL = settings.retrodoc_llm_url
+MODEL = settings.retrodoc_model
 
 _jinja = Environment(
     loader=FileSystemLoader(Path(__file__).with_name("prompts")),

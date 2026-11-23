@@ -105,7 +105,7 @@ def compare_sql(
     `#NOM#` sur les deux versions (comme `compile_sql`), puis execute chacune en entier (compte +
     somme de controle, sans rapatrier les lignes) pour comparer resultat et duree.
 
-    `max_seconds` borne chaque execution (defaut : ORACLE_CALL_TIMEOUT_MS). Pour une operation
+    `max_seconds` borne chaque execution (defaut : CALL_TIMEOUT_MS). Pour une operation
     sciemment longue (ex. 40 min) : itérer avec le defaut sur une version du SQL temporairement
     filtree/reduite, puis ne rappeler qu'une fois avec un `max_seconds` eleve, sans filtre, pour
     la mesure reelle avant de conclure.

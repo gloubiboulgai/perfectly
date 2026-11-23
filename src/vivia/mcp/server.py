@@ -9,7 +9,6 @@ namespace, les tools et resources gardent leurs noms/URIs d'origine.
 from fastmcp import FastMCP
 
 from vivia.mcp import explore, lineage, rendering
-from vivia.settings import get_settings
 
 mcp = FastMCP("vivia")
 mcp.mount(rendering.mcp)
@@ -18,7 +17,7 @@ mcp.mount(explore.mcp)
 
 
 def main() -> None:
-    mcp.run(transport="http", host="0.0.0.0", port=get_settings().port)
+    mcp.run(transport="http", host="0.0.0.0", port=8000)
 
 
 if __name__ == "__main__":

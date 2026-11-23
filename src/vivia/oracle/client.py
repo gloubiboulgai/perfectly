@@ -1,8 +1,6 @@
 """Connexion Oracle en lecture seule, une connexion par appel.
 
-La configuration vient de `vivia.settings` : `ORACLE_DSN`, `ORACLE_USER`, `ORACLE_PASSWORD`
-(obligatoires pour se connecter), `ORACLE_CALL_TIMEOUT_MS` et `ORACLE_MAX_ROWS` (optionnels).
-Le compte est suppose lecture seule (SELECT) ; ce module n'execute jamais de DDL/DML.
+Identifiants dans `vivia.settings`. Le compte est suppose lecture seule : jamais de DDL/DML ici.
 """
 
 from collections.abc import Generator
@@ -11,27 +9,24 @@ from typing import Any
 
 import oracledb
 
-from vivia.settings import get_settings
+from vivia.settings import settings
 
 # Un CLOB (ex. M_OPERATION.SQL_TEXT) revient en str, comme un VARCHAR2.
 oracledb.defaults.fetch_lobs = False
 
-CALL_TIMEOUT_MS = get_settings().oracle_call_timeout_ms
-MAX_ROWS = get_settings().oracle_max_rows
+CALL_TIMEOUT_MS = 30_000
+MAX_ROWS = 500
 
 
 @contextmanager
 def connection(max_seconds: float | None = None) -> Generator[oracledb.Connection]:
     """Une connexion par appel : ces outils servent un agent a la fois, pas un pool partage.
 
-    `max_seconds` remplace `ORACLE_CALL_TIMEOUT_MS` pour cet appel precis (ex. mesurer
+    `max_seconds` remplace `CALL_TIMEOUT_MS` pour cet appel precis (ex. mesurer
     sciemment une operation longue plutot que la couper au bout de 30s par defaut).
     """
-    s = get_settings()
-    if not (s.oracle_dsn and s.oracle_user and s.oracle_password.get_secret_value()):
-        raise ValueError("ORACLE_DSN, ORACLE_USER et ORACLE_PASSWORD doivent etre definis (.env).")
     conn = oracledb.connect(
-        dsn=s.oracle_dsn, user=s.oracle_user, password=s.oracle_password.get_secret_value()
+        dsn=settings.oracle_dsn, user=settings.oracle_user, password=settings.oracle_password
     )
     conn.call_timeout = int(max_seconds * 1000) if max_seconds is not None else CALL_TIMEOUT_MS
     try:

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from phoenix.client import Client
 
-from vivia.configure.client import Json, OpenWebUI
+from vivia.configure.client import Json, OpenWebUI, load_config
 
 QUESTIONS = Path(__file__).with_name("eval_questions.toml")
 DATASET = "vivia-explore"
@@ -93,19 +93,19 @@ EVALUATORS = [chaines_attendues, outil_attendu, latence]
 # --- Phoenix ----------------------------------------------------------------
 
 
-def push(client: Client, questions: list[dict], name: str = DATASET) -> Json:
+def push(client: Client, questions: list[dict]) -> Json:
     """Cree ou rafraichit le dataset : Phoenix en fait une nouvelle version du meme nom."""
     return client.datasets.create_dataset(
-        name=name,
+        name=DATASET,
         examples=examples(questions),
         dataset_description="Questions d'exploration Oracle (src/vivia/eval_questions.toml)",
     )
 
 
-def run(client: Client, api: OpenWebUI, model: str, name: str = DATASET) -> Json:
+def run(client: Client, api: OpenWebUI, model: str) -> Json:
     """Lance l'experience sur la derniere version du dataset."""
     return client.experiments.run_experiment(
-        dataset=client.datasets.get_dataset(dataset=name),
+        dataset=client.datasets.get_dataset(dataset=DATASET),
         task=lambda input: ask(api, model, input["question"]),
         evaluators=EVALUATORS,
         experiment_name=model,
@@ -128,25 +128,17 @@ def main() -> None:
     parser.add_argument(
         "command", choices=["push", "run"], help="push : dataset ; run : experience"
     )
-    parser.add_argument("--config", type=Path, default=Path("vivia.toml"))
     parser.add_argument("--model", help="defaut : le modele derive de vivia.toml")
-    parser.add_argument("--dataset", default=DATASET)
     args = parser.parse_args()
 
-    cfg = tomllib.loads(args.config.read_text())
-    client = Client(base_url=cfg.get("phoenix", {}).get("url", "http://127.0.0.1:6006"))
-
+    cfg = load_config()
+    client = Client(base_url=cfg["phoenix"]["url"])
     if args.command == "push":
-        push(client, load_questions(), args.dataset)
-        print(f"dataset '{args.dataset}' : {len(load_questions())} questions")
-        return
-
-    users = args.config.with_name("vivia.users.toml")
-    if not users.exists():
-        raise SystemExit(f"{users} absent (copier vivia.users.toml.example)")
-    cfg |= tomllib.loads(users.read_text())
-    api = OpenWebUI(cfg["openwebui"]["url"], cfg["admin"])
-    run(client, api, args.model or default_model(cfg), args.dataset)
+        push(client, load_questions())
+        print(f"dataset '{DATASET}' : {len(load_questions())} questions")
+    else:
+        api = OpenWebUI(cfg["openwebui"]["url"], cfg["admin"])
+        run(client, api, args.model or default_model(cfg))
 
 
 if __name__ == "__main__":

@@ -78,15 +78,15 @@ class TaskTests(unittest.TestCase):
 class PhoenixTests(unittest.TestCase):
     def test_push_envoie_les_exemples(self) -> None:
         client = mock.Mock()
-        ev.push(client, ev.load_questions(), "jeu")
+        ev.push(client, ev.load_questions())
         kwargs = client.datasets.create_dataset.call_args.kwargs
-        self.assertEqual(kwargs["name"], "jeu")
+        self.assertEqual(kwargs["name"], ev.DATASET)
         self.assertEqual(len(kwargs["examples"]), len(ev.load_questions()))
 
     def test_run_passe_dataset_task_et_evaluators(self) -> None:
         client, api = mock.Mock(), mock.Mock()
-        ev.run(client, api, "vivia-dwh", "jeu")
-        client.datasets.get_dataset.assert_called_once_with(dataset="jeu")
+        ev.run(client, api, "vivia-dwh")
+        client.datasets.get_dataset.assert_called_once_with(dataset=ev.DATASET)
         kwargs = client.experiments.run_experiment.call_args.kwargs
         self.assertEqual(kwargs["evaluators"], ev.EVALUATORS)
         self.assertEqual(kwargs["experiment_name"], "vivia-dwh")

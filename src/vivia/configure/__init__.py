@@ -4,11 +4,7 @@ Un module par type de ressource ; `main` les applique dans l'ordre des dependanc
 les connexions, skills et fonctions existent avant que les modeles ne les referencent.
 """
 
-import sys
-import tomllib
-from pathlib import Path
-
-from vivia.configure.client import OpenWebUI, deep_merge
+from vivia.configure.client import OpenWebUI, deep_merge, load_config
 from vivia.configure.connections import sync_connections
 from vivia.configure.functions import sync_functions
 from vivia.configure.models import sync_models, upsert_model
@@ -31,15 +27,7 @@ __all__ = [
 
 
 def main() -> None:
-    path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("vivia.toml")
-    cfg = tomllib.loads(path.read_text())
-
-    # Comptes et groupes : non commites (mots de passe en clair), dans un fichier a cote.
-    users_path = path.with_name("vivia.users.toml")
-    if not users_path.exists():
-        sys.exit(f"{users_path} absent (copier vivia.users.toml.example)")
-    cfg |= tomllib.loads(users_path.read_text())
-
+    cfg = load_config()
     api = OpenWebUI(cfg["openwebui"]["url"], cfg["admin"])
     print(f"> {cfg['openwebui']['url']} (admin {cfg['admin']['email']})")
 

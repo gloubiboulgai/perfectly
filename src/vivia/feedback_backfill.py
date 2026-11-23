@@ -8,12 +8,11 @@ d'empiler. Seuls les tours deja traces par `phoenix_tracing` ont un span a annot
 
 import argparse
 import importlib.util
-import tomllib
 from collections import Counter
 from pathlib import Path
 from types import ModuleType
 
-from vivia.configure.client import OpenWebUI
+from vivia.configure.client import OpenWebUI, load_config
 
 FUNCTION = Path("src/openwebui/functions/phoenix_feedback.py")
 
@@ -26,10 +25,6 @@ def load_function() -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def feedbacks(api: OpenWebUI) -> list[dict]:
-    return api.call("GET", "/api/v1/evaluations/feedbacks/all/export")
 
 
 def backfill(items: list[dict], project: str, endpoint: str, dry_run: bool = False) -> Counter:
@@ -55,29 +50,17 @@ def backfill(items: list[dict], project: str, endpoint: str, dry_run: bool = Fal
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
-    parser.add_argument("--config", type=Path, default=Path("vivia.toml"))
-    parser.add_argument(
-        "--endpoint", default="http://localhost:6006", help="Phoenix, vu depuis l'hote"
-    )
-    parser.add_argument("--project", help="defaut : valve project_name de phoenix_feedback")
     parser.add_argument("--dry-run", action="store_true", help="compte sans rien envoyer")
     args = parser.parse_args()
 
-    cfg = tomllib.loads(args.config.read_text())
-    users = args.config.with_name("vivia.users.toml")
-    if not users.exists():
-        raise SystemExit(f"{users} absent (copier vivia.users.toml.example)")
-    cfg |= tomllib.loads(users.read_text())
-
-    project = args.project
-    if not project:
-        declared = next((f for f in cfg.get("functions", []) if f["id"] == "phoenix_feedback"), {})
-        project = declared.get("valves", {}).get("project_name", "open-webui")
-
-    api = OpenWebUI(cfg["openwebui"]["url"], cfg["admin"])
-    items = feedbacks(api)
-    print(f"> {len(items)} feedbacks, projet Phoenix '{project}', {args.endpoint}")
-    stats = backfill(items, project, args.endpoint, args.dry_run)
+    cfg = load_config()
+    declared = next(f for f in cfg["functions"] if f["id"] == "phoenix_feedback")
+    project, endpoint = declared["valves"]["project_name"], cfg["phoenix"]["url"]
+    items = OpenWebUI(cfg["openwebui"]["url"], cfg["admin"]).call(
+        "GET", "/api/v1/evaluations/feedbacks/all/export"
+    )
+    print(f"> {len(items)} feedbacks, projet Phoenix '{project}', {endpoint}")
+    stats = backfill(items, project, endpoint, args.dry_run)
     print(", ".join(f"{k}={v}" for k, v in sorted(stats.items())) or "rien a faire")
 
 

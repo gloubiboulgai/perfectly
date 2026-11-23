@@ -1,5 +1,7 @@
 """Client REST d'Open WebUI, authentifie en admin."""
 
+import tomllib
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -7,6 +9,14 @@ import httpx
 # Reponse JSON d'Open WebUI : sa forme depend de l'endpoint, les appelants la lisent comme
 # un dict ou une liste selon l'appel.
 type Json = Any
+
+
+def load_config() -> dict:
+    """`vivia.toml` + `vivia.users.toml` (comptes et mots de passe, non commite)."""
+    users = Path("vivia.users.toml")
+    if not users.exists():
+        raise SystemExit(f"{users} absent (copier vivia.users.toml.example)")
+    return tomllib.loads(Path("vivia.toml").read_text()) | tomllib.loads(users.read_text())
 
 
 def deep_merge(base: object, patch: dict) -> dict:

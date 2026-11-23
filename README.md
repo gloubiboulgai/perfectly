@@ -209,9 +209,7 @@ naïfs : de la recherche de sous-chaînes, aucun LLM-as-judge, qui viendra plus 
 `src/vivia/mcp/explore.py` expose 10 outils de lecture du DWH Oracle (compte lecture seule),
 un fichier par outil dans `src/vivia/tools/explore/` : `describe_table`, `search_objects`,
 `run_select`, `check_grain`, `distinct_values`, `get_dependencies`, `glossary`, `get_operation`,
-`search_operations`, `list_operations`. Les outils de generation de SQL (`compile_sql`,
-`compare_sql`, `find_verified_query`) vivent dans `src/vivia/tools/text_to_sql/`, hors MCP tant
-que le text-to-sql n'est pas au programme ; ils ne partagent rien avec `explore`. La connexion (`src/vivia/oracle/client.py`, `python-oracledb` en
+`search_operations`, `list_operations`. La connexion (`src/vivia/oracle/client.py`, `python-oracledb` en
 mode thin, pas de client Oracle a installer) lit `ORACLE_DSN`, `ORACLE_USER`, `ORACLE_PASSWORD`
 via `vivia.settings` (variables d'environnement, puis `.env`).
 

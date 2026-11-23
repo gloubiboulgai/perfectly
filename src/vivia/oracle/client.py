@@ -50,16 +50,3 @@ def fetch(
         # `description` ne vaut None que hors SELECT ; ce module n'execute que des SELECT.
         columns = [d.name for d in cursor.description or ()]
         return columns, cursor.fetchmany(max_rows)
-
-
-def describe(sql: str, params: dict[str, Any] | None = None) -> list[tuple[str, str]]:
-    """Execute `sql` sans tirer de ligne ; renvoie (nom, type) de chaque colonne produite.
-
-    Sert a valider une requete (tables/colonnes/types) sans jamais lire de donnees :
-    l'appelant est responsable de bloquer les lignes en amont (ex. `WHERE 1 = 0`).
-    """
-    with connection() as conn, conn.cursor() as cursor:
-        cursor.execute(sql, params or {})
-        return [
-            (d.name, d.type_code.name.removeprefix("DB_TYPE_")) for d in cursor.description or ()
-        ]

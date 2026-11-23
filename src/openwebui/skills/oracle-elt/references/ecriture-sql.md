@@ -19,11 +19,11 @@ Complète `oracle-elt` (dialecte, checklist) : ce skill donne la **méthode** et
 3. **Vérifier les valeurs.** Avant de filtrer sur un code (`CD_STATUT = 'A'`), lire les valeurs
    réelles avec `distinct_values`. Ne jamais supposer un code, un libellé ou une casse.
 4. **Écrire**, en suivant §3 et §4.
-5. **Compiler** avec `compile_sql` et corriger jusqu'à « OK ». Un SQL non compilé n'est jamais
-   présenté comme correct.
-6. **Contrôler le résultat** sur un échantillon (`run_select`) : nombre de lignes plausible, pas
-   de doublon au grain annoncé, totaux cohérents. Pour une réécriture, `compare_sql` doit
-   donner le même nombre de lignes et la même somme de contrôle.
+5. **Exécuter** sur un échantillon avec `run_select` et corriger jusqu'à ce qu'il passe. Un SQL
+   non exécuté n'est jamais présenté comme correct.
+6. **Contrôler le résultat** : nombre de lignes plausible, pas de doublon au grain annoncé,
+   totaux cohérents. Pour une réécriture, comparer avec le SQL d'origine (`get_operation`) :
+   mêmes lignes, mêmes totaux.
 
 Si une information manque (colonne introuvable, règle métier ambiguë), le dire et demander,
 plutôt que deviner.

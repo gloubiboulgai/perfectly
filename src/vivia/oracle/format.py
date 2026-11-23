@@ -90,64 +90,6 @@ def check_grain_report(
     return "\n".join(lines)
 
 
-# --- compile_sql -----------------------------------------------------------------------------
-
-
-def _locate(sql: str, offset: int) -> tuple[int, int, str]:
-    """Ligne et colonne 1-based d'un offset Oracle, avec un extrait de 3 lignes autour."""
-    head = sql[:offset]
-    line = head.count("\n") + 1
-    column = offset - (head.rfind("\n") + 1) + 1
-    lines = sql.splitlines()
-    extract = "\n".join(lines[max(0, line - 2) : line + 1])
-    return line, column, extract
-
-
-def compile_error(err: oracledb.DatabaseError, resolved_sql: str) -> str:
-    (error,) = err.args
-    line, column, extract = _locate(resolved_sql, getattr(error, "offset", 0) or 0)
-    return (
-        f"{error.full_code} a la ligne {line}, colonne {column} :\n{error.message.strip()}\n\n"
-        f"```\n{extract}\n```"
-    )
-
-
-def compile_ok(columns: list[tuple[str, str]]) -> str:
-    return "OK — colonnes : " + ", ".join(f"{name} ({kind})" for name, kind in columns)
-
-
-# --- compare_sql -------------------------------------------------------------------------------
-
-
-def compare_sql_timeout(max_seconds: float, nouveau: bool) -> str:
-    cote = "nouveau" if nouveau else "original (M_OPERATION)"
-    return (
-        f"Depassement de max_seconds={max_seconds:g}s sur le SQL {cote} — pas une erreur de "
-        "compilation. Pour iterer vite : filtrer/reduire temporairement le volume dans le SQL "
-        "lui-meme. Pour mesurer l'operation reelle : rappeler avec un `max_seconds` plus grand."
-    )
-
-
-def compare_sql_report(
-    n_old: int,
-    checksum_old: int,
-    duree_old: float,
-    n_new: int,
-    checksum_new: int,
-    duree_new: float,
-) -> str:
-    identique = n_old == n_new and checksum_old == checksum_new
-    verdict = "IDENTIQUE" if identique else "DIFFERENT — ne pas deployer, verifier la logique"
-    delta = duree_old - duree_new
-    pct = (delta / duree_old * 100) if duree_old else 0.0
-    return (
-        f"Resultat : {verdict}\n"
-        f"- original : {n_old} ligne(s), checksum {checksum_old}, {duree_old:.2f}s\n"
-        f"- nouveau  : {n_new} ligne(s), checksum {checksum_new}, {duree_new:.2f}s\n"
-        f"- gain : {delta:+.2f}s ({pct:+.1f}%)"
-    )
-
-
 # --- describe_table --------------------------------------------------------------------------
 
 

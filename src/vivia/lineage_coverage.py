@@ -23,7 +23,7 @@ from typing import Never
 from sqlglot import exp
 from sqlglot.schema import ensure_schema
 
-from vivia.lineage import lineage, mask_templates
+from vivia.lineage import lineage, mask_templates, prepare
 from vivia.oracle import client, framework
 
 OUT = Path("artifacts/lineage_coverage")
@@ -52,10 +52,24 @@ TRAC_DATA_ALL = (
 )
 # SQL qu'on ne sait pas analyser : a signaler, jamais a ignorer en silence.
 UNSUPPORTED = {
-    "plsql": re.compile(r"^\s*(BEGIN|DECLARE)\b|EXECUTE\s+IMMEDIATE", re.I),
+    "plsql": re.compile(
+        r"^\s*(<<\s*\w+\s*>>\s*)?(BEGIN|DECLARE)\b|EXECUTE\s+IMMEDIATE", re.I | re.M
+    ),
     "with_function": re.compile(r"\bWITH\s+(FUNCTION|PROCEDURE)\b", re.I),
     "insert_all": re.compile(r"^\s*INSERT\s+(ALL|FIRST)\b", re.I),
 }
+# Chaines et commentaires : un BEGIN ou un INSERT ALL qui s'y trouve n'est pas du code.
+_NOT_CODE = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.S)
+
+
+def unsupported_kind(sql: str) -> str | None:
+    """Premiere forme que le parseur ne sait pas lire (PL/SQL, INSERT ALL...), ou None. Le test
+    se fait hors commentaires et chaines : un bloc `-- charge` puis `BEGIN ... END;` est du
+    PL/SQL, et un `begin` dans un commentaire n'en est pas."""
+    code = _NOT_CODE.sub(lambda m: " " * len(m[0]) if m[0][0] != "'" else "''", sql)
+    return next((k for k, rx in UNSUPPORTED.items() if rx.search(code)), None)
+
+
 NOISE = {"DUAL", "ROWNUM", "LEVEL", "ROWID", "SYSDATE"}  # lus par le SQL, jamais dans TRAC_DATA
 _state: dict = {}
 
@@ -222,7 +236,7 @@ def _analyze(job: tuple) -> dict:
     op, limit = job
     cible, sql = op[4], op[5] or ""
     out = {"op": op_id(op), "cible": cible, "lignes": sql.count("\n") + 1}
-    if kind := next((k for k, rx in UNSUPPORTED.items() if rx.search(sql)), None):
+    if kind := unsupported_kind(sql):
         return out | {"statut": f"non_analysable:{kind}"}
     out["templates"] = odd_templates(sql)
     target = target_of(cible) or None  # sans cible : seuls les INSERT/MERGE nomment leur table
@@ -247,7 +261,9 @@ def _analyze(job: tuple) -> dict:
         sources.setdefault(e["target"].rsplit(".", 1)[-1], set()).add(e["source"])
     names = []
     if target:
-        names = _state["schema"].column_names(exp.to_table(target, dialect="oracle"))
+        names = _state["schema"].column_names(
+            exp.to_table(prepare(target, _state["schema"]), dialect="oracle")
+        )
     wanted = names or list(sources)
     star = [c for c in wanted if any(s.endswith(".*") for s in sources.get(c, ()))]
     none = [c for c in wanted if c not in sources]

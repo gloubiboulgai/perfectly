@@ -7,13 +7,15 @@ dans un identifiant, pas en premiere position) avant le parsing, puis restitues 
 import argparse
 import re
 import sys
+from collections.abc import Mapping
 from pathlib import Path
+from typing import cast
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.lineage import lineage as _column_lineage
 from sqlglot.optimizer.qualify import qualify
-from sqlglot.schema import Schema, ensure_schema
+from sqlglot.schema import MappingSchema, Schema, ensure_schema
 
 # `$` est un caractere d'identifiant Oracle valide : il apparait dans des noms reels (T$, P_X$1).
 _TPL = re.compile(r"#([\w$]+)#")
@@ -29,6 +31,27 @@ def mask_templates(sql: str) -> str:
     traite comme un nom plutot que de bloquer sur `#` en premiere position. Un nom de table
     templatifie `#SCHEMA.TABLE#` devient simplement `SCHEMA.TABLE`."""
     return _TPL.sub(r"TPL#\1#", _TPL_TABLE.sub(r"\1", sql))
+
+
+def resolve_known_templates(sql: str, schema: Schema) -> str:
+    """`TPL#NOM#` -> `NOM` quand NOM est un schema ou une table du dictionnaire : `#DMDTRG#.#T#`
+    se lit `DMDTRG.T` et retrouve ses colonnes. Sans cela, qualify ne connait pas la table et
+    ne sait pas rattacher une colonne non prefixee (`cd_calendrier`) a sa source. Un gabarit
+    inconnu (`#PNDATE#`, `#SCH#_STG`) reste masque."""
+    if "TPL#" not in sql or not isinstance(schema, MappingSchema) or schema.empty:
+        return sql
+    mapping = cast("Mapping[str, Mapping[str, object]]", schema.mapping)
+
+    def known(name: str) -> bool:
+        key = name.upper()
+        return key in mapping or any(key in tables for tables in mapping.values())
+
+    return _MASK.sub(lambda m: m[1] if known(m[1]) else m[0], sql)
+
+
+def prepare(sql: str, schema: Schema) -> str:
+    """SQL pret a parser : gabarits masques ou resolus, marqueurs `(+)` retires."""
+    return strip_join_marks(resolve_known_templates(mask_templates(sql), schema))
 
 
 def strip_join_marks(sql: str) -> str:
@@ -84,9 +107,9 @@ def lineage(
     """
     edges = {}
     mapping = ensure_schema(schema, dialect="oracle")  # construit une seule fois
-    for stmt in sqlglot.parse(strip_join_marks(mask_templates(sql)), read="oracle"):
+    for stmt in sqlglot.parse(prepare(sql, mapping), read="oracle"):
         if target and isinstance(stmt, exp.Query):
-            table = exp.to_table(mask_templates(target), dialect="oracle")
+            table = exp.to_table(prepare(target, mapping), dialect="oracle")
             stmt = exp.Create(this=table, kind="TABLE", expression=stmt)
         if not isinstance(stmt, _WRITES):
             continue

@@ -57,6 +57,25 @@ class AnalyzeTests(unittest.TestCase):
         self.assertEqual(row["statut"], "erreur")
         self.assertTrue(row["message"])
 
+    def test_plsql_blocks_are_skipped_even_behind_a_comment_or_a_label(self) -> None:
+        for sql in (
+            "-- charge du jour\nBEGIN\n  NULL;\nEND;",
+            "/* v2 */ BEGIN NULL; END;",
+            "<<main>> BEGIN NULL; END;",
+            "DECLARE n NUMBER; BEGIN NULL; END;",
+            "INSERT INTO T (A) SELECT 1 FROM DUAL;\nBEGIN\n  NULL;\nEND;",
+        ):
+            with self.subTest(sql=sql):
+                self.assertEqual(cov.analyze(op(sql))["statut"], "non_analysable:plsql")
+
+    def test_begin_in_a_comment_or_a_string_is_not_plsql(self) -> None:
+        for sql in (
+            "-- BEGIN\nINSERT INTO T (A) SELECT 1 FROM DUAL",
+            "INSERT INTO T (A) SELECT 'BEGIN' FROM DUAL",
+        ):
+            with self.subTest(sql=sql):
+                self.assertNotEqual(cov.analyze(op(sql))["statut"], "non_analysable:plsql")
+
     def test_operation_without_target_table(self) -> None:
         """TABLE_CIBLE vide : un INSERT garde sa table, un SELECT seul est signale."""
         job = lambda sql: (("CH", "T", 1, None, None, sql), 60)  # noqa: E731
@@ -178,6 +197,27 @@ class MainTests(unittest.TestCase):
             mock.patch.object(sys, "argv", ["vivia-lineage-coverage", "--resume"]),
         ):
             cov.main()
+
+
+class LoadTests(unittest.TestCase):
+    def test_only_the_versions_still_valid_are_read(self) -> None:
+        """Operations et sources declarees : validity_end_date > SYSDATE, jamais l'historique."""
+        seen: list[str] = []
+
+        def fetch(sql: str, params: dict | None = None, **_: object) -> tuple[list, list]:
+            seen.append(sql)
+            return [], []
+
+        with (
+            mock.patch.object(cov.framework, "union", lambda view, columns: f"<{view}>"),
+            mock.patch.object(cov.client, "fetch", fetch),
+        ):
+            cov.load([], None)
+        operations = next(q for q in seen if "<V_M_OPERATION>" in q)
+        trac = next(q for q in seen if "<V_M_TRAC_DATA>" in q)
+        self.assertIn("validity_end_date > SYSDATE", operations)
+        self.assertIn("validity_end_date > SYSDATE", trac)
+        self.assertIn("validity_end_date", cov.OPERATION_SOURCE)
 
 
 class SummaryTests(unittest.TestCase):

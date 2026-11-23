@@ -176,3 +176,19 @@ def test_unsupported_forms_fail_loudly_and_are_reported() -> None:
         with pytest.raises(ParseError):
             lineage(sql, target="X.Y")
         assert odd_templates(sql), form  # jamais un echec muet : la forme est signalee
+
+
+def test_templated_names_found_in_the_dictionary_resolve_their_columns() -> None:
+    # #DMDTRG#.#T_SIMLEY# : sans le dictionnaire, la table est inconnue et la colonne non prefixee
+    # `cd_calendrier` ne peut etre rattachee a aucune source.
+    schema = {"DMDTRG": {"T_SIMLEY": {"CD_CALENDRIER": "V"}, "T_OUT": {"A": "V"}}}
+    sql = "INSERT INTO #DMDTRG#.#T_OUT# (A) SELECT cd_calendrier FROM #DMDTRG#.#T_SIMLEY#"
+    edges = lineage(sql, columns=True, schema=schema)
+    assert edges == [{"source": "DMDTRG.T_SIMLEY.CD_CALENDRIER", "target": "DMDTRG.T_OUT.A"}]
+
+
+def test_unknown_template_stays_masked() -> None:
+    schema = {"DMDTRG": {"T_SIMLEY": {"CD_CALENDRIER": "V"}}}
+    sql = "INSERT INTO #SCH#.T_OUT (A) SELECT s.CD_CALENDRIER FROM #SCH#.T_SIMLEY s"
+    edges = lineage(sql, columns=True, schema=schema)
+    assert edges == [{"source": "#SCH#.T_SIMLEY.CD_CALENDRIER", "target": "#SCH#.T_OUT.A"}]

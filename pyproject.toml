@@ -55,7 +55,7 @@ testpaths = ["tests"]
 
 # Meme analyse pour Pylance dans l'editeur et `pyright` en ligne de commande.
 [tool.pyright]
-include = ["src", "tests", "openwebui"]
+include = ["src", "tests"]
 venvPath = "."
 venv = ".venv"
 typeCheckingMode = "standard"

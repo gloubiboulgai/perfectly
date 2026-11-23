@@ -1,8 +1,12 @@
 """Client REST d'Open WebUI, authentifie en admin."""
 
+from typing import Any
+
 import httpx
 
-type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
+# Reponse JSON d'Open WebUI : sa forme depend de l'endpoint, les appelants la lisent comme
+# un dict ou une liste selon l'appel.
+type Json = Any
 
 
 def deep_merge(base: object, patch: dict) -> dict:

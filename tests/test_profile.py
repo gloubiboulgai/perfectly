@@ -9,6 +9,7 @@ import oracledb
 from vivia.oracle import client
 from vivia.oracle import format as fmt
 from vivia.oracle import profile as prof
+from vivia.oracle.identifiers import ObjectName
 
 COLUMNS = (
     ("ID", "NUMBER"),
@@ -60,8 +61,14 @@ class Oracle:
 
 
 class ProfileTests(unittest.TestCase):
-    def run_profile(self, **kwargs: int | bool) -> tuple[dict, Oracle]:
-        oracle = Oracle(**kwargs)
+    def run_profile(
+        self,
+        sample_rows: int = 2000,
+        no_sample: bool = False,
+        count_fails: bool = False,
+        first_rows: int = 5000,
+    ) -> tuple[dict, Oracle]:
+        oracle = Oracle(sample_rows, no_sample, count_fails, first_rows)
         with mock.patch.object(client, "fetch", oracle):
             result = prof.profile("SDETRG", "P_TIERS", COLUMNS)
         assert result is not None
@@ -171,14 +178,9 @@ class TextTests(unittest.TestCase):
         self.assertIn("N/A (sentinelle) 40 %", fmt.profile_text(s, 100))
 
     def test_report_puts_the_profile_next_to_each_column_and_explains_a_missing_one(self) -> None:
-        class Obj:
-            schema, name = "SDETRG", "P_TIERS"
-
-            def __str__(self) -> str:
-                return "SDETRG.P_TIERS"
-
+        obj = ObjectName("SDETRG", "P_TIERS")
         cols = [("ID", "NUMBER", "N", None), ("NOTE", "CLOB", "Y", None)]
-        report = fmt.describe_table_report(Obj(), cols, [], [], [], None, None, self.result)
+        report = fmt.describe_table_report(obj, cols, [], [], [], None, None, self.result)
         self.assertIn(
             "Lignes : 12 345 678. Profil (apres le signe |) calcule sur un echantillon aleatoire "
             "de 2 000 lignes.",
@@ -189,7 +191,7 @@ class TextTests(unittest.TestCase):
         self.assertIn("- `NOTE` CLOB NULL", report)
         self.assertNotIn("CLOB NULL |", report)  # LOB : pas de profil
         failed = fmt.describe_table_report(
-            Obj(), cols, [], [], [], None, None, "Profil non calcule (ORA-00942)."
+            obj, cols, [], [], [], None, None, "Profil non calcule (ORA-00942)."
         )
         self.assertIn("Profil non calcule (ORA-00942).", failed)
         self.assertNotIn("|", failed.split("### Colonnes")[1].split("###")[0])

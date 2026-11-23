@@ -374,7 +374,7 @@ class Filter:
         key: tuple,
         *,
         context: Context,
-        start_time: int,
+        start_time: int | None,
         attributes: dict,
     ) -> trace.Span:
         # Le trace id ne sert qu'aux racines (les enfants heritent de leur parent) :

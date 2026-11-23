@@ -12,7 +12,7 @@ from pathlib import Path
 
 from phoenix.client import Client
 
-from vivia.configure.client import OpenWebUI
+from vivia.configure.client import Json, OpenWebUI
 
 QUESTIONS = Path(__file__).with_name("eval_questions.toml")
 DATASET = "vivia-explore"
@@ -93,7 +93,7 @@ EVALUATORS = [chaines_attendues, outil_attendu, latence]
 # --- Phoenix ----------------------------------------------------------------
 
 
-def push(client: Client, questions: list[dict], name: str = DATASET) -> object:
+def push(client: Client, questions: list[dict], name: str = DATASET) -> Json:
     """Cree ou rafraichit le dataset : Phoenix en fait une nouvelle version du meme nom."""
     return client.datasets.create_dataset(
         name=name,
@@ -102,7 +102,7 @@ def push(client: Client, questions: list[dict], name: str = DATASET) -> object:
     )
 
 
-def run(client: Client, api: OpenWebUI, model: str, name: str = DATASET) -> object:
+def run(client: Client, api: OpenWebUI, model: str, name: str = DATASET) -> Json:
     """Lance l'experience sur la derniere version du dataset."""
     return client.experiments.run_experiment(
         dataset=client.datasets.get_dataset(dataset=name),

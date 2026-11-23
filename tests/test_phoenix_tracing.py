@@ -115,14 +115,14 @@ class Harness(unittest.IsolatedAsyncioTestCase):
             )
 
     async def request_at(
-        self, payload: dict, metadata: dict, at: float, filter_: tracing.Filter | None = None
+        self, payload: dict, metadata: dict | None, at: float, filter_: tracing.Filter | None = None
     ) -> None:
         with patch.object(tracing.time, "time_ns", return_value=int(at * 1e9)):
             returned = await (filter_ or self.filter).request(payload, metadata)
         self.assertIs(returned, payload)
 
     async def stream_at(
-        self, event: dict, metadata: dict, at: float, filter_: tracing.Filter | None = None
+        self, event: dict, metadata: dict | None, at: float, filter_: tracing.Filter | None = None
     ) -> None:
         before = copy.deepcopy(event)
         with patch.object(tracing.time, "time_ns", return_value=int(at * 1e9)):

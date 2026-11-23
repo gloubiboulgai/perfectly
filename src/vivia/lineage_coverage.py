@@ -29,6 +29,8 @@ from vivia.oracle import client, framework
 OUT = Path("artifacts/lineage_coverage")
 ALL = 10_000_000
 LOAD_SECONDS = 600
+TIMEOUT = 60  # secondes par operation
+SAMPLES = 10  # operations exportees dans sample/
 
 # SQL propre a ce script (il ne partage rien avec les outils du MCP explore).
 OPERATION_SOURCE = (
@@ -223,17 +225,15 @@ def op_id(op: tuple) -> str:
     return f"{op[0]}.{op[1]}.{op[2]}"
 
 
-def analyze(job: tuple) -> dict:
+def analyze(op: tuple) -> dict:
     """Une operation -> une ligne de rapport. Ne leve jamais : tout echec devient un statut."""
     try:
-        return _analyze(job)
+        return _analyze(op)
     except Exception as err:
-        return {"op": op_id(job[0]), "cible": job[0][4], "statut": "erreur",
-                "message": short_error(err)}  # fmt: skip
+        return {"op": op_id(op), "cible": op[4], "statut": "erreur", "message": short_error(err)}
 
 
-def _analyze(job: tuple) -> dict:
-    op, limit = job
+def _analyze(op: tuple) -> dict:
     cible, sql = op[4], op[5] or ""
     out = {"op": op_id(op), "cible": cible, "lignes": sql.count("\n") + 1}
     if kind := unsupported_kind(sql):
@@ -242,10 +242,10 @@ def _analyze(job: tuple) -> dict:
     target = target_of(cible) or None  # sans cible : seuls les INSERT/MERGE nomment leur table
     start = time.perf_counter()
     try:
-        with time_limit(limit):
+        with time_limit(TIMEOUT):
             edges = lineage(sql, columns=True, schema=_state["schema"], target=target)
     except Timeout:
-        return out | {"statut": "timeout", "secondes": limit}
+        return out | {"statut": "timeout", "secondes": TIMEOUT}
     except Exception as err:
         return out | {
             "statut": "erreur",
@@ -351,7 +351,7 @@ def summarize(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def dump_failures(rows: list[dict], ops: list[tuple], limit: int = 12) -> int:
+def dump_failures(rows: list[dict], ops: list[tuple]) -> int:
     """Un fichier SQL par mode d'echec distinct, dans failures/ : de quoi corriger le parseur
     sans repasser par la base. Le nom du fichier porte le nombre d'operations concernees."""
     out = OUT / "failures"
@@ -361,7 +361,7 @@ def dump_failures(rows: list[dict], ops: list[tuple], limit: int = 12) -> int:
     sql_of = {op_id(op): (op[5] or "") for op in ops}
     broken = [r for r in rows if r["statut"] in ("erreur", "timeout")]
     modes = Counter(r.get("message", r["statut"]) for r in broken)
-    for rank, (mode, count) in enumerate(modes.most_common(limit), 1):
+    for rank, (mode, count) in enumerate(modes.most_common(12), 1):
         row = next(r for r in broken if r.get("message", r["statut"]) == mode)
         slug = re.sub(r"\W+", "_", mode.lower())[:60].strip("_")
         header = (
@@ -374,7 +374,7 @@ def dump_failures(rows: list[dict], ops: list[tuple], limit: int = 12) -> int:
     return len(modes)
 
 
-def write_sample(ops: list[tuple], rows: list[dict], n: int, trac: dict[str, set[str]]) -> int:
+def write_sample(ops: list[tuple], rows: list[dict], trac: dict[str, set[str]]) -> int:
     """Pour `n` operations analysees sans erreur : les aretes colonne calculees en face des
     sources declarees dans TRAC_DATA. Sert a verifier que le lignage est JUSTE, pas seulement
     present : la couverture ne mesure que le second."""
@@ -383,7 +383,7 @@ def write_sample(ops: list[tuple], rows: list[dict], n: int, trac: dict[str, set
         old.unlink()
     out.mkdir(parents=True, exist_ok=True)
     sql_of = {op_id(op): (op[5] or "", op[4]) for op in ops}
-    good = [r for r in rows if r["statut"] == "ok"][:: max(1, len(rows) // max(n, 1))][:n]
+    good = [r for r in rows if r["statut"] == "ok"][:: max(1, len(rows) // SAMPLES)][:SAMPLES]
     for row in good:
         sql, cible = sql_of.get(row["op"], ("", None))
         target = target_of(cible) or None
@@ -436,15 +436,8 @@ def main() -> None:
     )
     parser.add_argument("-n", type=int, help="nombre maximal d'operations")
     parser.add_argument("-j", type=int, default=4, help="processus en parallele")
-    parser.add_argument("-t", "--timeout", type=int, default=60, help="secondes par operation")
     parser.add_argument(
         "--resume", action="store_true", help="reprend report.jsonl : refait seulement les erreurs"
-    )
-    parser.add_argument(
-        "--sample", type=int, default=10, help="operations exportees dans sample/ (0 : aucune)"
-    )
-    parser.add_argument(
-        "--preflight", action="store_true", help="n'imprime que le pre-vol, sans analyser"
     )
     args = parser.parse_args()
 
@@ -454,8 +447,6 @@ def main() -> None:
     before = preflight(ops, columns)
     (OUT / "preflight.txt").write_text(before + "\n")
     print(before)
-    if args.preflight:
-        return
     report = OUT / "report.jsonl"
     kept = (
         [json.loads(x) for x in report.read_text().splitlines()]
@@ -466,7 +457,7 @@ def main() -> None:
         r for r in kept if r["statut"] != "erreur"
     ]  # les erreurs sont refaites : le code change
     done = {r["op"] for r in rows}
-    jobs = [(op, args.timeout) for op in ops if op_id(op) not in done]
+    jobs = [op for op in ops if op_id(op) not in done]
     print(f"{len(jobs)} a analyser, {len(done)} deja faites", file=sys.stderr)
     pool = ProcessPoolExecutor(args.j, initializer=init, initargs=(columns, trac))
     with report.open("w") as out, pool:
@@ -481,7 +472,7 @@ def main() -> None:
     summary = summarize(rows)
     modes = dump_failures(rows, ops)
     init(columns, trac)  # meme etat que les process, pour l'echantillon ci-dessous
-    sampled = write_sample(ops, rows, args.sample, trac) if args.sample else 0
+    sampled = write_sample(ops, rows, trac)
     summary += (
         f"\n\n{modes} mode(s) d'echec distinct(s) dans {OUT / 'failures'} (un .sql chacun)."
         f"\n{sampled} operation(s) a relire dans {OUT / 'sample'}."

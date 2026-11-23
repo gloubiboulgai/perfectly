@@ -23,8 +23,8 @@ COLUMNS = {
 TRAC = {"T": {"P_TIERS"}}
 
 
-def op(sql: str, cible: str = "T", nr: int = 1) -> tuple[tuple, int]:
-    return (("CH", "T", nr, None, cible, sql), 60)
+def op(sql: str, cible: str = "T", nr: int = 1) -> tuple:
+    return ("CH", "T", nr, None, cible, sql)
 
 
 class AnalyzeTests(unittest.TestCase):
@@ -78,7 +78,7 @@ class AnalyzeTests(unittest.TestCase):
 
     def test_operation_without_target_table(self) -> None:
         """TABLE_CIBLE vide : un INSERT garde sa table, un SELECT seul est signale."""
-        job = lambda sql: (("CH", "T", 1, None, None, sql), 60)  # noqa: E731
+        job = lambda sql: ("CH", "T", 1, None, None, sql)  # noqa: E731
         row = cov.analyze(job("INSERT INTO SDETRG.T (A) SELECT t.ID_TIERS FROM SDEINT.V_P_TIERS t"))
         self.assertEqual((row["statut"], row["colonnes"], row["cible"]), ("ok", 1, None))
         self.assertEqual(cov.analyze(job("SELECT 1 FROM DUAL"))["statut"], "sans_cible")
@@ -249,7 +249,7 @@ class DatabaseTests(unittest.TestCase):
     def test_every_operation_of_the_test_database_is_analyzed(self) -> None:
         ops, columns, trac = cov.load([], None)
         cov.init(columns, trac)
-        rows = [cov.analyze((op, 60)) for op in ops]
+        rows = [cov.analyze(op) for op in ops]
         self.assertTrue(
             any(r["op"].endswith("W_CLIENT_360.4") and r["statut"] == "ok" for r in rows)
         )

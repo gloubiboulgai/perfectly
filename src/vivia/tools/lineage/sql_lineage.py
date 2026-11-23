@@ -17,4 +17,4 @@ def sql_lineage(
     ids = dict.fromkeys(n for e in raw_edges for n in (e["source"], e["target"]))
     nodes = [GraphNode(id=n, group=n.rsplit(".", 1)[0]) for n in ids] if columns else []
     title = "Lineage par colonne" if columns else "Lineage par table"
-    return graph(edges, nodes, title=title, subtitle=f"{len(edges)} aretes", directed=True)
+    return graph(edges, nodes, title=title, directed=True)

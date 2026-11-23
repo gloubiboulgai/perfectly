@@ -52,7 +52,6 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 h1 { margin: 0 0 2px; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
-.sub { margin: 0 0 12px; font-size: 12px; color: var(--vivia-muted); }
 .err {
   padding: 10px 12px; border-radius: 8px; font-size: 12px;
   background: color-mix(in srgb, #ef4444 12%, transparent);
@@ -170,7 +169,6 @@ function svg(tag, attrs = {}, text) {
 
 function heading(data) {
   document.getElementById("title").textContent = data?.title ?? "";
-  document.getElementById("sub").textContent = data?.subtitle ?? "";
 }
 
 async function start(render) {
@@ -211,7 +209,6 @@ def _document(script: str, extra_css: str = "") -> str:
 </head>
 <body>
 <h1 id="title"></h1>
-<p class="sub" id="sub"></p>
 <div id="view"></div>
 <script>
 const COLORS = {list(_SERIES_COLORS)!r};
@@ -258,7 +255,7 @@ function render(data) {
 
   const kind = data.kind ?? "bar";
   const width = Math.max(320, Math.min(view.clientWidth || 720, 1100));
-  const height = Math.max(200, Math.min(data.height ?? 300, 700));
+  const height = 300;
   const inner = { w: width - PAD.left - PAD.right, h: height - PAD.top - PAD.bottom };
 
   const flat = series.flatMap((s) => s.values.filter((v) => typeof v === "number"));
@@ -398,7 +395,7 @@ function render(data) {
   if (!nodes.length) throw new Error("aucun noeud");
 
   const width = Math.max(320, Math.min(view.clientWidth || 720, 1100));
-  const height = Math.max(260, Math.min(data.height ?? 420, 760));
+  const height = 420;
   const groups = [...new Set(nodes.map((n) => n.group ?? ""))];
   const links = edges
     .map((e) => ({ ...e, a: byId.get(String(e.source)), b: byId.get(String(e.target)) }))
@@ -409,10 +406,7 @@ function render(data) {
     degree.set(link.a.id, degree.get(link.a.id) + 1);
     degree.set(link.b.id, degree.get(link.b.id) + 1);
   }
-  const radius = (node) =>
-    typeof node.value === "number"
-      ? Math.max(5, Math.min(22, 5 + Math.sqrt(Math.abs(node.value)) * 2.2))
-      : Math.max(6, Math.min(18, 6 + degree.get(node.id) * 1.6));
+  const radius = (node) => Math.max(6, Math.min(18, 6 + degree.get(node.id) * 1.6));
 
   // Depart en cercle : deterministe, et evite les configurations degenerees
   // ou tous les noeuds partent du meme point.
@@ -508,7 +502,7 @@ function render(data) {
       const dx = link.b.x - link.a.x;
       const dy = link.b.y - link.a.y;
       const d = Math.hypot(dx, dy) || 1;
-      const pull = ((d - spring) / d) * 0.08 * (link.weight ?? 1);
+      const pull = ((d - spring) / d) * 0.08;
       link.a.vx += dx * pull; link.a.vy += dy * pull;
       link.b.vx -= dx * pull; link.b.vy -= dy * pull;
     }

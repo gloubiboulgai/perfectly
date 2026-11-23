@@ -41,13 +41,6 @@ def chart(
             "'area' (aires sous la ligne)."
         ),
     ] = "bar",
-    subtitle: Annotated[
-        str,
-        Field(description="Sous-titre, typiquement la source des donnees ou la methode de calcul."),
-    ] = "",
-    height: Annotated[
-        int, Field(description="Hauteur du graphique en pixels.", ge=120, le=700)
-    ] = 300,
 ) -> dict[str, Any]:
     """Trace un graphique (barres, lignes ou aires) a partir de series chiffrees.
 
@@ -56,9 +49,7 @@ def chart(
     """
     return {
         "title": title,
-        "subtitle": subtitle,
         "kind": kind,
         "labels": labels,
         "series": [s.model_dump(exclude_defaults=True) for s in series],
-        "height": height,
     }

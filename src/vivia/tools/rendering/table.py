@@ -20,9 +20,6 @@ def table(
         ),
     ] = None,
     title: Annotated[str, Field(description="Titre affiche au-dessus du tableau.")] = "",
-    subtitle: Annotated[
-        str, Field(description="Sous-titre, typiquement la source des donnees.")
-    ] = "",
 ) -> dict[str, Any]:
     """Affiche des donnees tabulaires, triables par colonne et filtrables.
 
@@ -31,7 +28,6 @@ def table(
     """
     return {
         "title": title,
-        "subtitle": subtitle,
         "columns": columns or None,
         "rows": rows,
     }

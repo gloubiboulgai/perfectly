@@ -23,7 +23,7 @@ ANSWERS = {
 }
 
 
-def fake_fetch(query, params: dict | None = None, max_rows=0):
+def fake_fetch(query: str, params: dict | None = None, max_rows: int = 0) -> tuple[list, list]:
     params = params or {}
     if query == sql.COLUMNS:
         cols = {"P_TIERS": [("ID_TIERS", "NUMBER", None), ("CD_SEG", "VARCHAR2", "segment")]}
@@ -51,7 +51,7 @@ REDACTION = Redaction(
 
 
 class RetrodocTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         profile = {
             "rows": 2000,
             "sampled": True,
@@ -70,10 +70,10 @@ class RetrodocTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.fw = collect.framework()
 
-    def test_strategic_ranks_tables_by_reading_flows(self):
+    def test_strategic_ranks_tables_by_reading_flows(self) -> None:
         self.assertEqual(collect.strategic(self.fw, 5), {"SDETRG.P_TIERS": 2, "SDATRG.TIERS": 1})
 
-    def test_facts_resolve_views_and_keep_only_relevant_glossary(self):
+    def test_facts_resolve_views_and_keep_only_relevant_glossary(self) -> None:
         facts = collect.facts("SDETRG.P_TIERS", self.fw, {"SEG": "segment", "XYZ": "?"})
         self.assertEqual(list(facts["sources"]), ["SDATRG.TIERS"])
         self.assertEqual(facts["consommateurs"], ["DMD_LOAD.D_TIERS", "DMD_LOAD.F_OPE"])
@@ -82,7 +82,7 @@ class RetrodocTests(unittest.TestCase):
         self.assertEqual(facts["glossaire"], {"SEG": "segment"})
         self.assertIn("SDAINT.V_TIERS", llm.render("table.j2", **facts))
 
-    def test_document_merges_facts_text_and_overrides_and_reuses_the_draft(self):
+    def test_document_merges_facts_text_and_overrides_and_reuses_the_draft(self) -> None:
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         with mock.patch.object(cli, "STORE", Path(folder.name)) as store:

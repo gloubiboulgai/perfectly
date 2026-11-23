@@ -44,13 +44,13 @@ _PARAMETERS = (
 )
 
 
-def _parts_text(parts) -> str:
+def _parts_text(parts: str | list | None) -> str:
     if isinstance(parts, str):
         return parts
     return "\n".join(p.get("text", "") for p in parts or [] if isinstance(p, dict))
 
 
-def _answer(message: dict):
+def _answer(message: dict) -> str:
     """Reponse finale du tour. Open WebUI < 0.13 n'enregistre que `output` cote serveur :
     `content` arrive vide dans outlet, le texte est celui des items `message` (comme 0.13)."""
     if message.get("content"):
@@ -149,7 +149,7 @@ def _message_attributes(messages: list[dict], prefix: str) -> dict:
     return attrs
 
 
-def _first_token(call: dict, now: int, fragment) -> None:
+def _first_token(call: dict, now: int, fragment: object) -> None:
     # Le TTFT se mesure sur le premier fragment reellement emis par le modele :
     # les evenements de role, d'usage ou d'ouverture d'item n'en sont pas un.
     if fragment:
@@ -300,11 +300,11 @@ def _usage_attributes(usage: dict) -> dict:
     return attrs
 
 
-def _dump(value) -> str:
+def _dump(value: object) -> str:
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
 
 
-def _text(value) -> str:
+def _text(value: object) -> str:
     if isinstance(value, list) and all(
         isinstance(part, dict) and part.get("type") in {"input_text", "output_text", "text"}
         for part in value
@@ -313,13 +313,13 @@ def _text(value) -> str:
     return _dump(value)
 
 
-def _ns(seconds) -> int | None:
+def _ns(seconds: object) -> int | None:
     if isinstance(seconds, (int, float)) and math.isfinite(seconds) and seconds > 0:
         return int(seconds * 1_000_000_000)
     return None
 
 
-def _id(*parts, size: int) -> int:
+def _id(*parts: object, size: int) -> int:
     # Namespace includes project + user + chat: Phoenix span IDs are globally unique.
     digest = hashlib.blake2b(_dump(parts).encode(), digest_size=size).digest()
     return int.from_bytes(digest, "big") or 1
@@ -345,7 +345,7 @@ class Filter:
         endpoint: str = Field(default="http://phoenix:6006", description="Base URL Phoenix")
         project_name: str = Field(default="open-webui", description="Projet Phoenix")
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.valves = self.Valves()
         self._tracer: trace.Tracer | None = None
 
@@ -367,13 +367,24 @@ class Filter:
             )
         return self._tracer
 
-    def _span(self, name: str, scope: tuple, key: tuple, **kwargs) -> trace.Span:
+    def _span(
+        self,
+        name: str,
+        scope: tuple,
+        key: tuple,
+        *,
+        context: Context,
+        start_time: int,
+        attributes: dict,
+    ) -> trace.Span:
         # Le trace id ne sert qu'aux racines (les enfants heritent de leur parent) :
         # une trace par tour, le span id restant celui que recalcule `vivia.annotate`.
         ids = (_id(*scope, *key, size=16), _id(*scope, *key, size=8))
         token = _SPAN_IDS.set(ids)
         try:
-            return self.tracer.start_span(name, **kwargs)
+            return self.tracer.start_span(
+                name, context=context, start_time=start_time, attributes=attributes
+            )
         finally:
             _SPAN_IDS.reset(token)
 
@@ -519,7 +530,13 @@ class Filter:
             span.end(end_time=ended)
 
     def _trace_tools(
-        self, parent, message: dict, scope: tuple, common: dict, ended: int, windows: tuple
+        self,
+        parent: trace.Span,
+        message: dict,
+        scope: tuple,
+        common: dict,
+        ended: int,
+        windows: tuple,
     ) -> bool:
         # outlet receives saved Responses-style output, even for Ollama models.
         output = message.get("output") or []
@@ -585,7 +602,13 @@ class Filter:
         return failed
 
     def _trace_llms(
-        self, parent, message: dict, metadata: dict, scope: tuple, common: dict, ended: int
+        self,
+        parent: trace.Span,
+        message: dict,
+        metadata: dict,
+        scope: tuple,
+        common: dict,
+        ended: int,
     ) -> bool:
         calls = metadata.get(_CALLS) or []
         failed = False

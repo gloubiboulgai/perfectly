@@ -10,19 +10,19 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
-from typing import Any
 
+from vivia.configure.client import Json
 from vivia.retrodoc import collect, llm
 from vivia.retrodoc.doc import Redaction, build
 
 STORE = Path("artifacts/retrodoc")
 
 
-def load(path: Path, default: Any = None) -> Any:
+def load(path: Path, default: Json = None) -> Json:
     return json.loads(path.read_text()) if path.exists() else default
 
 
-def save(path: Path, data: Any) -> None:
+def save(path: Path, data: Json) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str))
 

@@ -13,22 +13,24 @@ from vivia.configure import OpenWebUI, skills
 
 
 class FakeOpenWebUI:
-    def __init__(self, available, entries):
+    def __init__(self, available: list[dict], entries: dict[str, dict]) -> None:
         self.available, self.entries, self.posts = available, entries, []
 
-    def get(self, path):
+    def get(self, path: str) -> dict | None:
         if path == "/api/models":
             return {"data": self.available}
         return self.entries.get(path.split("id=")[1].replace("%3A", ":"))
 
-    def try_call(self, method, path, body):
+    def try_call(self, method: str, path: str, body: dict) -> None:
         self.posts.append((path.split("?")[0], body))
 
 
 class OnlyDeclaredModelsTests(unittest.TestCase):
     declared = [{"id": "qwen3:8b", "name": "qwen3:8b", "is_active": True}]  # noqa: RUF012
 
-    def run_sync(self, only_declared, entries=None):
+    def run_sync(
+        self, only_declared: bool, entries: dict | None = None
+    ) -> dict[str, tuple[str, dict]]:
         api = FakeOpenWebUI(
             [
                 {"id": "qwen3:8b", "owned_by": "ollama"},
@@ -41,7 +43,7 @@ class OnlyDeclaredModelsTests(unittest.TestCase):
         configure.sync_models(cast(OpenWebUI, api), self.declared, only_declared)
         return {body["id"]: (path, body) for path, body in api.posts}
 
-    def test_every_other_model_gets_an_inactive_entry(self):
+    def test_every_other_model_gets_an_inactive_entry(self) -> None:
         posts = self.run_sync(
             True, {"mon-assistant": {"id": "mon-assistant", "base_model_id": "x"}}
         )
@@ -57,12 +59,12 @@ class OnlyDeclaredModelsTests(unittest.TestCase):
         self.assertEqual(body, {"id": "mon-assistant", "base_model_id": "x", "is_active": False})
         self.assertNotIn("arena-model", posts)
 
-    def test_nothing_is_disabled_without_the_option(self):
+    def test_nothing_is_disabled_without_the_option(self) -> None:
         self.assertEqual(list(self.run_sync(False)), ["qwen3:8b"])
 
 
 class SkillsTests(unittest.TestCase):
-    def test_every_markdown_file_is_a_skill_attached_to_the_model(self):
+    def test_every_markdown_file_is_a_skill_attached_to_the_model(self) -> None:
         cfg = tomllib.loads(Path("vivia.toml").read_text())
         files = skills.skill_files(Path(cfg["skills"][0]["path"]))
         declared = [skills.read_skill(f) for f in files]
@@ -76,15 +78,15 @@ class SkillsTests(unittest.TestCase):
             for cited in re.findall(r"`(oracle-elt[\w-]*)`", skill["content"]):
                 self.assertIn(cited, ids, f"{skill['id']} cite {cited}")
 
-    def test_sync_creates_then_updates_with_public_read(self):
+    def test_sync_creates_then_updates_with_public_read(self) -> None:
         class Api:
-            def __init__(self, known):
+            def __init__(self, known: set[str]) -> None:
                 self.known, self.posts = known, []
 
-            def get(self, path):
+            def get(self, path: str) -> dict | None:
                 return {} if path.rsplit("/", 1)[1] in self.known else None
 
-            def try_call(self, method, path, body):
+            def try_call(self, method: str, path: str, body: dict) -> None:
                 self.posts.append((path, body))
 
         api = Api({"oracle-elt"})
@@ -101,15 +103,15 @@ if __name__ == "__main__":
 
 
 class ConnectionsTests(unittest.TestCase):
-    def test_connection_is_appended_then_updated_with_the_key_from_the_environment(self):
+    def test_connection_is_appended_then_updated_with_the_key_from_the_environment(self) -> None:
         class Api:
-            def __init__(self, current):
+            def __init__(self, current: dict | None) -> None:
                 self.current, self.posts = current, []
 
-            def get(self, path):
+            def get(self, path: str) -> dict | None:
                 return self.current
 
-            def try_call(self, method, path, body):
+            def try_call(self, method: str, path: str, body: dict) -> None:
                 self.posts.append((path, body))
 
         conn = {"url": "https://gw/v1/", "api_key_env": "GW_KEY", "config": {"prefix_id": "gw"}}
@@ -127,14 +129,14 @@ class ConnectionsTests(unittest.TestCase):
             configure.sync_connections(cast(OpenWebUI, api), [conn])
             self.assertEqual(api.posts[1][1]["OPENAI_API_BASE_URLS"], body["OPENAI_API_BASE_URLS"])
 
-    def test_missing_key_stops_the_run(self):
+    def test_missing_key_stops_the_run(self) -> None:
         conn = {"url": "https://gw/v1", "api_key_env": "ABSENT_KEY"}
         with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit):
             configure.sync_connections(mock.Mock(get=lambda path: {}), [conn])
 
 
 class DerivedModelTests(unittest.TestCase):
-    def test_public_model_gets_read_grants_and_keeps_its_base(self):
+    def test_public_model_gets_read_grants_and_keeps_its_base(self) -> None:
         model = {"id": "vivia-dwh", "base_model_id": "gw.m", "name": "Vivia DWH", "public": True,
                  "meta": {"builtinTools": {"web_search": False}}, "params": {}}  # fmt: skip
         api = FakeOpenWebUI([], {})

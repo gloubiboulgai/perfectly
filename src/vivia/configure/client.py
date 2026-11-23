@@ -1,11 +1,11 @@
 """Client REST d'Open WebUI, authentifie en admin."""
 
-from typing import Any
-
 import httpx
 
+type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
 
-def deep_merge(base: Any, patch: dict) -> dict:
+
+def deep_merge(base: object, patch: dict) -> dict:
     """Etat courant + patch declare, en descendant dans les sous-objets."""
     merged = dict(base) if isinstance(base, dict) else {}
     for key, value in patch.items():
@@ -15,7 +15,7 @@ def deep_merge(base: Any, patch: dict) -> dict:
 
 
 class OpenWebUI:
-    def __init__(self, url: str, admin: dict[str, str]):
+    def __init__(self, url: str, admin: dict[str, str]) -> None:
         self.http = httpx.Client(base_url=url.rstrip("/"), timeout=30)
         # Cree l'admin si la base est vide ; sinon refuse (400/403), et c'est normal.
         signup = self.http.post("/api/v1/auths/signup", json=admin)
@@ -31,17 +31,17 @@ class OpenWebUI:
         token = res.json()["token"]
         self.http.headers["Authorization"] = f"Bearer {token}"
 
-    def call(self, method: str, path: str, body: Any = None) -> Any:
+    def call(self, method: str, path: str, body: Json = None) -> Json:
         res = self.http.request(method, path, json=body)
         res.raise_for_status()
         return res.json()
 
-    def get(self, path: str) -> Any | None:
+    def get(self, path: str) -> Json:
         """Lecture silencieuse : None si la ressource n'existe pas."""
         res = self.http.get(path)
         return res.json() if res.is_success else None
 
-    def try_call(self, method: str, path: str, body: Any = None) -> Any | None:
+    def try_call(self, method: str, path: str, body: Json = None) -> Json:
         try:
             return self.call(method, path, body)
         except httpx.HTTPStatusError as err:

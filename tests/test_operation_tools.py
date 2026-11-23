@@ -24,10 +24,15 @@ REAL_COLUMNS = [  # colonnes des vues du framework en prod
 
 
 class OperationToolsTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.calls = []
 
-        def fetch(sql, params: dict | None = None, max_rows=0, max_seconds=None):
+        def fetch(
+            sql: str,
+            params: dict | None = None,
+            max_rows: int = 0,
+            max_seconds: float | None = None,
+        ) -> tuple[list, list]:
             params = params or {}
             self.calls.append((sql, params))
             if sql == framework.VIEW_OWNERS:
@@ -46,7 +51,7 @@ class OperationToolsTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_get_operation_returns_the_full_sql_and_filters_by_number_and_chain(self):
+    def test_get_operation_returns_the_full_sql_and_filters_by_number_and_chain(self) -> None:
         result = get_operation("p_tiers", operation_nr=1, chaine="sde_load")
         self.assertIn(SQL, result)
         self.assertIn("SDE_LOAD.P_TIERS op 1 -> `SDETRG.P_TIERS`", result)
@@ -54,13 +59,13 @@ class OperationToolsTests(unittest.TestCase):
         self.assertIn("operation_nr = :nr AND chain_name = :chaine", sql)
         self.assertEqual(params, {"flux": "P_TIERS", "nr": 1, "chaine": "SDE_LOAD"})
 
-    def test_only_versions_still_valid_are_read(self):
+    def test_only_versions_still_valid_are_read(self) -> None:
         get_operation("P_TIERS")
         sql = self.calls[-1][0]
         self.assertIn("WHERE validity_end_date > SYSDATE AND flow_name = :flux", sql)
         self.assertIn("operation, validity_end_date FROM SDEINT.V_M_OPERATION", sql)
 
-    def test_search_in_sql_shows_numbered_matching_lines(self):
+    def test_search_in_sql_shows_numbered_matching_lines(self) -> None:
         result = search_operations("nvl(")
         self.assertIn("l.2 : `NVL(SEGMENT, 'X') SEGMENT`", result)
         sql, params = self.calls[-1]
@@ -68,20 +73,20 @@ class OperationToolsTests(unittest.TestCase):
         self.assertIn("UPPER(operation) LIKE :needle", sql)
         self.assertEqual(params, {"needle": "%NVL(%"})
 
-    def test_list_operations_counts_sql_lines_without_fetching_the_sql(self):
+    def test_list_operations_counts_sql_lines_without_fetching_the_sql(self) -> None:
         result = list_operations("sde_load", "p_tiers")
         self.assertIn("| SDE_LOAD | P_TIERS | 1 | Alimente P_TIERS | SDETRG.P_TIERS | 3 |", result)
         sql, params = self.calls[-1]
         self.assertIn("chain_name = :chaine AND flow_name = :flux", sql)
         self.assertEqual(params, {"chaine": "SDE_LOAD", "flux": "P_TIERS"})
 
-    def test_list_operations_of_a_whole_chain_when_no_flux_is_given(self):
+    def test_list_operations_of_a_whole_chain_when_no_flux_is_given(self) -> None:
         list_operations("SDE_LOAD")
         sql, params = self.calls[-1]
         self.assertNotIn("flux = :flux", sql)
         self.assertEqual(params, {"chaine": "SDE_LOAD"})
 
-    def test_dependencies_are_one_select_on_the_current_sources_with_their_zone(self):
+    def test_dependencies_are_one_select_on_the_current_sources_with_their_zone(self) -> None:
         result = get_dependencies("f_ope")
         self.assertEqual(
             result.splitlines(),
@@ -93,12 +98,12 @@ class OperationToolsTests(unittest.TestCase):
         self.assertEqual(params, {"target": "F_OPE"})
         self.assertEqual(len([c for c in self.calls if "target_name = :target" in c[0]]), 1)
 
-    def test_a_table_without_source_says_so(self):
+    def test_a_table_without_source_says_so(self) -> None:
         self.assertEqual(
             get_dependencies("RACINE"), "Aucune source declaree dans V_M_TRAC_DATA pour RACINE."
         )
 
-    def test_framework_views_are_read_from_the_discovered_schemas(self):
+    def test_framework_views_are_read_from_the_discovered_schemas(self) -> None:
         get_dependencies("F_OPE")
         sql = self.calls[-1][0]
         self.assertIn("FROM SDEINT.V_M_TRAC_DATA UNION ALL SELECT", sql)
@@ -106,7 +111,7 @@ class OperationToolsTests(unittest.TestCase):
 
 
 class OperationSizeTests(unittest.TestCase):
-    def test_long_flux_is_refused_and_long_single_operation_is_truncated(self):
+    def test_long_flux_is_refused_and_long_single_operation_is_truncated(self) -> None:
         from vivia.oracle import format as fmt
 
         big = "x" * 150_000
@@ -235,7 +240,7 @@ class BindNamesTests(unittest.TestCase):
         ]
     )
 
-    def test_no_query_binds_a_reserved_word(self):
+    def test_no_query_binds_a_reserved_word(self) -> None:
         from vivia.oracle import queries as oracle_queries
         from vivia.retrodoc import sql as retrodoc_sql
 
@@ -249,7 +254,7 @@ class BindNamesTests(unittest.TestCase):
 
 
 class FrameworkColumnsTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         columns = {"SDEINT": ["FLOW_NAME", "OPERATION_NR", "OPERATION"]}
         self.patches = [
             mock.patch.object(framework, "schemas", lambda view: ("SDEINT",)),
@@ -259,7 +264,7 @@ class FrameworkColumnsTests(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def test_a_missing_column_is_named_with_the_real_columns(self):
+    def test_a_missing_column_is_named_with_the_real_columns(self) -> None:
         with self.assertRaises(LookupError) as ctx:
             framework.union("V_X", "chain_name, operation_nr")
         message = str(ctx.exception)
@@ -268,7 +273,7 @@ class FrameworkColumnsTests(unittest.TestCase):
 
 
 class FrameworkSchemasTests(unittest.TestCase):
-    def test_only_sdeint_and_dmdint_are_read(self):
+    def test_only_sdeint_and_dmdint_are_read(self) -> None:
         rows = [("AUTREINT",), ("DMDINT",), ("SDAINT",), ("SDEINT",)]
         framework.schemas.cache_clear()
         self.addCleanup(framework.schemas.cache_clear)

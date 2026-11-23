@@ -17,7 +17,7 @@ _DEFAULT_MAX_SECONDS = client.CALL_TIMEOUT_MS / 1000
 
 
 class OperationNotFound(LookupError):
-    def __init__(self, flux: str, operation: int):
+    def __init__(self, flux: str, operation: int) -> None:
         super().__init__(
             f"operation introuvable : flux={flux}, operation_nr={operation}. "
             "Utiliser search_operations pour la retrouver."
@@ -25,7 +25,7 @@ class OperationNotFound(LookupError):
 
 
 class AmbiguousOperation(LookupError):
-    def __init__(self, flux: str, operation: int, chaines: list[str]):
+    def __init__(self, flux: str, operation: int, chaines: list[str]) -> None:
         super().__init__(
             f"flux={flux}, operation_nr={operation} existe dans plusieurs chaines "
             f"({', '.join(chaines)}) : preciser `chaine`."

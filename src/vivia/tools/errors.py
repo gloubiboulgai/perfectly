@@ -2,6 +2,7 @@
 
 import functools
 import logging
+from collections.abc import Callable
 
 import oracledb
 
@@ -12,12 +13,12 @@ from vivia.oracle.sql_guard import RejectedSQL
 log = logging.getLogger(__name__)
 
 
-def guarded(tool):
+def guarded[**P](tool: Callable[P, str]) -> Callable[P, str]:
     """Transforme les erreurs de `tool` en texte : nom inconnu, SQL refuse, erreur Oracle (avec
     un conseil), bug interne. L'agent lit le message et corrige sa demande."""
 
     @functools.wraps(tool)
-    def run(*args, **kwargs):
+    def run(*args: P.args, **kwargs: P.kwargs) -> str:
         try:
             return tool(*args, **kwargs)
         except RejectedSQL as err:

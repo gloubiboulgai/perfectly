@@ -6,6 +6,7 @@ Seul module a produire du texte affiche : les tools n'assemblent pas de Markdown
 import oracledb
 
 from vivia.oracle import glossary
+from vivia.oracle.identifiers import ObjectName
 from vivia.oracle.profile import MAX_ROWS, SENTINELS
 
 MAX_CHARS = 8000  # ~2000 tokens
@@ -156,7 +157,7 @@ def compare_sql_report(
 # --- describe_table --------------------------------------------------------------------------
 
 
-def unknown_object(obj) -> str:
+def unknown_object(obj: ObjectName) -> str:
     return f"Erreur : {obj} introuvable. Utiliser search_objects pour verifier le nom."
 
 
@@ -185,7 +186,7 @@ def _pct(share: float) -> str:
     return "<1 %" if 0 < share < 0.005 else f"{share:.0%}".replace("%", " %")
 
 
-def _short(value) -> str:
+def _short(value: object) -> str:
     return str(value)[:10] if hasattr(value, "year") else str(value)[:24]
 
 
@@ -217,7 +218,14 @@ def profile_text(s: dict, rows: int) -> str:
 
 
 def describe_table_report(
-    obj, cols, pk, uniques, part, partition_kind, view_text, profile=None
+    obj: ObjectName,
+    cols: list[tuple],
+    pk: list[tuple],
+    uniques: list[tuple],
+    part: list[tuple],
+    partition_kind: str | None,
+    view_text: str | None,
+    profile: dict | str | None = None,
 ) -> str:
     """`profile` : le dict de `oracle.profile.profile`, ou un texte qui dit pourquoi il manque."""
     lines = [f"## {obj}", "", f"Zone/type : {glossary.zone_type(obj.schema)}", "", "### Colonnes"]
@@ -298,7 +306,9 @@ def dependencies_report(table: str, rows: list[tuple]) -> str:
 # --- operations --------------------------------------------------------------------------------
 
 
-def _operation_title(chaine, flux, nr, description, cible) -> str:
+def _operation_title(
+    chaine: str, flux: str, nr: int, description: str | None, cible: str | None
+) -> str:
     return f"{chaine}.{flux} op {nr} -> `{cible}`" + (f" — {description}" if description else "")
 
 

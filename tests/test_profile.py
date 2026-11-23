@@ -29,11 +29,23 @@ FREQUENT = [("A", 1640, 0), ("C", 300, 0), ("S", 20, 0), (None, 40, 0)]
 class Oracle:
     """Repond selon la requete et garde celles qu'on lui a posees."""
 
-    def __init__(self, sample_rows=2000, no_sample=False, count_fails=False, first_rows=5000):
+    def __init__(
+        self,
+        sample_rows: int = 2000,
+        no_sample: bool = False,
+        count_fails: bool = False,
+        first_rows: int = 5000,
+    ) -> None:
         self.sql, self.sample_rows, self.no_sample = [], sample_rows, no_sample
         self.count_fails, self.first_rows = count_fails, first_rows
 
-    def __call__(self, sql, params=None, max_rows=0, max_seconds=None):
+    def __call__(
+        self,
+        sql: str,
+        params: dict | None = None,
+        max_rows: int = 0,
+        max_seconds: float | None = None,
+    ) -> tuple[list, list]:
         self.sql.append(sql)
         if sql.startswith("SELECT COUNT(*) FROM "):
             if self.count_fails:
@@ -48,14 +60,14 @@ class Oracle:
 
 
 class ProfileTests(unittest.TestCase):
-    def run_profile(self, **kwargs):
+    def run_profile(self, **kwargs: int | bool) -> tuple[dict, Oracle]:
         oracle = Oracle(**kwargs)
         with mock.patch.object(client, "fetch", oracle):
             result = prof.profile("SDETRG", "P_TIERS", COLUMNS)
         assert result is not None
         return result, oracle
 
-    def test_one_aggregate_query_and_one_for_the_codes_and_lobs_are_skipped(self):
+    def test_one_aggregate_query_and_one_for_the_codes_and_lobs_are_skipped(self) -> None:
         result, oracle = self.run_profile()
         self.assertEqual(len(oracle.sql), 3)  # profil, valeurs des codes, nombre total de lignes
         self.assertIn("SAMPLE BLOCK (1) SEED (42)", oracle.sql[0])
@@ -70,7 +82,9 @@ class ProfileTests(unittest.TestCase):
         )
         self.assertNotIn("NOTE", result["columns"])
 
-    def test_a_too_small_sample_falls_back_to_the_first_rows_which_are_then_the_whole_table(self):
+    def test_a_too_small_sample_falls_back_to_the_first_rows_which_are_then_the_whole_table(
+        self,
+    ) -> None:
         result, oracle = self.run_profile(sample_rows=50)
         self.assertFalse(result["sampled"])
         self.assertNotIn("SAMPLE", oracle.sql[1])
@@ -79,24 +93,29 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual((result["total"], result["total_kind"]), (5000, "exact"))
         self.assertFalse(any(q.startswith("SELECT COUNT(*) FROM ") for q in oracle.sql))
 
-    def test_when_the_count_times_out_the_total_is_estimated_or_a_minimum(self):
+    def test_when_the_count_times_out_the_total_is_estimated_or_a_minimum(self) -> None:
         result, _ = self.run_profile(count_fails=True)
         self.assertEqual((result["total"], result["total_kind"]), (200_000, "estime"))
         capped, _ = self.run_profile(no_sample=True, count_fails=True, first_rows=prof.MAX_ROWS)
         self.assertEqual((capped["total"], capped["total_kind"]), (prof.MAX_ROWS, "minimum"))
 
-    def test_a_view_that_refuses_sample_falls_back_too(self):
+    def test_a_view_that_refuses_sample_falls_back_too(self) -> None:
         result, _ = self.run_profile(no_sample=True)
         self.assertFalse(result["sampled"])
 
-    def test_a_table_with_only_lob_columns_has_no_profile(self):
+    def test_a_table_with_only_lob_columns_has_no_profile(self) -> None:
         self.assertIsNone(prof.profile("S", "T", (("NOTE", "CLOB"),)))
 
-    def test_wide_tables_are_split_in_batches(self):
+    def test_wide_tables_are_split_in_batches(self) -> None:
         columns = tuple((f"C{i}", "NUMBER") for i in range(prof.BATCH + 5))
         calls = []
 
-        def fetch(sql, params=None, max_rows=0, max_seconds=None):
+        def fetch(
+            sql: str,
+            params: dict | None = None,
+            max_rows: int = 0,
+            max_seconds: float | None = None,
+        ) -> tuple[list, list]:
             calls.append(sql)
             if "GROUPING SETS" in sql:
                 return [], []
@@ -111,16 +130,16 @@ class ProfileTests(unittest.TestCase):
 
 
 class TextTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         with mock.patch.object(client, "fetch", Oracle()):
             result = prof.profile("SDETRG", "P_TIERS", COLUMNS)
         assert result is not None
         self.result = result
 
-    def line(self, column):
+    def line(self, column: str) -> str:
         return fmt.profile_text(self.result["columns"][column], self.result["rows"])
 
-    def test_volume_says_what_the_total_and_the_profile_are_based_on(self):
+    def test_volume_says_what_the_total_and_the_profile_are_based_on(self) -> None:
         base = {"rows": 2000, "sampled": True, "total": 1_500_000, "total_kind": "exact"}
         self.assertIn("Lignes : 1 500 000.", fmt.volume_text(base))
         self.assertIn("~1 500 000 (estimation)", fmt.volume_text(base | {"total_kind": "estime"}))
@@ -130,32 +149,32 @@ class TextTests(unittest.TestCase):
         whole = base | {"sampled": False, "rows": 40, "total": 40}
         self.assertIn("calcule sur toutes les lignes", fmt.volume_text(whole))
 
-    def test_candidate_key(self):
+    def test_candidate_key(self) -> None:
         self.assertEqual(self.line("ID"), "0 % null, unique sur l'echantillon, min 1, max 2000")
 
-    def test_code_column_lists_its_frequent_values(self):
+    def test_code_column_lists_its_frequent_values(self) -> None:
         self.assertEqual(self.line("CD_STATUT"), "2 % null, 3 valeurs : A 82 %, C 15 %, S 1 %")
 
-    def test_date_with_a_sentinel_end_date(self):
+    def test_date_with_a_sentinel_end_date(self) -> None:
         self.assertIn(
             "min 2019-01-01, max 9999-12-31, 71 % a 9999-12-31 (sentinelle)", self.line("DT_FIN")
         )
 
-    def test_empty_and_constant_columns(self):
+    def test_empty_and_constant_columns(self) -> None:
         empty = {"kind": "text", "non_null": 0, "distinct": 0, "values": []}
         self.assertEqual(fmt.profile_text(empty, 100), "vide (100 % null)")
         const = {"kind": "text", "non_null": 100, "distinct": 1, "min": "X", "values": []}
         self.assertEqual(fmt.profile_text(const, 100), "constante : X")
 
-    def test_sentinel_text_value_is_flagged(self):
+    def test_sentinel_text_value_is_flagged(self) -> None:
         s = {"kind": "text", "non_null": 100, "distinct": 2, "values": [("A", 60), ("N/A", 40)]}
         self.assertIn("N/A (sentinelle) 40 %", fmt.profile_text(s, 100))
 
-    def test_report_puts_the_profile_next_to_each_column_and_explains_a_missing_one(self):
+    def test_report_puts_the_profile_next_to_each_column_and_explains_a_missing_one(self) -> None:
         class Obj:
             schema, name = "SDETRG", "P_TIERS"
 
-            def __str__(self):
+            def __str__(self) -> str:
                 return "SDETRG.P_TIERS"
 
         cols = [("ID", "NUMBER", "N", None), ("NOTE", "CLOB", "Y", None)]

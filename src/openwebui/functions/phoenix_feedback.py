@@ -89,7 +89,7 @@ class Event:
             default=6, description="Essais espaces de 5 s si le tour n'est pas encore exporte"
         )
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.valves = self.Valves()
 
     async def event(self, event: dict) -> None:

@@ -20,7 +20,7 @@ SELECT * FROM dual;
 """
 
 
-def test_lineage_tables():
+def test_lineage_tables() -> None:
     assert {(e["source"], e["target"]) for e in lineage(SQL)} == {
         ("#SCH#_STG.ORDERS", "#SCH#.FACT_SALES"),
         ("REF.CUSTOMERS", "#SCH#.FACT_SALES"),
@@ -48,7 +48,7 @@ CREATE TABLE tmp_x AS SELECT a.id, b.amount mt FROM dwh.client a, #SCH#.FACT_SAL
 """
 
 
-def test_lineage_columns():
+def test_lineage_columns() -> None:
     assert {(e["source"], e["target"]) for e in lineage(COLUMNS_SQL, columns=True)} == {
         ("#SCH#_STG.ORDERS.ID", "#SCH#.FACT_SALES.ID"),
         ("HIST.SALES.ID", "#SCH#.FACT_SALES.ID"),
@@ -63,7 +63,7 @@ def test_lineage_columns():
     }
 
 
-def test_star_with_and_without_schema():
+def test_star_with_and_without_schema() -> None:
     sql = "INSERT INTO t SELECT * FROM #S#.src"
     schema = {"TPL#S#": {"SRC": {"A": "INT", "B": "INT"}}}
     assert lineage(sql, columns=True) == [{"source": "#S#.SRC.*", "target": "T.*"}]
@@ -73,14 +73,14 @@ def test_star_with_and_without_schema():
     ]
 
 
-def test_mermaid():
+def test_mermaid() -> None:
     md = to_mermaid(lineage(COLUMNS_SQL, columns=True), columns=True)
     assert md.startswith("```mermaid\nflowchart LR\n")
     assert 'subgraph t0["#35;SCH#35;_STG.ORDERS"]' in md
     assert "-->" in md
 
 
-def test_template_as_value():
+def test_template_as_value() -> None:
     sql = (
         "INSERT INTO t (d, j, x, c_#X#) SELECT sysdate, #pndate#, a, b_#X# FROM src"
         " WHERE dt = #pndate#"
@@ -91,7 +91,7 @@ def test_template_as_value():
     ]
 
 
-def test_select_only_script_with_target():
+def test_select_only_script_with_target() -> None:
     sql = "WITH a AS (SELECT id, mt FROM #SCH#.src) SELECT sysdate d, #pndate# j, a.id, a.mt FROM a"
     assert lineage(sql) == []
     assert lineage(sql, target="#SCH#.dst") == [{"source": "#SCH#.SRC", "target": "#SCH#.DST"}]
@@ -101,7 +101,7 @@ def test_select_only_script_with_target():
     ]
 
 
-def test_insert_without_column_list_uses_the_dictionary_order():
+def test_insert_without_column_list_uses_the_dictionary_order() -> None:
     schema = {"S": {"V": {"ID": "N", "NOM": "V"}}, "T": {"X": {"A": "N", "B": "V"}}}
     edges = lineage("INSERT INTO T.X SELECT v.ID, v.NOM FROM S.V v", columns=True, schema=schema)
     assert edges == [
@@ -110,7 +110,7 @@ def test_insert_without_column_list_uses_the_dictionary_order():
     ]
 
 
-def test_join_marks_are_stripped_outside_strings_and_comments():
+def test_join_marks_are_stripped_outside_strings_and_comments() -> None:
     from vivia.lineage import strip_join_marks
 
     sql = "WHERE a.ID = b.ID(+) AND c.X ( + ) = 1 AND d = '(+)' -- (+) reste\n AND e = f.G(+)"
@@ -119,7 +119,9 @@ def test_join_marks_are_stripped_outside_strings_and_comments():
     )
 
 
-def test_join_mark_inside_a_select_expression_does_not_warn(caplog):
+def test_join_mark_inside_a_select_expression_does_not_warn(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     schema = {"S": {"A": {"ID": "N", "X": "V"}, "B": {"ID": "N", "Y": "V"}}}
     sql = "INSERT INTO T (P,Q) SELECT a.X, NVL(b.Y(+), 'n') FROM S.A a, S.B b WHERE a.ID = b.ID(+)"
     with caplog.at_level("WARNING", logger="sqlglot"):
@@ -128,7 +130,7 @@ def test_join_mark_inside_a_select_expression_does_not_warn(caplog):
     assert "(+)" not in caplog.text
 
 
-def test_templated_table_name_is_the_table():
+def test_templated_table_name_is_the_table() -> None:
     schema = {"S": {"V_A": {"ID": "N", "X": "V", "D": "D"}}}
     sql = (
         "INSERT INTO #S.T# (P) SELECT a.X FROM #S.V_A# a "
@@ -160,13 +162,13 @@ TEMPLATE_FORMS_REJECTED = (
 )
 
 
-def test_every_template_form_resolves_to_a_table_name():
+def test_every_template_form_resolves_to_a_table_name() -> None:
     for form, expected in TEMPLATE_FORMS.items():
         edges = lineage(f"SELECT a.id FROM {form} a", target="X.Y")
         assert edges == [{"source": expected, "target": "X.Y"}], form
 
 
-def test_unsupported_forms_fail_loudly_and_are_reported():
+def test_unsupported_forms_fail_loudly_and_are_reported() -> None:
     from vivia.lineage_coverage import odd_templates
 
     for form in TEMPLATE_FORMS_REJECTED:

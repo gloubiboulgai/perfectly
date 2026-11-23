@@ -9,7 +9,6 @@ import argparse
 import time
 import tomllib
 from pathlib import Path
-from typing import Any
 
 from phoenix.client import Client
 
@@ -94,7 +93,7 @@ EVALUATORS = [chaines_attendues, outil_attendu, latence]
 # --- Phoenix ----------------------------------------------------------------
 
 
-def push(client: Client, questions: list[dict], name: str = DATASET) -> Any:
+def push(client: Client, questions: list[dict], name: str = DATASET) -> object:
     """Cree ou rafraichit le dataset : Phoenix en fait une nouvelle version du meme nom."""
     return client.datasets.create_dataset(
         name=name,
@@ -103,7 +102,7 @@ def push(client: Client, questions: list[dict], name: str = DATASET) -> Any:
     )
 
 
-def run(client: Client, api: OpenWebUI, model: str, name: str = DATASET) -> Any:
+def run(client: Client, api: OpenWebUI, model: str, name: str = DATASET) -> object:
     """Lance l'experience sur la derniere version du dataset."""
     return client.experiments.run_experiment(
         dataset=client.datasets.get_dataset(dataset=name),

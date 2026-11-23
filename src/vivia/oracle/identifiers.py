@@ -14,12 +14,12 @@ class ResolutionError(Exception):
 
 
 class UnknownObject(ResolutionError):
-    def __init__(self, name: str):
+    def __init__(self, name: str) -> None:
         super().__init__(f"objet inconnu : {name}. Utiliser search_objects pour le retrouver.")
 
 
 class AmbiguousObject(ResolutionError):
-    def __init__(self, name: str, schemas: list[str]):
+    def __init__(self, name: str, schemas: list[str]) -> None:
         self.schemas = schemas
         super().__init__(
             f"« {name} » existe dans plusieurs schemas ({', '.join(schemas)}). "
@@ -28,7 +28,7 @@ class AmbiguousObject(ResolutionError):
 
 
 class ObjectName:
-    def __init__(self, schema: str, name: str):
+    def __init__(self, schema: str, name: str) -> None:
         self.schema, self.name = schema, name
 
     def __str__(self) -> str:

@@ -5,7 +5,9 @@ import signal
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
+from typing import Self
 from unittest import mock
 
 from tests.oracle_env import require_oracle
@@ -21,31 +23,31 @@ COLUMNS = {
 TRAC = {"T": {"P_TIERS"}}
 
 
-def op(sql, cible="T", nr=1):
+def op(sql: str, cible: str = "T", nr: int = 1) -> tuple[tuple, int]:
     return (("CH", "T", nr, None, cible, sql), 60)
 
 
 class AnalyzeTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         cov.init(COLUMNS, TRAC)
 
-    def test_star_is_expanded_from_the_dictionary_and_matches_trac(self):
+    def test_star_is_expanded_from_the_dictionary_and_matches_trac(self) -> None:
         row = cov.analyze(op("SELECT t.* FROM SDEINT.V_P_TIERS t"))
         self.assertEqual(row["statut"], "ok")
         self.assertEqual((row["colonnes"], row["exactes"], row["etoile"]), (3, 3, 0))
         self.assertEqual(row["hors_trac"], [])  # V_P_TIERS -> P_TIERS, declare dans TRAC
 
-    def test_star_on_an_unknown_table_is_reported_not_guessed(self):
+    def test_star_on_an_unknown_table_is_reported_not_guessed(self) -> None:
         row = cov.analyze(op("SELECT * FROM SDESTG.TMP"))
         self.assertEqual((row["colonnes"], row["etoile"], row["sans_source"]), (3, 1, 2))
         self.assertEqual(row["inconnues"], ["SDESTG.TMP"])
         self.assertEqual(row["hors_trac"], [])  # un schema STG n'est pas declare dans TRAC
 
-    def test_source_missing_from_trac_is_listed(self):
+    def test_source_missing_from_trac_is_listed(self) -> None:
         sql = "INSERT INTO T (A) SELECT f.ID FROM SDEINT.V_P_FLUX$CV f"
         self.assertEqual(cov.analyze(op(sql))["hors_trac"], ["P_FLUX"])
 
-    def test_unsupported_sql_and_errors_become_a_status(self):
+    def test_unsupported_sql_and_errors_become_a_status(self) -> None:
         self.assertEqual(cov.analyze(op("BEGIN NULL; END;"))["statut"], "non_analysable:plsql")
         self.assertEqual(
             cov.analyze(op("INSERT ALL INTO T (A) VALUES (1) SELECT 1 FROM DUAL"))["statut"],
@@ -55,14 +57,14 @@ class AnalyzeTests(unittest.TestCase):
         self.assertEqual(row["statut"], "erreur")
         self.assertTrue(row["message"])
 
-    def test_operation_without_target_table(self):
+    def test_operation_without_target_table(self) -> None:
         """TABLE_CIBLE vide : un INSERT garde sa table, un SELECT seul est signale."""
         job = lambda sql: (("CH", "T", 1, None, None, sql), 60)  # noqa: E731
         row = cov.analyze(job("INSERT INTO SDETRG.T (A) SELECT t.ID_TIERS FROM SDEINT.V_P_TIERS t"))
         self.assertEqual((row["statut"], row["colonnes"], row["cible"]), ("ok", 1, None))
         self.assertEqual(cov.analyze(job("SELECT 1 FROM DUAL"))["statut"], "sans_cible")
 
-    def test_parse_error_reports_the_failing_sql_and_a_groupable_message(self):
+    def test_parse_error_reports_the_failing_sql_and_a_groupable_message(self) -> None:
         row = cov.analyze(
             op("INSERT INTO T (A) SELECT t.ID_TIERS FROM #SCHEMA.TABLE t")
         )  # `#` non refermé
@@ -73,14 +75,14 @@ class AnalyzeTests(unittest.TestCase):
         self.assertIn("#", row["contexte"])
         self.assertNotIn("TPL", row["contexte"])  # le SQL d'origine, pas le SQL masque
 
-    def test_insert_naming_its_table_without_schema_still_matches_the_dictionary(self):
+    def test_insert_naming_its_table_without_schema_still_matches_the_dictionary(self) -> None:
         # TABLE_CIBLE resolue en SDETRG.T_DL, mais l'INSERT ecrit `INSERT INTO T_DL`.
         row = cov.analyze(
             op("INSERT INTO T_DL (ID) SELECT t.ID_TIERS FROM SDEINT.V_P_TIERS t", "T_DL")
         )
         self.assertEqual((row["colonnes"], row["exactes"], row["sans_source"]), (2, 1, 1))
 
-    def test_unrecognised_hash_forms_are_listed_not_the_usual_ones(self):
+    def test_unrecognised_hash_forms_are_listed_not_the_usual_ones(self) -> None:
         usual = "SELECT NUM#, #pndate#, '#x y#' FROM #sdestg#.#tab# WHERE a = 1 -- #z q#"
         self.assertEqual(cov.odd_templates(usual), [])
         odd = 'SELECT 1 FROM #sdestg#.#"work_instr"# t, #a-b# u'
@@ -88,24 +90,24 @@ class AnalyzeTests(unittest.TestCase):
         row = cov.analyze(op(f"INSERT INTO T (A) {odd}"))
         self.assertEqual(row["templates"], ['#"work_instr"#', "#a-b#"])
 
-    def test_dl_columns_are_counted_apart(self):
+    def test_dl_columns_are_counted_apart(self) -> None:
         sql = "INSERT INTO T_DL (ID, DL_DATE) SELECT t.ID_TIERS, SYSDATE FROM SDEINT.V_P_TIERS t"
         row = cov.analyze(op(sql, cible="T_DL"))
         self.assertEqual((row["colonnes"], row["exactes"], row["sans_source"]), (2, 1, 1))
         self.assertEqual((row["dl"], row["dl_avec_source"]), (1, 0))
 
-    def test_analyze_never_raises(self):
+    def test_analyze_never_raises(self) -> None:
         with mock.patch.object(cov, "_analyze", side_effect=AttributeError("boom")):
             row = cov.analyze(op("SELECT 1 FROM DUAL"))
         self.assertEqual((row["statut"], row["message"]), ("erreur", "AttributeError: boom"))
 
-    def test_bare_target_is_resolved_to_its_unique_trg_schema(self):
+    def test_bare_target_is_resolved_to_its_unique_trg_schema(self) -> None:
         self.assertEqual(cov.target_of("t"), "SDETRG.T")
         self.assertEqual(cov.target_of("SDETRG.T"), "SDETRG.T")
         self.assertEqual(cov.target_of("INCONNUE"), "INCONNUE")
 
     @unittest.skipUnless(hasattr(signal, "setitimer"), "Unix seulement")
-    def test_time_limit_interrupts_a_long_analysis(self):
+    def test_time_limit_interrupts_a_long_analysis(self) -> None:
         with self.assertRaises(cov.Timeout), cov.time_limit(0.05):
             while True:
                 pass
@@ -114,21 +116,21 @@ class AnalyzeTests(unittest.TestCase):
 class Inline:
     """ProcessPoolExecutor sans processus : meme interface, execute sur place."""
 
-    def __init__(self, workers, initializer, initargs):
+    def __init__(self, workers: int, initializer: Callable[..., None], initargs: tuple) -> None:
         initializer(*initargs)
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: object) -> bool:
         return False
 
-    def map(self, fn, items, chunksize=1):
+    def map(self, fn: Callable, items: Iterable, chunksize: int = 1) -> Iterator:
         return map(fn, items)
 
 
 class MainTests(unittest.TestCase):
-    def run_main(self, ops, *flags):
+    def run_main(self, ops: list[tuple], *flags: str) -> Path:
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         patches = [
@@ -143,7 +145,7 @@ class MainTests(unittest.TestCase):
         cov.main()
         return Path(folder.name)
 
-    def test_rows_are_written_as_they_come_and_resume_skips_the_done_ones(self):
+    def test_rows_are_written_as_they_come_and_resume_skips_the_done_ones(self) -> None:
         sql = "SELECT t.* FROM SDEINT.V_P_TIERS t"
         ops = [("CH", "F1", 1, None, "T", sql), ("CH", "F2", 1, None, "T", sql)]
         out = self.run_main(ops[:1])
@@ -155,7 +157,7 @@ class MainTests(unittest.TestCase):
         lines = (out / "report.jsonl").read_text().splitlines()
         self.assertEqual([json.loads(x)["op"] for x in lines], ["CH.F1.1", "CH.F2.1"])
 
-    def test_resume_retries_the_operations_in_error(self):
+    def test_resume_retries_the_operations_in_error(self) -> None:
         bad = ("CH", "F1", 1, None, "T", "SELECT FROM WHERE (((")
         good = ("CH", "F2", 1, None, "T", "SELECT t.* FROM SDEINT.V_P_TIERS t")
         out = self.run_main([bad, good])
@@ -168,7 +170,7 @@ class MainTests(unittest.TestCase):
         lines = (out / "report.jsonl").read_text().splitlines()
         self.assertEqual(sorted(json.loads(x)["op"] for x in lines), ["CH.F1.1", "CH.F2.1"])
 
-    def run_main_again(self, out, ops):
+    def run_main_again(self, out: Path, ops: list[tuple]) -> None:
         with (
             mock.patch.object(cov, "OUT", out),
             mock.patch.object(cov, "load", lambda cibles, limit: (ops, COLUMNS, TRAC)),
@@ -179,7 +181,7 @@ class MainTests(unittest.TestCase):
 
 
 class SummaryTests(unittest.TestCase):
-    def test_summary_counts_statuses_columns_and_unknown_tables(self):
+    def test_summary_counts_statuses_columns_and_unknown_tables(self) -> None:
         ok = {"op": "C.F.1", "cible": "T", "lignes": 10, "statut": "ok", "secondes": 1.5,
               "colonnes": 4, "exactes": 3, "etoile": 1, "sans_source": 0,
               "inconnues": ["SDESTG.TMP"], "hors_trac": ["X"]}  # fmt: skip
@@ -201,10 +203,10 @@ class DatabaseTests(unittest.TestCase):
     """Contre `docker/oracle-test` : lecture des operations, du dictionnaire et de TRAC_DATA."""
 
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         require_oracle()
 
-    def test_every_operation_of_the_test_database_is_analyzed(self):
+    def test_every_operation_of_the_test_database_is_analyzed(self) -> None:
         ops, columns, trac = cov.load([], None)
         cov.init(columns, trac)
         rows = [cov.analyze((op, 60)) for op in ops]

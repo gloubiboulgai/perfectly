@@ -22,7 +22,7 @@ _jinja = Environment(
 )
 
 
-def render(template: str, **data) -> str:
+def render(template: str, **data: object) -> str:
     return _jinja.get_template(template).render(**data)
 
 

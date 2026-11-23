@@ -14,9 +14,11 @@ import statistics
 import sys
 import time
 from collections import Counter
+from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Never
 
 from sqlglot import exp
 from sqlglot.schema import ensure_schema
@@ -63,13 +65,13 @@ class Timeout(Exception):
 
 
 @contextmanager
-def time_limit(seconds: float):
+def time_limit(seconds: float) -> Iterator[None]:
     """Interrompt l'analyse au bout de `seconds` (Unix ; sans delai ailleurs)."""
     if not hasattr(signal, "setitimer"):
         yield
         return
 
-    def stop(*_):
+    def stop(*_: object) -> Never:
         raise Timeout
 
     previous = signal.signal(signal.SIGALRM, stop)

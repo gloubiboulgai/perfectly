@@ -38,7 +38,9 @@ def ns(timestamp: int | None) -> int:
     return timestamp
 
 
-def tool(call_id="call-dice", name="vivia_roll_dice", status="completed"):
+def tool(
+    call_id: str = "call-dice", name: str = "vivia_roll_dice", status: str = "completed"
+) -> list[dict]:
     return [
         {
             "type": "function_call",
@@ -60,7 +62,7 @@ def tool(call_id="call-dice", name="vivia_roll_dice", status="completed"):
     ]
 
 
-def body(message_id="a1", chat_id="chat1", output=None):
+def body(message_id: str = "a1", chat_id: str = "chat1", output: list | None = None) -> dict:
     return {
         "id": message_id,
         "chat_id": chat_id,
@@ -79,17 +81,17 @@ def body(message_id="a1", chat_id="chat1", output=None):
 
 
 class Harness(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.exporter = InMemorySpanExporter()
         self.providers = []
         self.filter = self.new_filter()
         self.user = {"id": "user1", "email": "test@example.invalid"}
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         for provider in self.providers:
             provider.shutdown()
 
-    def new_filter(self):
+    def new_filter(self) -> tracing.Filter:
         provider = TracerProvider(id_generator=tracing.ConversationIds())
         provider.add_span_processor(SimpleSpanProcessor(self.exporter))
         self.providers.append(provider)
@@ -97,21 +99,31 @@ class Harness(unittest.IsolatedAsyncioTestCase):
         filter_._tracer = provider.get_tracer("test")
         return filter_
 
-    def spans(self, name=None):
+    def spans(self, name: str | None = None) -> list[ReadableSpan]:
         return [s for s in self.exporter.get_finished_spans() if name is None or s.name == name]
 
-    async def emit(self, payload, metadata=None, filter_=None, user=None):
+    async def emit(
+        self,
+        payload: dict,
+        metadata: dict | None = None,
+        filter_: tracing.Filter | None = None,
+        user: dict | None = None,
+    ) -> dict:
         with patch.object(tracing.time, "time_ns", return_value=120_000_000_000):
             return await (filter_ or self.filter).outlet(
                 payload, metadata, self.user if user is None else user
             )
 
-    async def request_at(self, payload, metadata, at, filter_=None):
+    async def request_at(
+        self, payload: dict, metadata: dict, at: float, filter_: tracing.Filter | None = None
+    ) -> None:
         with patch.object(tracing.time, "time_ns", return_value=int(at * 1e9)):
             returned = await (filter_ or self.filter).request(payload, metadata)
         self.assertIs(returned, payload)
 
-    async def stream_at(self, event, metadata, at, filter_=None):
+    async def stream_at(
+        self, event: dict, metadata: dict, at: float, filter_: tracing.Filter | None = None
+    ) -> None:
         before = copy.deepcopy(event)
         with patch.object(tracing.time, "time_ns", return_value=int(at * 1e9)):
             returned = await (filter_ or self.filter).stream(event, metadata)
@@ -120,7 +132,7 @@ class Harness(unittest.IsolatedAsyncioTestCase):
 
 
 class TracingTests(Harness):
-    async def test_each_turn_is_a_root_trace_of_the_chat_session(self):
+    async def test_each_turn_is_a_root_trace_of_the_chat_session(self) -> None:
         # Phoenix affiche une session comme la suite des input/output des racines de ses
         # traces : chaque tour doit etre une trace dont la racine porte question et reponse.
         await self.emit(body())
@@ -136,7 +148,7 @@ class TracingTests(Harness):
         self.assertEqual(attrs(turns[0])["output.value"], "Total : 29.")
         self.assertTrue(all(attrs(s)["session.id"] == "chat1" for s in self.spans()))
 
-    async def test_only_current_message_tools_are_paired_by_call_id(self):
+    async def test_only_current_message_tools_are_paired_by_call_id(self) -> None:
         payload = body(output=tool("old"))
         current = body("a2", output=tool("one") + tool("two"))["messages"]
         current[0]["content"] = "Encore."
@@ -160,7 +172,7 @@ class TracingTests(Harness):
             self.assertEqual(span.status.status_code, trace.StatusCode.OK)
         self.assertEqual(attrs(self.spans("open-webui.chat")[0])["input.value"], "Encore.")
 
-    async def test_repeated_outlet_uses_identical_span_ids(self):
+    async def test_repeated_outlet_uses_identical_span_ids(self) -> None:
         payload = body(output=tool())
         await self.emit(payload)
         first = [(ctx(s).trace_id, ctx(s).span_id) for s in self.spans()]
@@ -168,7 +180,7 @@ class TracingTests(Harness):
         second = [(ctx(s).trace_id, ctx(s).span_id) for s in self.spans()][len(first) :]
         self.assertEqual(first, second)
 
-    async def test_conversations_users_projects_and_anonymous_requests_are_isolated(self):
+    async def test_conversations_users_projects_and_anonymous_requests_are_isolated(self) -> None:
         await self.emit(body(chat_id="chat1"))
         await self.emit(body(chat_id="chat2"))
         await self.emit(body(chat_id="chat1"), user={"id": "user2"})
@@ -181,7 +193,7 @@ class TracingTests(Harness):
         self.assertEqual(len({ctx(s).trace_id for s in roots}), 6)
         self.assertTrue(all("session.id" not in attrs(s) for s in roots[-2:]))
 
-    async def test_inlet_timing_is_request_local_and_survives_filter_reload(self):
+    async def test_inlet_timing_is_request_local_and_survives_filter_reload(self) -> None:
         first = {"chat_id": "chat1", "message_id": "a1"}
         second = {"chat_id": "chat2", "message_id": "a2"}
         with patch.object(tracing.time, "time_ns", return_value=100_100_000_000):
@@ -193,7 +205,7 @@ class TracingTests(Harness):
         turns = self.spans("open-webui.chat")
         self.assertEqual([s.start_time for s in turns], [100_200_000_000, 100_100_000_000])
 
-    async def test_failed_tool_marks_tool_and_turn_as_errors(self):
+    async def test_failed_tool_marks_tool_and_turn_as_errors(self) -> None:
         items = tool()
         items[1]["status"] = "failed"
         items[1]["output"] = [{"type": "input_text", "text": "Error: invalid arguments"}]
@@ -205,7 +217,7 @@ class TracingTests(Harness):
             "Error: invalid arguments",
         )
 
-    async def test_missing_timing_does_not_invent_tool_duration(self):
+    async def test_missing_timing_does_not_invent_tool_duration(self) -> None:
         items = tool()
         items[0]["started_at"] = float("nan")
         items[0]["ended_at"] = None
@@ -214,7 +226,7 @@ class TracingTests(Harness):
         self.assertEqual(span.start_time, span.end_time)
         self.assertFalse(attrs(span)["openwebui.tool.timing_available"])
 
-    async def test_unresolved_call_does_not_get_a_success_status(self):
+    async def test_unresolved_call_does_not_get_a_success_status(self) -> None:
         items = tool()
         items[0]["status"] = "in_progress"
         await self.emit(body(output=items[:1]))
@@ -222,7 +234,7 @@ class TracingTests(Harness):
         self.assertEqual(span.status.status_code, trace.StatusCode.UNSET)
         self.assertNotIn("output.value", attrs(span))
 
-    async def test_explicit_message_selection_and_unknown_message(self):
+    async def test_explicit_message_selection_and_unknown_message(self) -> None:
         payload = body()
         payload["messages"].extend(body("a2", output=tool())["messages"])
         await self.emit(payload, {"message_id": "a1", "chat_id": "chat1"})
@@ -234,7 +246,7 @@ class TracingTests(Harness):
         await self.emit(payload)
         self.assertEqual(len(self.spans("tool.vivia_roll_dice")), 1)
 
-    async def test_conversation_is_not_attached_to_an_ambient_http_trace(self):
+    async def test_conversation_is_not_attached_to_an_ambient_http_trace(self) -> None:
         tracer = self.providers[0].get_tracer("ambient")
         with tracer.start_as_current_span("http-request") as ambient:
             await self.emit(body())
@@ -245,7 +257,7 @@ class TracingTests(Harness):
             )
         self.assertIsNone(tracing._SPAN_IDS.get())
 
-    async def test_telemetry_error_does_not_change_the_response(self):
+    async def test_telemetry_error_does_not_change_the_response(self) -> None:
         payload = body()
         with (
             patch.object(self.filter, "_trace_turn", side_effect=RuntimeError("unavailable")),
@@ -253,7 +265,7 @@ class TracingTests(Harness):
         ):
             self.assertIs(await self.emit(payload), payload)
 
-    async def test_llm_tool_llm_sequence_with_reasoning_and_separate_contexts(self):
+    async def test_llm_tool_llm_sequence_with_reasoning_and_separate_contexts(self) -> None:
         metadata = {"chat_id": "chat1", "message_id": "a1"}
         request = {
             "model": "qwen3:8b",
@@ -400,7 +412,7 @@ class TracingTests(Harness):
         self.assertEqual(attrs(second)["llm.model_name"], "qwen3:8b-actual")
         self.assertEqual(attrs(turn)["openwebui.llm.call_count"], 2)
 
-    async def test_responses_snapshots_replace_deltas_without_duplicate_reasoning(self):
+    async def test_responses_snapshots_replace_deltas_without_duplicate_reasoning(self) -> None:
         metadata = {}
         await self.request_at(
             {"model": "responses-model", "stream": True, "messages": []}, metadata, 101
@@ -468,7 +480,7 @@ class TracingTests(Harness):
         self.assertEqual(span.end_time, 105_000_000_000)
         self.assertEqual(span.status.status_code, trace.StatusCode.OK)
 
-    async def test_non_streaming_response_uses_outlet_and_labels_timing_source(self):
+    async def test_non_streaming_response_uses_outlet_and_labels_timing_source(self) -> None:
         metadata = {}
         await self.request_at({"model": "qwen3:8b", "stream": False, "messages": []}, metadata, 102)
         payload = body()
@@ -490,7 +502,7 @@ class TracingTests(Harness):
         )
         self.assertEqual(attrs(span)["llm.token_count.total"], 5)
 
-    async def test_preflight_without_provider_response_is_not_an_llm_call(self):
+    async def test_preflight_without_provider_response_is_not_an_llm_call(self) -> None:
         metadata = {}
         request = {"model": "qwen3:8b", "stream": True, "messages": []}
         await self.request_at(request, metadata, 100)
@@ -503,7 +515,7 @@ class TracingTests(Harness):
         self.assertEqual(len(self.spans("llm.call.2")), 0)
         self.assertEqual(self.spans("llm.call.1")[0].start_time, 105_000_000_000)
 
-    async def test_partial_stream_is_not_completed_with_final_outlet_text(self):
+    async def test_partial_stream_is_not_completed_with_final_outlet_text(self) -> None:
         metadata = {}
         await self.request_at({"stream": True, "messages": []}, metadata, 102)
         await self.stream_at({"choices": [{"delta": {"content": "Partiel"}}]}, metadata, 105)
@@ -514,7 +526,7 @@ class TracingTests(Harness):
         self.assertEqual(span.end_time, 105_000_000_000)
         self.assertEqual(attrs(span)["llm.output_messages.0.message.content"], "Partiel")
 
-    async def test_provider_error_marks_llm_and_turn_as_failed(self):
+    async def test_provider_error_marks_llm_and_turn_as_failed(self) -> None:
         metadata = {}
         await self.request_at({"stream": True, "messages": []}, metadata, 102)
         await self.stream_at({"error": {"message": "Provider unavailable"}}, metadata, 104)
@@ -524,7 +536,7 @@ class TracingTests(Harness):
             self.spans("open-webui.chat")[0].status.status_code, trace.StatusCode.ERROR
         )
 
-    async def test_interleaved_streams_are_isolated_and_outlet_retries_keep_ids(self):
+    async def test_interleaved_streams_are_isolated_and_outlet_retries_keep_ids(self) -> None:
         first, second = {}, {}
         await self.request_at({"stream": True, "messages": []}, first, 101)
         await self.request_at({"stream": True, "messages": []}, second, 102)
@@ -544,7 +556,7 @@ class TracingTests(Harness):
         await self.emit(body("a1", "chat1"), first, filter_=self.new_filter())
         self.assertEqual(ctx(self.spans("llm.call.1")[-1]).span_id, ctx(spans[0]).span_id)
 
-    async def test_multimodal_input_and_missing_metadata_are_safe(self):
+    async def test_multimodal_input_and_missing_metadata_are_safe(self) -> None:
         request = {
             "stream": True,
             "messages": [
@@ -578,7 +590,7 @@ class TracingTests(Harness):
             "https://example.invalid/image.png",
         )
 
-    async def test_time_to_first_token_ignores_non_token_events(self):
+    async def test_time_to_first_token_ignores_non_token_events(self) -> None:
         metadata = {"chat_id": "chat1", "message_id": "a1"}
         await self.request_at({"model": "qwen3:8b", "stream": True, "messages": []}, metadata, 100)
         # Ni un chunk de role, ni un chunk d'usage ne constituent un premier token.
@@ -592,7 +604,7 @@ class TracingTests(Harness):
         span = self.spans("llm.call.1")[0]
         self.assertEqual(attrs(span)["openwebui.llm.time_to_first_token_ms"], 3000)
 
-    async def test_time_to_first_token_counts_reasoning_and_tool_arguments(self):
+    async def test_time_to_first_token_counts_reasoning_and_tool_arguments(self) -> None:
         for fragment, at in (({"reasoning_content": "Hmm"}, 101.5), ({"content": "x"}, 103)):
             with self.subTest(fragment=fragment):
                 self.exporter.clear()
@@ -615,7 +627,7 @@ class TracingTests(Harness):
                     places=3,
                 )
 
-    async def test_tool_call_fragment_is_a_first_token(self):
+    async def test_tool_call_fragment_is_a_first_token(self) -> None:
         metadata = {"chat_id": "chat1", "message_id": "a1"}
         await self.request_at({"model": "qwen3:8b", "stream": True, "messages": []}, metadata, 100)
         await self.stream_at(
@@ -638,14 +650,14 @@ class TracingTests(Harness):
         span = self.spans("llm.call.1")[0]
         self.assertEqual(attrs(span)["openwebui.llm.time_to_first_token_ms"], 2000)
 
-    async def test_non_streamed_call_has_no_time_to_first_token(self):
+    async def test_non_streamed_call_has_no_time_to_first_token(self) -> None:
         metadata = {"chat_id": "chat1", "message_id": "a1"}
         await self.request_at({"model": "qwen3:8b", "stream": False, "messages": []}, metadata, 100)
         await self.emit(body(), metadata)
         span = self.spans("llm.call.1")[0]
         self.assertNotIn("openwebui.llm.time_to_first_token_ms", attrs(span))
 
-    async def test_responses_text_delta_sets_time_to_first_token(self):
+    async def test_responses_text_delta_sets_time_to_first_token(self) -> None:
         metadata = {"chat_id": "chat1", "message_id": "a1"}
         await self.request_at({"model": "qwen3:8b", "stream": True, "messages": []}, metadata, 100)
         await self.stream_at({"type": "response.created", "response": {}}, metadata, 101)
@@ -669,11 +681,11 @@ if __name__ == "__main__":
 class LegacyOpenWebUITests(Harness):
     """Open WebUI 0.10 / 0.11 : inlet, stream et outlet, mais pas de hook `request`."""
 
-    async def inlet_at(self, payload, metadata, at):
+    async def inlet_at(self, payload: dict, metadata: dict, at: float) -> None:
         with patch.object(tracing.time, "time_ns", return_value=int(at * 1e9)):
             self.assertIs(await self.filter.inlet(payload, metadata), payload)
 
-    async def test_streamed_llm_tool_llm_without_request_hook(self):
+    async def test_streamed_llm_tool_llm_without_request_hook(self) -> None:
         metadata = {"chat_id": "chat1", "message_id": "a1"}
         user = {"role": "user", "content": "Lance quatre dés."}
         payload = {
@@ -717,7 +729,7 @@ class LegacyOpenWebUITests(Harness):
         self.assertEqual(self.spans("open-webui.chat")[0].start_time, 100_000_000_000)
         self.assertEqual(len(self.spans("tool.vivia_roll_dice")), 1)
 
-    async def test_responses_events_open_one_call_per_response(self):
+    async def test_responses_events_open_one_call_per_response(self) -> None:
         metadata = {}
         await self.inlet_at({"model": "m", "stream": True, "messages": []}, metadata, 100)
         for at in (101, 105):
@@ -729,7 +741,7 @@ class LegacyOpenWebUITests(Harness):
         starts = [ns(s.start_time) for s in self.spans() if s.name.startswith("llm.call.")]
         self.assertEqual(sorted(starts), [101_000_000_000, 105_000_000_000])
 
-    async def test_non_streamed_call_without_request_hook_uses_inlet_and_outlet(self):
+    async def test_non_streamed_call_without_request_hook_uses_inlet_and_outlet(self) -> None:
         metadata = {}
         await self.inlet_at({"model": "m", "stream": False, "messages": []}, metadata, 100)
         await self.emit(body(), metadata)
@@ -738,7 +750,7 @@ class LegacyOpenWebUITests(Harness):
         self.assertEqual(attrs(span)["openwebui.llm.output_source"], "outlet")
         self.assertEqual(attrs(span)["llm.output_messages.0.message.content"], "Total : 29.")
 
-    async def test_request_hook_takes_over_when_present(self):
+    async def test_request_hook_takes_over_when_present(self) -> None:
         metadata = {}
         payload = {"model": "m", "stream": True, "messages": []}
         await self.inlet_at(payload, metadata, 100)
@@ -752,7 +764,7 @@ class LegacyOpenWebUITests(Harness):
         self.assertEqual(attrs(span)["openwebui.llm.input_source"], "request_filter")
         self.assertEqual(attrs(span)["openwebui.llm.time_to_first_token_ms"], 2000)
 
-    async def test_answer_falls_back_to_output_when_content_is_empty(self):
+    async def test_answer_falls_back_to_output_when_content_is_empty(self) -> None:
         # Open WebUI 0.10 / 0.11 n'enregistrent que `output` : outlet recoit content="".
         payload = body(output=[*tool(), {"type": "reasoning", "content": [{"text": "Hmm."}]}])
         payload["messages"][-1]["content"] = ""
@@ -762,7 +774,7 @@ class LegacyOpenWebUITests(Harness):
         await self.emit(payload)
         self.assertEqual(attrs(self.spans("open-webui.chat")[0])["output.value"], "Total : 29.")
 
-    async def test_untimed_tools_sit_between_the_llm_calls_around_them(self):
+    async def test_untimed_tools_sit_between_the_llm_calls_around_them(self) -> None:
         # Open WebUI 0.10 ne date pas les function_call : l'outil est place apres l'appel LLM
         # qui l'a demande et avant le suivant, pas a la fin du tour.
         for call_id in ("c1", "id-differente"):

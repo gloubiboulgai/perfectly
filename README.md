@@ -75,30 +75,6 @@ ne fait que l'enregistrer (`@mcp.tool` ou `mcp.tool(...)`). `sanity.py` expose `
 `roll_dice` et `text_stats`, des outils jouets qui valident le mecanisme de tool call.
 L'image embarque le code : apres modification, `docker compose build mcp` puis `up -d`.
 
-### Tools qui rendent une vue
-
-`chart`, `graph`, `sql_lineage` et `table` sont des MCP Apps : ils affichent une vue dans la conversation
-au lieu de renvoyer du texte. Le tool porte un `resourceUri` en `ui://`, le serveur sert le
-HTML correspondant en `text/html;profile=mcp-app`, et Open WebUI l'affiche dans une iframe
-sandboxee, sous le message. Les documents sont dans `src/vivia/tools/rendering/views.py`.
-
-- `chart` : barres groupees, lignes ou aires, axes a graduations rondes, survol, legende.
-- `graph` : graphe dispose par forces, noeuds deplacables, groupes colores, aretes dirigees.
-- `table` : tableau trie par colonne et filtrable, colonnes numeriques alignees a droite.
-
-Trois contraintes de l'hote dictent la forme de ces documents :
-
-- CSP `default-src 'none'` avec `script-src 'unsafe-inline'`. L'inline passe, le reseau non :
-  tout est ecrit a la main, sans CDN ni `fetch`, ce qui evite d'avoir a declarer des domaines.
-- L'iframe n'a pas `allow-same-origin` : origine opaque, donc ni `localStorage` ni cookie.
-- Open WebUI repond `inline` a `ui/request-display-mode` : la vue s'affiche dans le fil, pas
-  dans un panneau lateral, et sa hauteur est pilotee par `ui/notifications/size-changed`.
-  Le panneau lateral reste celui des artifacts, alimente par un bloc ```html dans la reponse.
-
-Le dialogue est du JSON-RPC 2.0 par `postMessage`. L'hote n'envoie `tool-input` puis
-`tool-result` qu'apres avoir recu `ui/notifications/initialized` : le rendu s'accroche a
-cette notification, jamais a `load`.
-
 ## Telemetrie
 
 La filter function `src/openwebui/functions/phoenix_tracing.py` (installee par `make configure`)
@@ -291,7 +267,7 @@ uv run vivia-lineage extract.sql -t '#SCH#.DST'    # SELECT seul ecrit dans #SCH
 ```
 
 En Python, `lineage(sql, columns=False, schema=None, target=None)` renvoie `[{"source": ..., "target": ...}]`,
-directement utilisable par le tool `graph`, et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
+et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
 
 - **Colonnes** : `sqlglot.lineage` remonte chaque colonne cible jusqu'aux colonnes des tables
   sources, a travers expressions, CTE, sous-requetes et `UNION` (correspondance par position avec
@@ -303,9 +279,8 @@ directement utilisable par le tool `graph`, et `to_mermaid(edges, columns)` le b
   Un template seul en position de colonne (`SELECT sysdate, #pndate#, ...`) est traite comme une
   valeur : il ne cree pas d'arete. Un template doit tenir dans un identifiant ou une valeur, pas
   remplacer un bout de requete (`#WHERE_CLAUSE#`).
-- **Agent** : le tool MCP `sql_lineage(sql, columns, target)` affiche le graphe dans la conversation
-  Open WebUI, avec la vue de `graph` (aucune ressource externe) ; en mode colonne, une couleur par
-  table. Les aretes restent dans le resultat, lisibles par le modele.
+- **Agent** : le tool MCP `sql_lineage(sql, columns, target)` renvoie le bloc Mermaid (affiche par
+  Open WebUI) puis la liste des aretes, lisible par le modele.
 - **Markdown** : `--md` ecrit un bloc ` ```mermaid ` (flowchart gauche-droite, une boite par table en
   mode colonne), rendu nativement par Open WebUI, GitHub ou VS Code, sans rien charger du web.
 

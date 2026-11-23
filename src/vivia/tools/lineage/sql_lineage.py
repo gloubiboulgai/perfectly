@@ -1,20 +1,12 @@
-from typing import Any
-
 from vivia import lineage as lineage_parser
-from vivia.tools.rendering.graph import GraphEdge, GraphNode, graph
 
 
-def sql_lineage(
-    sql: str,
-    columns: bool = False,
-    target: str = "",
-) -> dict[str, Any]:
-    """Lineage d'un script SQL Oracle (INSERT, MERGE, UPDATE, CREATE AS, ou SELECT + `target`),
-    affiche en graphe dirige source -> cible. Les aretes sont aussi dans le resultat.
+def sql_lineage(sql: str, columns: bool = False, target: str = "") -> str:
+    """Lineage d'un script SQL Oracle (INSERT, MERGE, UPDATE, CREATE AS, ou SELECT + `target`) :
+    graphe Mermaid source -> cible, puis la liste des aretes.
     """
-    raw_edges = lineage_parser.lineage(sql, columns=columns, target=target or None)
-    edges = [GraphEdge(source=e["source"], target=e["target"]) for e in raw_edges]
-    ids = dict.fromkeys(n for e in raw_edges for n in (e["source"], e["target"]))
-    nodes = [GraphNode(id=n, group=n.rsplit(".", 1)[0]) for n in ids] if columns else []
-    title = "Lineage par colonne" if columns else "Lineage par table"
-    return graph(edges, nodes, title=title, directed=True)
+    edges = lineage_parser.lineage(sql, columns=columns, target=target or None)
+    if not edges:
+        return "Aucune arete : ni INSERT, MERGE, UPDATE ou CREATE AS, ni SELECT avec `target`."
+    lines = [f"- `{e['source']}` -> `{e['target']}`" for e in edges]
+    return lineage_parser.to_mermaid(edges, columns) + "\n".join(lines)

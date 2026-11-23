@@ -8,10 +8,9 @@ namespace, les tools et resources gardent leurs noms/URIs d'origine.
 
 from fastmcp import FastMCP
 
-from vivia.mcp import explore, lineage, rendering
+from vivia.mcp import explore, lineage
 
 mcp = FastMCP("vivia")
-mcp.mount(rendering.mcp)
 mcp.mount(lineage.mcp)
 mcp.mount(explore.mcp)
 

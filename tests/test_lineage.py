@@ -192,3 +192,12 @@ def test_unknown_template_stays_masked() -> None:
     sql = "INSERT INTO #SCH#.T_OUT (A) SELECT s.CD_CALENDRIER FROM #SCH#.T_SIMLEY s"
     edges = lineage(sql, columns=True, schema=schema)
     assert edges == [{"source": "#SCH#.T_SIMLEY.CD_CALENDRIER", "target": "#SCH#.T_OUT.A"}]
+
+
+def test_sql_lineage_tool_returns_mermaid_then_edges() -> None:
+    from vivia.tools.lineage.sql_lineage import sql_lineage
+
+    text = sql_lineage("SELECT o.id FROM #SCH#.orders o", columns=True, target="dwh.f")
+    assert text.startswith("```mermaid")
+    assert text.endswith("- `#SCH#.ORDERS.ID` -> `DWH.F.ID`")
+    assert sql_lineage("SELECT 1 FROM dual").startswith("Aucune arete")

@@ -1,4 +1,4 @@
-"""Glossaire et verified queries (sans base) ; distinct_values et get_dependencies (avec base,
+"""Glossaire (sans base) ; distinct_values et get_dependencies (avec base,
 contre `docker/oracle-test` apres recreation du conteneur : TRAC_DATA a change de forme).
 """
 
@@ -6,31 +6,36 @@ import unittest
 
 from tests.oracle_env import require_oracle
 from vivia.tools.explore.distinct_values import distinct_values
-from vivia.tools.explore.find_verified_query import find_verified_query
 from vivia.tools.explore.get_dependencies import get_dependencies
 from vivia.tools.explore.glossary import glossary
 
 
 class GlossaryTests(unittest.TestCase):
     def test_zone_definition(self):
-        self.assertIn("sources applicatives", glossary("SDA"))
+        self.assertIn("sources applicatives", glossary(["SDA"]))
 
-    def test_type_definition_is_case_insensitive(self):
-        self.assertIn("staging", glossary("stg"))
+    def test_lookup_is_case_insensitive(self):
+        self.assertIn("staging", glossary(["stg"]))
 
-    def test_unknown_term(self):
-        self.assertIn("inconnu", glossary("NOPE_XYZ"))
+    def test_several_terms_in_one_call(self):
+        result = glossary(["ID_TIERS", "DT_MAJ"])
+        self.assertIn("identifiant technique", result)
+        self.assertIn("derniere mise a jour", result)
 
+    def test_a_schema_gives_its_zone_and_its_type(self):
+        result = glossary(["DMDTRG"])
+        self.assertIn("data marts", result)
+        self.assertIn("target", result)
 
-class FindVerifiedQueryTests(unittest.TestCase):
-    def test_matches_by_keyword(self):
-        result = find_verified_query("tiers crees avant")
-        self.assertIn("```sql", result)
-        self.assertIn("SDATRG.TIERS", result)
+    def test_terms_found_inside_a_whole_sql_statement(self):
+        result = glossary(["SELECT id_tiers FROM DMDTRG.D_TIERS WHERE dt_maj > SYSDATE"])
+        self.assertIn("client ou partie prenante", result)
 
-    def test_no_match(self):
-        result = find_verified_query("xyzzy inexistant")
-        self.assertIn("Aucune requete", result)
+    def test_short_input_lists_what_has_no_definition(self):
+        self.assertIn("Sans definition : NOPE", glossary(["TIERS", "NOPE"]))
+
+    def test_nothing_found(self):
+        self.assertIn("Aucun terme", glossary(["ZZZZ_RIEN"]))
 
 
 class SemanticLayerOracleTests(unittest.TestCase):

@@ -1,0 +1,18 @@
+{
+  "SDA": {"terme": "sources applicatives : copie fidele du systeme source", "type": "schema", "role": "prefix"},
+  "SDE": {"terme": "sources enrichies : donnees nettoyees/historisees", "type": "schema", "role": "prefix"},
+  "DMD": {"terme": "data marts : modele de consommation BI", "type": "schema", "role": "prefix"},
+  "STG": {"terme": "staging : zone de transit technique, ecrasee a chaque run", "type": "schema", "role": "suffix"},
+  "TRG": {"terme": "target : table cible stable de la zone", "type": "schema", "role": "suffix"},
+  "INT": {"terme": "interface : vue exposee a la zone suivante", "type": "schema", "role": "suffix"},
+  "TIERS": {"terme": "client ou partie prenante d'une operation bancaire", "type": "table", "role": "none"},
+  "FLUX": {"terme": "etape d'une chaine ETL, alimente une table cible", "type": "table", "role": "none"},
+  "CHAINE": {"terme": "enchainement ordonne de flux dans le framework M_OPERATION", "type": "table", "role": "none"},
+  "DT": {"terme": "date", "type": "column", "role": "prefix"},
+  "ID": {"terme": "identifiant technique", "type": "column", "role": "prefix"},
+  "MT": {"terme": "montant", "type": "column", "role": "prefix"},
+  "CD": {"terme": "code d'une nomenclature", "type": "column", "role": "prefix"},
+  "LIB": {"terme": "libelle en clair d'un code", "type": "column", "role": "prefix"},
+  "FLG": {"terme": "drapeau 0/1", "type": "column", "role": "suffix"},
+  "MAJ": {"terme": "derniere mise a jour de la ligne", "type": "column", "role": "suffix"}
+}

@@ -9,8 +9,8 @@ from vivia.oracle import client
 from vivia.oracle import format as fmt
 from vivia.oracle.sql_guard import ensure_single_select
 from vivia.tools.errors import guarded
-from vivia.tools.explore import queries
-from vivia.tools.explore import templates as sql_templates
+from vivia.tools.text_to_sql import queries
+from vivia.tools.text_to_sql import templates as sql_templates
 
 
 @guarded

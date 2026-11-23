@@ -1,25 +1,31 @@
-"""Glossaire des zones/types/termes metier : voir `vivia.oracle.glossary` pour les donnees."""
+"""Glossaire des termes et conventions de nommage : voir `vivia.oracle.glossary` pour les
+donnees et la recherche.
+"""
 
 from typing import Annotated
 
 from pydantic import Field
 
-from vivia.oracle.glossary import define
+from vivia.oracle import format as fmt
+from vivia.oracle.glossary import lookup
 from vivia.tools.errors import guarded
 
 
 @guarded
 def glossary(
-    terme: Annotated[
-        str,
+    termes: Annotated[
+        list[str],
         Field(
-            description="Zone (SDA, SDE, DMD), type (STG, TRG, INT) ou terme metier "
-            "(ex. 'TIERS', 'FLUX', 'CHAINE') a definir."
+            description="Termes a definir. Chaque element peut etre un terme ('TIERS'), un nom "
+            "de table, de flux ou de colonne ('DMDTRG.D_TIERS', 'DT_MAJ'), ou un SQL entier : "
+            "il est decoupe en segments, cherches un a un."
         ),
     ],
 ) -> str:
-    """Definition d'une zone (SDA/SDE/DMD), d'un type (STG/TRG/INT) ou d'un terme metier.
+    """Definitions du glossaire presentes dans `termes` : zones, types, termes metier et
+    prefixes/suffixes de colonnes.
 
-    Exemple : glossary("SDA"), glossary("TIERS")
+    Exemple : glossary(["SDA"]), glossary(["ID_TIERS", "DT_MAJ"]),
+    glossary(["SELECT ... FROM DMDTRG.D_TIERS"])
     """
-    return define(terme) or f"Terme inconnu : {terme}."
+    return fmt.glossary_report(*lookup(termes))

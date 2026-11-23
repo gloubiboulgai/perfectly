@@ -4,9 +4,10 @@ from typing import Annotated
 
 from pydantic import Field
 
+from vivia.oracle import client, framework
 from vivia.oracle import format as fmt
 from vivia.tools.errors import guarded
-from vivia.tools.explore.operations import fetch_operations
+from vivia.tools.explore import queries
 
 _FIELDS = ("flow_name", "operation_description", "operation")
 LIMIT = 25
@@ -26,7 +27,9 @@ def search_operations(
 
     Exemple : search_operations("SDETRG.P_TIERS")
     """
-    params = {"needle": f"%{texte.strip().upper()}%"}
-    where = ["(" + " OR ".join(f"UPPER({c}) LIKE :needle" for c in _FIELDS) + ")"]
-    rows = fetch_operations(where, params, max_rows=LIMIT + 1)
+    sql = queries.OPERATIONS_SQL.format(
+        source=framework.union(framework.OPERATIONS, queries.OPERATION_SOURCE),
+        where="(" + " OR ".join(f"UPPER({c}) LIKE :needle" for c in _FIELDS) + ")",
+    )
+    _, rows = client.fetch(sql, {"needle": f"%{texte.strip().upper()}%"}, max_rows=LIMIT + 1)
     return fmt.search_operations_report(texte, rows, LIMIT)

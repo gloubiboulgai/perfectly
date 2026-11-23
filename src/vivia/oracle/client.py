@@ -51,7 +51,8 @@ def fetch(
     """
     with connection(max_seconds) as conn, conn.cursor() as cursor:
         cursor.execute(sql, params or {})
-        columns = [d[0] for d in cursor.description]
+        # `description` ne vaut None que hors SELECT ; ce module n'execute que des SELECT.
+        columns = [d.name for d in cursor.description or ()]
         return columns, cursor.fetchmany(max_rows)
 
 
@@ -63,4 +64,6 @@ def describe(sql: str, params: dict[str, Any] | None = None) -> list[tuple[str, 
     """
     with connection() as conn, conn.cursor() as cursor:
         cursor.execute(sql, params or {})
-        return [(d[0], d[1].name.removeprefix("DB_TYPE_")) for d in cursor.description]
+        return [
+            (d.name, d.type_code.name.removeprefix("DB_TYPE_")) for d in cursor.description or ()
+        ]

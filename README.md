@@ -171,7 +171,9 @@ a Phoenix. Le filtre derivant ses identifiants par hachage de (projet, utilisate
 le meme dans les valves des deux fonctions. Un vote donne avant que le tour soit exporte est
 renvoye toutes les 5 s (6 essais). `identifier` vaut l'id du feedback : changer son vote ou
 ajouter un commentaire met a jour l'annotation au lieu d'en empiler une. Phoenix est suppose
-toujours actif : il n'y a pas de rattrapage pour des votes donnes pendant un arret.
+toujours actif. Pour les votes donnes pendant un arret, ou avant l'installation de la fonction :
+`make backfill-feedback` (`--dry-run` pour compter) relit tous les feedbacks d'Open WebUI et les
+rejoue ; idempotent, et les votes sur des tours non traces sont comptes `sans_span`.
 
 ### Latence
 
@@ -182,13 +184,34 @@ pas de convention de TTFT, l'attribut reste dans le namespace `openwebui`. Sans 
 ou avant Open WebUI 0.12 (pas de hook `request`, donc pas de debut d'appel), il est absent
 plutot qu'estime.
 
+## Évaluation
+
+`src/vivia/eval.py` mesure l'agent réellement déployé : chaque question de
+`src/vivia/eval_questions.toml` (une table `[[questions]]` : la question, les chaînes
+attendues dans la réponse, l'outil qui devrait être appelé) part dans un dataset Phoenix,
+puis une expérience rejoue le tout contre Open WebUI (`POST /api/chat/completions`, modèle
+dérivé portant les tools MCP) et note les réponses.
+
+```sh
+uv run vivia-eval push   # crée ou rafraîchit le dataset Phoenix
+uv run vivia-eval run    # lance l'expérience (--model, --dataset pour changer de cible)
+```
+
+Les URL d'Open WebUI et de Phoenix viennent de `vivia.toml` (`[openwebui]`, `[phoenix]`),
+les identifiants admin de `vivia.users.toml` — pas de variable d'environnement propre à
+l'éval. Résultats et comparaison des expériences dans l'onglet Datasets de Phoenix.
+
+Les trois evaluators (`chaines_attendues`, `outil_attendu`, `latence`) sont volontairement
+naïfs : de la recherche de sous-chaînes, aucun LLM-as-judge, qui viendra plus tard.
+
 ## Exploration Oracle
 
-`src/vivia/mcp/explore.py` expose 15 outils de lecture du DWH Oracle (compte lecture seule),
-un fichier par outil dans `src/vivia/tools/explore/` : `compile_sql`, `run_select`,
-`describe_table`, `search_objects`, `check_grain`, `column_stats`, `distinct_values`, `get_source`,
-`compare_sql`, `get_operation`, `search_operations`, `list_operations`, `get_dependencies`,
-`glossary`, `find_verified_query`. La connexion (`src/vivia/oracle/client.py`, `python-oracledb` en
+`src/vivia/mcp/explore.py` expose 10 outils de lecture du DWH Oracle (compte lecture seule),
+un fichier par outil dans `src/vivia/tools/explore/` : `describe_table`, `search_objects`,
+`run_select`, `check_grain`, `distinct_values`, `get_dependencies`, `glossary`, `get_operation`,
+`search_operations`, `list_operations`. Les outils de generation de SQL (`compile_sql`,
+`compare_sql`, `find_verified_query`) vivent dans `src/vivia/tools/text_to_sql/`, hors MCP tant
+que le text-to-sql n'est pas au programme ; ils ne partagent rien avec `explore`. La connexion (`src/vivia/oracle/client.py`, `python-oracledb` en
 mode thin, pas de client Oracle a installer) lit `ORACLE_DSN`, `ORACLE_USER`, `ORACLE_PASSWORD`
 (obligatoires), `ORACLE_CALL_TIMEOUT_MS` et `ORACLE_MAX_ROWS` (optionnels) dans l'environnement.
 
@@ -197,17 +220,24 @@ exception mais en texte que l'agent peut exploiter (objet inconnu, SQL rejete, e
 un conseil sur la suite a donner, bug interne). Les conseils par code ORA sont dans `oracle/format.py`.
 
 Aucun outil n'a besoin de plus que `SELECT` : pas d'`EXPLAIN PLAN`, pas de DDL/DML, pas
-d'AWR/ASH/Diagnostics Pack. `compile_sql` et `run_select` valident le SQL libre par `sqlglot`
-(dialecte `oracle`, une seule instruction `SELECT`/`WITH`) avant toute execution, templates
-`#NOM#` masques puis restaures (`lineage.mask_templates`, partage avec le lineage SQL). Les
-privilege optionnel (`DBMS_STATS.CONVERT_RAW_VALUE` pour `column_stats`, visibilite d'`ALL_SOURCE`
-pour `get_source`) se degrade proprement, sans jamais faire planter l'outil.
+d'AWR/ASH/Diagnostics Pack. `run_select` valide le SQL libre par `sqlglot` (dialecte `oracle`,
+une seule instruction `SELECT`/`WITH`) avant toute execution, templates `#NOM#` masques puis
+restaures (`lineage.mask_templates`, partage avec le lineage SQL).
+
+Le glossaire (`src/vivia/oracle/glossary.json`) est un dict plat
+`{"CLE": {"terme", "type", "role"}}` : `type` dit ce que la cle nomme (`schema`, `table`,
+`column`), `role` comment elle apparait dans un nom (`prefix`, `suffix`, `none`). Le tool
+`glossary(termes)` prend une liste dont chaque element est decoupe en segments : un terme, un
+nom de table ou de colonne, ou un SQL entier passent par le meme chemin.
 
 Vues du framework (`V_M_OPERATION`, `V_M_TRAC_DATA`, `V_M_FLOWDATA`) : lues dans `SDEINT` et
-`DMDINT` seulement (`SCHEMAS` de `tools/explore/framework.py`, verifies dans `ALL_VIEWS`), avec
+`DMDINT` seulement (`SCHEMAS` de `oracle/framework.py`, verifies dans `ALL_VIEWS`), avec
 les vrais noms de colonnes de la prod (`chain_name`, `flow_name`, `operation` pour le SQL,
 `target_table`, `validity_end_date`...) et seulement les versions en cours de validite. Si une
-colonne manque, l'erreur liste les colonnes reelles.
+colonne manque, l'erreur liste les colonnes reelles. Chaque outil construit sa requete lui-meme
+a partir de `tools/explore/queries.py` : rien n'est factorise entre MCP, et les scripts
+(`lineage_coverage.py`, `retrodoc/`) portent leur propre SQL plutot que d'importer celui d'un
+outil.
 `get_operation` (SQL d'un flux ou d'une operation, 200 000 caracteres au plus),
 `search_operations(texte)` (nom de flux, description et SQL, avec les lignes trouvees),
 `list_operations(chaine, flux)` (numero, description, table cible, taille du SQL ; toute la
@@ -219,6 +249,19 @@ docker compose -f docker/oracle-test/docker-compose.yml up -d   # Oracle Free, s
 ORACLE_DSN=localhost:1521/FREEPDB1 ORACLE_USER=AGENT ORACLE_PASSWORD=Welcome_1 \
   uv run --group dev --group ops pytest tests/test_oracle_explore.py
 ```
+
+`init.sql` n'est joue qu'a la **premiere** initialisation, et le conteneur ne monte aucun volume
+de donnees : la base vit dans sa couche d'ecriture. Apres toute modification de `init.sql`, il faut
+donc `down` puis `up -d` (le conteneur est recree, le script rejoue) ; un simple `up -d` reutilise
+l'ancienne base et le log dit seulement `the database is already initialized`. Un schema de test
+perime se voit a l'execution : `LookupError: ... colonne(s) chain_name, ... absente(s)`.
+
+Le DSN n'a pas la meme valeur des deux cotes : depuis l'hote (`uv run`, `pytest`) la base de
+test est sur `localhost:1521`, depuis le conteneur `mcp` elle est sur `host.docker.internal:1521`
+(`localhost` y designerait le conteneur lui-meme). `.env` porte donc `ORACLE_DSN` pour l'hote et
+`ORACLE_DSN_DOCKER` pour les conteneurs, que `compose.yaml` prefere quand il est defini. Avec un
+DSN de prod joignable des deux cotes, `ORACLE_DSN` seul suffit. Lancer un outil de l'hote avec le
+DSN du conteneur donne `socket.gaierror: Name or service not known`.
 
 Sans ce conteneur, `tests/test_oracle_explore.py` se saute proprement (`unittest.SkipTest`) ;
 `test_sql_guard.py` et `test_oracle_identifiers.py` tournent sans base.

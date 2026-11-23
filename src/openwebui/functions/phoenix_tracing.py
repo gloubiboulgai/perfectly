@@ -13,6 +13,7 @@ import logging
 import math
 import time
 from contextvars import ContextVar
+from typing import cast
 from uuid import uuid4
 
 from openinference.semconv.trace import OpenInferenceSpanKindValues as Kind
@@ -346,19 +347,24 @@ class Filter:
 
     def __init__(self):
         self.valves = self.Valves()
-        self._tracer = None
+        self._tracer: trace.Tracer | None = None
 
     @property
     def tracer(self) -> trace.Tracer:
         if self._tracer is None:
-            self._tracer = register(
-                endpoint=f"{self.valves.endpoint.rstrip('/')}/v1/traces",
-                project_name=self.valves.project_name,
-                batch=True,
-                set_global_tracer_provider=False,
-                id_generator=ConversationIds(),
-                span_limits=SpanLimits(max_attributes=4096),
-            ).get_tracer(__name__)
+            # `register` rend un OITracer : un proxy wrapt qui sert l'interface Tracer
+            # sans en heriter, donc invisible pour le typage.
+            self._tracer = cast(
+                trace.Tracer,
+                register(
+                    endpoint=f"{self.valves.endpoint.rstrip('/')}/v1/traces",
+                    project_name=self.valves.project_name,
+                    batch=True,
+                    set_global_tracer_provider=False,
+                    id_generator=ConversationIds(),
+                    span_limits=SpanLimits(max_attributes=4096),
+                ).get_tracer(__name__),
+            )
         return self._tracer
 
     def _span(self, name: str, scope: tuple, key: tuple, **kwargs) -> trace.Span:

@@ -7,24 +7,24 @@ from unittest import mock
 
 from vivia.retrodoc import cli, collect, llm, sql
 from vivia.retrodoc.doc import Colonne, Redaction
-from vivia.tools.explore.queries import DESCRIBE_TABLE_PK, VIEW_TABLES
 
 OPS = [("SDE_LOAD", "P_TIERS", 1, "SDETRG.P_TIERS", "SELECT ID_TIERS, CD_SEG FROM SDAINT.V_TIERS")]
 ANSWERS = {
-    VIEW_TABLES: [("SDAINT.V_TIERS", "SDATRG.TIERS")],
+    sql.VIEW_TABLES: [("SDAINT.V_TIERS", "SDATRG.TIERS")],
     "V_M_TRAC_DATA": [
         ("SDE_LOAD", "P_TIERS", "SDETRG.P_TIERS", "SDAINT.V_TIERS"),
         ("DMD_LOAD", "D_TIERS", "DMDTRG.D_TIERS", "SDETRG.P_TIERS"),
         ("DMD_LOAD", "F_OPE", "DMDTRG.F_OPE", "SDETRG.P_TIERS"),
     ],
     "V_M_FLOWDATA": [("SDE_LOAD", "P_TIERS", "DAILY")],
-    DESCRIBE_TABLE_PK: [("ID_TIERS",)],
+    sql.PK: [("ID_TIERS",)],
     sql.TABLE_COMMENT: [("Tiers historises",)],
     sql.OPERATIONS.format(source="V_M_OPERATION"): OPS,
 }
 
 
-def fake_fetch(query, params=None, max_rows=0):
+def fake_fetch(query, params: dict | None = None, max_rows=0):
+    params = params or {}
     if query == sql.COLUMNS:
         cols = {"P_TIERS": [("ID_TIERS", "NUMBER", None), ("CD_SEG", "VARCHAR2", "segment")]}
         return ["C", "T", "M"], cols.get(params["name"], [("ID_TIERS", "NUMBER", None)])

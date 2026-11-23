@@ -5,9 +5,11 @@ import re
 import tomllib
 import unittest
 from pathlib import Path
+from typing import cast
 from unittest import mock
 
 from vivia import configure
+from vivia.configure import OpenWebUI, skills
 
 
 class FakeOpenWebUI:
@@ -36,7 +38,7 @@ class OnlyDeclaredModelsTests(unittest.TestCase):
             ],
             entries or {},
         )
-        configure.sync_models(api, self.declared, only_declared)
+        configure.sync_models(cast(OpenWebUI, api), self.declared, only_declared)
         return {body["id"]: (path, body) for path, body in api.posts}
 
     def test_every_other_model_gets_an_inactive_entry(self):
@@ -61,16 +63,16 @@ class OnlyDeclaredModelsTests(unittest.TestCase):
 
 class SkillsTests(unittest.TestCase):
     def test_every_markdown_file_is_a_skill_attached_to_the_model(self):
-        cfg = tomllib.loads((Path("vivia.toml")).read_text())
-        files = configure.skills.skill_files(Path(cfg["skills"][0]["path"]))
-        skills = [configure.skills.read_skill(f) for f in files]
-        ids = [s["id"] for s in skills]
+        cfg = tomllib.loads(Path("vivia.toml").read_text())
+        files = skills.skill_files(Path(cfg["skills"][0]["path"]))
+        declared = [skills.read_skill(f) for f in files]
+        ids = [s["id"] for s in declared]
         self.assertEqual(ids[0], "oracle-elt")
-        for skill in skills:
+        for skill in declared:
             self.assertTrue(skill["description"] and not skill["content"].startswith("---"))
         self.assertEqual(sorted(ids), sorted(cfg["models"][0]["meta"]["skillIds"]))
         # Chaque skill cite par un autre existe.
-        for skill in skills:
+        for skill in declared:
             for cited in re.findall(r"`(oracle-elt[\w-]*)`", skill["content"]):
                 self.assertIn(cited, ids, f"{skill['id']} cite {cited}")
 
@@ -86,7 +88,9 @@ class SkillsTests(unittest.TestCase):
                 self.posts.append((path, body))
 
         api = Api({"oracle-elt"})
-        configure.sync_skills(api, [{"path": "src/openwebui/skills/oracle-elt", "public": True}])
+        configure.sync_skills(
+            cast(OpenWebUI, api), [{"path": "src/openwebui/skills/oracle-elt", "public": True}]
+        )
         self.assertEqual(api.posts[0][0], "/api/v1/skills/id/oracle-elt/update")
         self.assertTrue(all(p == "/api/v1/skills/create" for p, _ in api.posts[1:]))
         self.assertEqual(api.posts[0][1]["access_grants"][0]["principal_id"], "*")
@@ -112,7 +116,7 @@ class ConnectionsTests(unittest.TestCase):
         api = Api({"OPENAI_API_BASE_URLS": ["https://or/v1"], "OPENAI_API_KEYS": ["k0"],
                    "OPENAI_API_CONFIGS": {"0": {"enable": True}}})  # fmt: skip
         with mock.patch.dict(os.environ, {"GW_KEY": "secret"}):
-            configure.sync_connections(api, [conn])
+            configure.sync_connections(cast(OpenWebUI, api), [conn])
             path, body = api.posts[0]
             self.assertEqual(path, "/openai/config/update")
             self.assertEqual(body["OPENAI_API_BASE_URLS"], ["https://or/v1", "https://gw/v1"])
@@ -120,7 +124,7 @@ class ConnectionsTests(unittest.TestCase):
             self.assertEqual(body["OPENAI_API_CONFIGS"]["1"], {"prefix_id": "gw"})
 
             api.current = body  # relance : meme URL, pas de doublon
-            configure.sync_connections(api, [conn])
+            configure.sync_connections(cast(OpenWebUI, api), [conn])
             self.assertEqual(api.posts[1][1]["OPENAI_API_BASE_URLS"], body["OPENAI_API_BASE_URLS"])
 
     def test_missing_key_stops_the_run(self):
@@ -134,9 +138,9 @@ class DerivedModelTests(unittest.TestCase):
         model = {"id": "vivia-dwh", "base_model_id": "gw.m", "name": "Vivia DWH", "public": True,
                  "meta": {"builtinTools": {"web_search": False}}, "params": {}}  # fmt: skip
         api = FakeOpenWebUI([], {})
-        configure.sync_models(api, [model])
+        configure.sync_models(cast(OpenWebUI, api), [model])
         path, body = api.posts[0]
         self.assertEqual(path, "/api/v1/models/create")
         self.assertEqual(body["base_model_id"], "gw.m")
-        self.assertEqual(body["access_grants"], configure.skills.PUBLIC_READ)
+        self.assertEqual(body["access_grants"], skills.PUBLIC_READ)
         self.assertNotIn("public", body)

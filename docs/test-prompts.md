@@ -15,12 +15,6 @@ A coller dans le chat Open WebUI (modele `qwen3:8b`), contre les donnees de
 - Je cherche les tables ou vues qui parlent des tiers.
 - Trouve les objets contenant "flux" dans le nom, uniquement en zone SDE.
 
-## compile_sql
-
-- Est-ce que cette requête est valide : SELECT id_tiers, nom FROM DMDTRG.D_TIERS WHERE segment = #SEG# ?
-- Vérifie cette requête sans l'exécuter : SELECT id_inconnu FROM DMDTRG.D_TIERS (doit renvoyer le code ORA-00904 et la position exacte)
-- Cette requête avec un TO_DATE('#PNDATE#','YYYYMMDD') compile-t-elle ? (teste la substitution de template entre guillemets)
-
 ## run_select
 
 - Montre-moi 5 lignes de SDATRG.MOUVEMENT.
@@ -31,14 +25,12 @@ A coller dans le chat Open WebUI (modele `qwen3:8b`), contre les donnees de
 - Est-ce que id_mouvement est une vraie clé pour SDATRG.MOUVEMENT ? (oui, pas de doublons)
 - Et devise ? (non — tout le monde est en EUR, ça doit montrer des doublons)
 
-## column_stats
+## glossary
 
-- Donne les valeurs distinctes de segment et pays dans DMDTRG.D_TIERS, filtré sur pays='FR'.
+- Que veut dire SDA ?
+- Que signifient les colonnes id_tiers et dt_maj ?
+- Dans cette requête, quels termes du glossaire sont utilisés : SELECT id_tiers, mt_solde FROM DMDTRG.D_TIERS WHERE dt_maj > SYSDATE ?
 
 ## find_usages
 
 - Qui dépend de ou référence la table D_TIERS ?
-
-## get_source
-
-- Montre-moi le code source du package PKG_CHARGEMENT. (n'existe pas dans la base de test — doit renvoyer une erreur propre, pas une trace Python)

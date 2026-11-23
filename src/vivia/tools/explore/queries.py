@@ -11,26 +11,28 @@ CHECK_GRAIN_DUPLICATES = (
     "GROUP BY {keys} HAVING COUNT(*) > 1 FETCH FIRST 5 ROWS ONLY"
 )
 
-COLUMN_STATS_LIVE = "SELECT {selects} FROM {obj} WHERE {filtre}"
-
-COMPARE_SQL_PROBE = "SELECT COUNT(*) n, SUM(ORA_HASH(JSON_OBJECT(*))) checksum FROM (\n{sql}\n)"
-
-COMPILE_SQL_PROBE = "SELECT * FROM (\n{sql}\n) WHERE 1 = 0 FETCH FIRST 0 ROWS ONLY"
-
 DISTINCT_VALUES = "SELECT DISTINCT {col} FROM {obj} ORDER BY {col} FETCH FIRST {limit} ROWS ONLY"
 
-# Vues du framework ETL ({source} : `framework.union`, schemas decouverts). OPERATION_NR
-# n'est unique que dans un flux.
-VIEW_OWNERS = "SELECT owner FROM all_views WHERE view_name = :name ORDER BY owner"
+# Vues du framework ETL ({source} : `framework.union`, schemas decouverts), seulement les
+# versions en cours de validite (M_OPERATION garde l'historique). OPERATION_NR n'est unique
+# que dans un flux. {where} : filtre pose par l'outil appelant.
+OPERATION_SOURCE = (
+    "chain_name, flow_name, operation_nr, operation_description, target_table, "
+    "operation, validity_end_date"
+)
 
-VIEW_COLUMNS = "SELECT owner, column_name FROM all_tab_columns WHERE table_name = :name"
+# Le SQL de chaque operation.
+OPERATIONS_SQL = (
+    "SELECT chain_name, flow_name, operation_nr, operation_description, target_table, operation "
+    "FROM ({source}) WHERE validity_end_date > SYSDATE AND {where} "
+    "ORDER BY chain_name, flow_name, operation_nr"
+)
 
-OPERATION_COLUMNS = "chain_name, flow_name, operation_nr, operation_description, target_table"
-
-# {cols} : colonnes a ramener (dont `operation`, le SQL, ou un calcul dessus) ; {where} : filtre.
-# Seules les versions en cours de validite (M_OPERATION garde l'historique).
-OPERATIONS = (
-    "SELECT {cols} FROM ({source}) WHERE validity_end_date > SYSDATE AND {where} "
+# Sa taille en lignes, pour lister un flux sans rapatrier tout son SQL.
+OPERATIONS_SIZES = (
+    "SELECT chain_name, flow_name, operation_nr, operation_description, target_table, "
+    "REGEXP_COUNT(operation, CHR(10)) + 1 FROM ({source}) "
+    "WHERE validity_end_date > SYSDATE AND {where} "
     "ORDER BY chain_name, flow_name, operation_nr"
 )
 
@@ -39,25 +41,6 @@ TRAC_DATA_SOURCES = (
     "SELECT DISTINCT source_application_code, source_name FROM ({source}) "
     "WHERE target_name = :target AND validity_end_date > SYSDATE "
     "ORDER BY source_application_code, source_name"
-)
-
-# Dictionnaire des schemas zone + type, colonnes dans l'ordre de la table (COLUMN_ID).
-DICTIONARY_COLUMNS = (
-    "SELECT owner, table_name, column_name, data_type FROM all_tab_columns "
-    "WHERE REGEXP_LIKE(owner, '^(SDA|SDE|DMD)(STG|TRG|INT)$') "
-    "ORDER BY owner, table_name, column_id"
-)
-
-# Toutes les sources declarees, par cible ({source} : `framework.union`).
-TRAC_DATA_ALL = (
-    "SELECT DISTINCT target_name, source_name FROM ({source}) WHERE validity_end_date > SYSDATE"
-)
-
-# Vue -> table(s) qu'elle lit : les flux lisent SDEINT.V_X, ecrit dans SDETRG.X.
-VIEW_TABLES = (
-    "SELECT owner || '.' || name, referenced_owner || '.' || referenced_name "
-    "FROM all_dependencies WHERE type = 'VIEW' AND referenced_type = 'TABLE' "
-    "AND owner LIKE '%INT'"
 )
 
 DESCRIBE_TABLE_COLUMNS = """
@@ -94,11 +77,6 @@ DESCRIBE_TABLE_PARTITION_KIND = (
 )
 
 DESCRIBE_TABLE_VIEW_TEXT = "SELECT text FROM all_views WHERE owner = :owner AND view_name = :name"
-
-GET_SOURCE = (
-    "SELECT line, text FROM all_source WHERE owner = :owner AND name = :name "
-    "AND line BETWEEN :lo AND :hi ORDER BY line"
-)
 
 RUN_SELECT_CAPPED = "SELECT * FROM (\n{sql}\n) FETCH FIRST {max_rows} ROWS ONLY"
 

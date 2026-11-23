@@ -6,6 +6,7 @@ comprend pas tels quels) via `vivia.lineage.mask_templates` ; le SQL rendu reste
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.errors import ParseError
 
 from vivia.lineage import mask_templates
 
@@ -18,7 +19,7 @@ def ensure_single_select(sql: str) -> None:
     """Leve `RejectedSQL` si `sql` n'est pas une unique instruction SELECT ou WITH."""
     try:
         statements = [s for s in sqlglot.parse(mask_templates(sql), read="oracle") if s]
-    except sqlglot.errors.ParseError as err:
+    except ParseError as err:
         raise RejectedSQL(f"SQL illisible : {err}") from err
     if len(statements) != 1:
         raise RejectedSQL(f"une seule instruction attendue, {len(statements)} trouvee(s)")

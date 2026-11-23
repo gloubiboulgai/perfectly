@@ -51,7 +51,9 @@ class ProfileTests(unittest.TestCase):
     def run_profile(self, **kwargs):
         oracle = Oracle(**kwargs)
         with mock.patch.object(client, "fetch", oracle):
-            return prof.profile("SDETRG", "P_TIERS", COLUMNS), oracle
+            result = prof.profile("SDETRG", "P_TIERS", COLUMNS)
+        assert result is not None
+        return result, oracle
 
     def test_one_aggregate_query_and_one_for_the_codes_and_lobs_are_skipped(self):
         result, oracle = self.run_profile()
@@ -103,6 +105,7 @@ class ProfileTests(unittest.TestCase):
 
         with mock.patch.object(client, "fetch", fetch):
             result = prof.profile("S", "T", columns)
+        assert result is not None
         self.assertEqual(len(calls), 2 + 1 + 1)  # 2 lots, les colonnes de codes, le total
         self.assertEqual(len(result["columns"]), prof.BATCH + 5)
 
@@ -110,7 +113,9 @@ class ProfileTests(unittest.TestCase):
 class TextTests(unittest.TestCase):
     def setUp(self):
         with mock.patch.object(client, "fetch", Oracle()):
-            self.result = prof.profile("SDETRG", "P_TIERS", COLUMNS)
+            result = prof.profile("SDETRG", "P_TIERS", COLUMNS)
+        assert result is not None
+        self.result = result
 
     def line(self, column):
         return fmt.profile_text(self.result["columns"][column], self.result["rows"])

@@ -13,11 +13,12 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.lineage import lineage as _column_lineage
 from sqlglot.optimizer.qualify import qualify
-from sqlglot.schema import ensure_schema
+from sqlglot.schema import Schema, ensure_schema
 
-_TPL = re.compile(r"#(\w+)#")
-_TPL_TABLE = re.compile(r"#(\w+(?:\.\w+)+)#")  # #SCHEMA.TABLE# : une table templatifiee
-_MASK = re.compile(r"TPL#(\w+)#")
+# `$` est un caractere d'identifiant Oracle valide : il apparait dans des noms reels (T$, P_X$1).
+_TPL = re.compile(r"#([\w$]+)#")
+_TPL_TABLE = re.compile(r"#([\w$]+(?:\.[\w$]+)+)#")  # #SCHEMA.TABLE# : une table templatifiee
+_MASK = re.compile(r"TPL#([\w$]+)#")
 _WRITES = exp.Insert | exp.Merge | exp.Update | exp.Create
 # Chaines, commentaires (a laisser tels quels) ou marqueur de jointure externe `(+)`.
 _JOIN_MARK = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/|\(\s*\+\s*\)", re.S)
@@ -68,7 +69,10 @@ def _query(stmt: exp.Expr) -> tuple[exp.Query | None, list[str] | None]:
 
 
 def lineage(
-    sql: str, columns: bool = False, schema: dict | None = None, target: str | None = None
+    sql: str,
+    columns: bool = False,
+    schema: dict | Schema | None = None,
+    target: str | None = None,
 ) -> list[dict[str, str]]:
     """Aretes source -> cible, au format du tool MCP `graph`.
 
@@ -79,7 +83,7 @@ def lineage(
     (lus comme `CREATE TABLE <target> AS SELECT ...`) ; sans lui, ils sont ignores.
     """
     edges = {}
-    schema = ensure_schema(schema, dialect="oracle")  # construit une seule fois
+    mapping = ensure_schema(schema, dialect="oracle")  # construit une seule fois
     for stmt in sqlglot.parse(strip_join_marks(mask_templates(sql)), read="oracle"):
         if target and isinstance(stmt, exp.Query):
             table = exp.to_table(mask_templates(target), dialect="oracle")
@@ -97,16 +101,22 @@ def lineage(
         for c in list(query.find_all(exp.Column)):  # `SELECT #pndate#` : une valeur
             if not c.table and _MASK.fullmatch(c.name):
                 c.replace(exp.Literal.string(_unmask(c.name)))
-        opts = {"validate_qualify_columns": False, "identify": False}
-        query = qualify(query, schema=schema, dialect="oracle", **opts)
+        query = qualify(
+            query,
+            schema=mapping,
+            dialect="oracle",
+            validate_qualify_columns=False,
+            identify=False,
+        )
         # Sans liste de colonnes, Oracle range le i-eme SELECT dans la i-eme colonne de la table.
-        cols = cols or schema.column_names(stmt.this.find(exp.Table)) or query.named_selects
+        into = stmt.this.find(exp.Table)
+        cols = cols or (mapping.column_names(into) if into else None) or query.named_selects
         keys = []  # alias positionnels (doublons, expressions sans nom), sauf `*` non resolu
         for i, sel in enumerate(query.selects):
             keys.append("*" if isinstance(sel, exp.Star) else f"C{i}")
             if keys[-1] != "*":
                 sel.replace(exp.alias_(sel.unalias(), keys[-1]))
-        nodes = _column_lineage(None, query, schema, dialect="oracle")
+        nodes = _column_lineage(None, query, mapping, dialect="oracle")
         for key, col in zip(keys, cols, strict=False):
             dst = f"{out}.{_unmask(col)}"
             for leaf in nodes[key].walk():

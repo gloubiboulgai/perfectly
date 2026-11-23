@@ -5,11 +5,19 @@ import tomllib
 import types
 import unittest
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 from unittest.mock import AsyncMock, patch
 
 from openwebui.functions import phoenix_feedback as fn
 from openwebui.functions import phoenix_tracing as tracing
+
+
+def annotated(feedback: dict, project: str) -> dict[str, Any]:
+    """`annotation` rend None pour un feedback non rattachable ; ici on en attend un."""
+    item = fn.annotation(feedback, project)
+    assert item is not None, "feedback non rattachable"
+    return item
+
 
 FEEDBACK = {
     "id": "fb-1",
@@ -32,14 +40,14 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         # La fonction importe le modele d'Open WebUI a l'execution : on le simule.
         self.feedbacks = AsyncMock(return_value=Stored(FEEDBACK))
         module = types.ModuleType("open_webui.models.feedbacks")
-        module.Feedbacks = types.SimpleNamespace(get_feedback_by_id=self.feedbacks)
+        module.__dict__["Feedbacks"] = types.SimpleNamespace(get_feedback_by_id=self.feedbacks)
         patcher = patch.dict(sys.modules, {"open_webui.models.feedbacks": module})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.event = fn.Event()
         self.event.valves.project_name = "open-webui"
 
-    async def fire(self, name="feedback.created", statuses=(200,)):
+    async def fire(self, name: str | None = "feedback.created", statuses=(200,)):
         sent = []
 
         def post(endpoint, item):
@@ -130,21 +138,21 @@ class AnnotationTests(unittest.TestCase):
     def test_thumbs_up_and_down_become_label_and_score(self):
         for rating, label, score in (("1", "up", 1.0), ("-1", "down", 0.0), (1, "up", 1.0)):
             with self.subTest(rating=rating):
-                item = fn.annotation(self.feedback(data={"rating": rating}), "open-webui")
+                item = annotated(self.feedback(data={"rating": rating}), "open-webui")
                 self.assertEqual(item["result"]["label"], label)
                 self.assertEqual(item["result"]["score"], score)
                 self.assertEqual(item["annotator_kind"], "HUMAN")
 
     def test_span_id_targets_the_rated_message(self):
-        item = fn.annotation(self.feedback(), "open-webui")
+        item = annotated(self.feedback(), "open-webui")
         self.assertEqual(item["span_id"], fn.span_id("open-webui", "user1", "chat1", "a1"))
 
     def test_identifier_is_the_feedback_id_so_reruns_update(self):
-        item = fn.annotation(self.feedback(id="fb-42"), "open-webui")
+        item = annotated(self.feedback(id="fb-42"), "open-webui")
         self.assertEqual(item["identifier"], "fb-42")
 
     def test_comment_and_tags_are_carried(self):
-        item = fn.annotation(
+        item = annotated(
             self.feedback(
                 data={"rating": "-1", "comment": "Dés faux.", "tags": ["outil"], "reason": "x"}
             ),
@@ -155,7 +163,7 @@ class AnnotationTests(unittest.TestCase):
         self.assertEqual(item["metadata"]["chat_id"], "chat1")
 
     def test_reason_is_used_when_there_is_no_comment(self):
-        item = fn.annotation(
+        item = annotated(
             self.feedback(data={"rating": "-1", "reason": "Réponse hors sujet"}), "open-webui"
         )
         self.assertEqual(item["result"]["explanation"], "Réponse hors sujet")
@@ -177,12 +185,12 @@ class AnnotationTests(unittest.TestCase):
                 self.assertIsNone(fn.annotation(feedback, "open-webui"))
 
     def test_no_explanation_when_nothing_was_written(self):
-        item = fn.annotation(self.feedback(), "open-webui")
+        item = annotated(self.feedback(), "open-webui")
         self.assertIsNone(item["result"]["explanation"])
 
     def test_project_name_changes_the_target_span(self):
-        a = fn.annotation(self.feedback(), "open-webui")
-        b = fn.annotation(self.feedback(), "autre-projet")
+        a = annotated(self.feedback(), "open-webui")
+        b = annotated(self.feedback(), "autre-projet")
         self.assertNotEqual(a["span_id"], b["span_id"])
 
 

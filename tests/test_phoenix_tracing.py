@@ -2,14 +2,40 @@
 
 import copy
 import unittest
+from collections.abc import Mapping
+from typing import Any
 from unittest.mock import patch
 
 from opentelemetry import trace
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import SpanContext
 
 from openwebui.functions import phoenix_tracing as tracing
+
+# Attributs, contexte, parent et horodatages sont Optional cote SDK ; sur un span
+# fini et exporte ils sont toujours la. Ces accesseurs le disent une fois pour toutes.
+
+
+def attrs(span: ReadableSpan) -> Mapping[str, Any]:
+    assert span.attributes is not None
+    return span.attributes
+
+
+def ctx(span: ReadableSpan) -> SpanContext:
+    assert span.context is not None
+    return span.context
+
+
+def parent(span: ReadableSpan) -> SpanContext:
+    assert span.parent is not None
+    return span.parent
+
+
+def ns(timestamp: int | None) -> int:
+    assert timestamp is not None
+    return timestamp
 
 
 def tool(call_id="call-dice", name="vivia_roll_dice", status="completed"):
@@ -103,12 +129,12 @@ class TracingTests(Harness):
         tools = self.spans("tool.vivia_roll_dice")
         self.assertEqual(len(self.spans("open-webui.conversation")), 0)
         self.assertTrue(all(s.parent is None for s in turns))
-        self.assertNotEqual(turns[0].context.trace_id, turns[1].context.trace_id)
-        self.assertEqual(tools[0].parent.span_id, turns[1].context.span_id)
-        self.assertEqual(tools[0].context.trace_id, turns[1].context.trace_id)
-        self.assertEqual(turns[0].attributes["input.value"], "Lance quatre dés.")
-        self.assertEqual(turns[0].attributes["output.value"], "Total : 29.")
-        self.assertTrue(all(s.attributes["session.id"] == "chat1" for s in self.spans()))
+        self.assertNotEqual(ctx(turns[0]).trace_id, ctx(turns[1]).trace_id)
+        self.assertEqual(parent(tools[0]).span_id, ctx(turns[1]).span_id)
+        self.assertEqual(ctx(tools[0]).trace_id, ctx(turns[1]).trace_id)
+        self.assertEqual(attrs(turns[0])["input.value"], "Lance quatre dés.")
+        self.assertEqual(attrs(turns[0])["output.value"], "Total : 29.")
+        self.assertTrue(all(attrs(s)["session.id"] == "chat1" for s in self.spans()))
 
     async def test_only_current_message_tools_are_paired_by_call_id(self):
         payload = body(output=tool("old"))
@@ -125,21 +151,21 @@ class TracingTests(Harness):
         self.assertEqual(payload, before)
         spans = self.spans("tool.vivia_roll_dice")
         self.assertEqual(len(spans), 2)
-        self.assertEqual({s.attributes["openwebui.tool.call_id"] for s in spans}, {"one", "two"})
+        self.assertEqual({attrs(s)["openwebui.tool.call_id"] for s in spans}, {"one", "two"})
         for span in spans:
-            self.assertEqual(span.attributes["input.value"], '{"count":4,"sides":20}')
-            self.assertEqual(span.attributes["output.value"], '{"rolls":[6,5,17,1],"total":29}')
+            self.assertEqual(attrs(span)["input.value"], '{"count":4,"sides":20}')
+            self.assertEqual(attrs(span)["output.value"], '{"rolls":[6,5,17,1],"total":29}')
             self.assertEqual(span.start_time, 110_250_000_000)
             self.assertEqual(span.end_time, 110_750_000_000)
             self.assertEqual(span.status.status_code, trace.StatusCode.OK)
-        self.assertEqual(self.spans("open-webui.chat")[0].attributes["input.value"], "Encore.")
+        self.assertEqual(attrs(self.spans("open-webui.chat")[0])["input.value"], "Encore.")
 
     async def test_repeated_outlet_uses_identical_span_ids(self):
         payload = body(output=tool())
         await self.emit(payload)
-        first = [(s.context.trace_id, s.context.span_id) for s in self.spans()]
+        first = [(ctx(s).trace_id, ctx(s).span_id) for s in self.spans()]
         await self.emit(payload, filter_=self.new_filter())
-        second = [(s.context.trace_id, s.context.span_id) for s in self.spans()][len(first) :]
+        second = [(ctx(s).trace_id, ctx(s).span_id) for s in self.spans()][len(first) :]
         self.assertEqual(first, second)
 
     async def test_conversations_users_projects_and_anonymous_requests_are_isolated(self):
@@ -152,8 +178,8 @@ class TracingTests(Harness):
         for _ in range(2):
             await self.emit(body(chat_id=""), {"session_id": "same-browser-socket"})
         roots = self.spans("open-webui.chat")
-        self.assertEqual(len({s.context.trace_id for s in roots}), 6)
-        self.assertTrue(all("session.id" not in s.attributes for s in roots[-2:]))
+        self.assertEqual(len({ctx(s).trace_id for s in roots}), 6)
+        self.assertTrue(all("session.id" not in attrs(s) for s in roots[-2:]))
 
     async def test_inlet_timing_is_request_local_and_survives_filter_reload(self):
         first = {"chat_id": "chat1", "message_id": "a1"}
@@ -175,7 +201,7 @@ class TracingTests(Harness):
         for name in ["tool.vivia_roll_dice", "open-webui.chat"]:
             self.assertEqual(self.spans(name)[0].status.status_code, trace.StatusCode.ERROR)
         self.assertEqual(
-            self.spans("tool.vivia_roll_dice")[0].attributes["output.value"],
+            attrs(self.spans("tool.vivia_roll_dice")[0])["output.value"],
             "Error: invalid arguments",
         )
 
@@ -186,7 +212,7 @@ class TracingTests(Harness):
         await self.emit(body(output=items))
         span = self.spans("tool.vivia_roll_dice")[0]
         self.assertEqual(span.start_time, span.end_time)
-        self.assertFalse(span.attributes["openwebui.tool.timing_available"])
+        self.assertFalse(attrs(span)["openwebui.tool.timing_available"])
 
     async def test_unresolved_call_does_not_get_a_success_status(self):
         items = tool()
@@ -194,7 +220,7 @@ class TracingTests(Harness):
         await self.emit(body(output=items[:1]))
         span = self.spans("tool.vivia_roll_dice")[0]
         self.assertEqual(span.status.status_code, trace.StatusCode.UNSET)
-        self.assertNotIn("output.value", span.attributes)
+        self.assertNotIn("output.value", attrs(span))
 
     async def test_explicit_message_selection_and_unknown_message(self):
         payload = body()
@@ -215,7 +241,7 @@ class TracingTests(Harness):
             self.assertEqual(trace.get_current_span(), ambient)
             self.assertNotEqual(
                 ambient.get_span_context().trace_id,
-                self.spans("open-webui.chat")[0].context.trace_id,
+                ctx(self.spans("open-webui.chat")[0]).trace_id,
             )
         self.assertIsNone(tracing._SPAN_IDS.get())
 
@@ -341,44 +367,38 @@ class TracingTests(Harness):
         tool_span = self.spans("tool.vivia_roll_dice")[0]
         self.assertEqual(len(self.spans()), 4)
         self.assertIsNone(turn.parent)
-        self.assertEqual({s.context.trace_id for s in self.spans()}, {turn.context.trace_id})
+        self.assertEqual({ctx(s).trace_id for s in self.spans()}, {ctx(turn).trace_id})
         self.assertTrue(
-            all(s.parent.span_id == turn.context.span_id for s in [first, tool_span, second])
+            all(parent(s).span_id == ctx(turn).span_id for s in [first, tool_span, second])
         )
         self.assertEqual((first.start_time, first.end_time), (102_000_000_000, 107_000_000_000))
-        self.assertLess(first.end_time, tool_span.start_time)
-        self.assertLess(tool_span.end_time, second.start_time)
+        self.assertLess(ns(first.end_time), ns(tool_span.start_time))
+        self.assertLess(ns(tool_span.end_time), ns(second.start_time))
         self.assertEqual((second.start_time, second.end_time), (111_000_000_000, 116_000_000_000))
+        self.assertEqual(attrs(first)["llm.input_messages.0.message.content"], "Lance quatre dés.")
+        self.assertNotIn("llm.input_messages.1.message.role", attrs(first))
+        self.assertNotIn("private", attrs(first)["input.value"])
+        self.assertEqual(attrs(second)["llm.input_messages.2.message.role"], "tool")
+        self.assertEqual(attrs(second)["llm.input_messages.2.message.tool_call_id"], "call-dice")
         self.assertEqual(
-            first.attributes["llm.input_messages.0.message.content"], "Lance quatre dés."
-        )
-        self.assertNotIn("llm.input_messages.1.message.role", first.attributes)
-        self.assertNotIn("private", first.attributes["input.value"])
-        self.assertEqual(second.attributes["llm.input_messages.2.message.role"], "tool")
-        self.assertEqual(
-            second.attributes["llm.input_messages.2.message.tool_call_id"], "call-dice"
-        )
-        self.assertEqual(
-            first.attributes["llm.output_messages.0.message.contents.0.message_content.type"],
+            attrs(first)["llm.output_messages.0.message.contents.0.message_content.type"],
             "reasoning",
         )
         self.assertEqual(
-            first.attributes["llm.output_messages.0.message.contents.0.message_content.text"],
+            attrs(first)["llm.output_messages.0.message.contents.0.message_content.text"],
             "Je vais lancer les dés.",
         )
         self.assertEqual(
-            first.attributes[
-                "llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments"
-            ],
+            attrs(first)["llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments"],
             '{"count":4,"sides":20}',
         )
-        self.assertEqual(second.attributes["llm.output_messages.0.message.content"], "Total : 29.")
-        self.assertEqual(first.attributes["llm.token_count.total"], 16)
-        self.assertEqual(second.attributes["llm.token_count.total"], 28)
-        self.assertEqual(first.attributes["llm.token_count.completion_details.reasoning"], 4)
-        self.assertNotIn("llm.token_count.total", turn.attributes)
-        self.assertEqual(second.attributes["llm.model_name"], "qwen3:8b-actual")
-        self.assertEqual(turn.attributes["openwebui.llm.call_count"], 2)
+        self.assertEqual(attrs(second)["llm.output_messages.0.message.content"], "Total : 29.")
+        self.assertEqual(attrs(first)["llm.token_count.total"], 16)
+        self.assertEqual(attrs(second)["llm.token_count.total"], 28)
+        self.assertEqual(attrs(first)["llm.token_count.completion_details.reasoning"], 4)
+        self.assertNotIn("llm.token_count.total", attrs(turn))
+        self.assertEqual(attrs(second)["llm.model_name"], "qwen3:8b-actual")
+        self.assertEqual(attrs(turn)["openwebui.llm.call_count"], 2)
 
     async def test_responses_snapshots_replace_deltas_without_duplicate_reasoning(self):
         metadata = {}
@@ -441,10 +461,10 @@ class TracingTests(Harness):
         await self.emit(body(), metadata)
         span = self.spans("llm.call.1")[0]
         self.assertEqual(
-            span.attributes["llm.output_messages.0.message.contents.0.message_content.text"],
+            attrs(span)["llm.output_messages.0.message.contents.0.message_content.text"],
             "Réflexion.",
         )
-        self.assertEqual(span.attributes["llm.output_messages.1.message.content"], "42.")
+        self.assertEqual(attrs(span)["llm.output_messages.1.message.content"], "42.")
         self.assertEqual(span.end_time, 105_000_000_000)
         self.assertEqual(span.status.status_code, trace.StatusCode.OK)
 
@@ -463,12 +483,12 @@ class TracingTests(Harness):
         }
         await self.emit(payload, metadata)
         span = self.spans("llm.call.1")[0]
-        self.assertEqual(span.attributes["openwebui.llm.output_source"], "outlet")
+        self.assertEqual(attrs(span)["openwebui.llm.output_source"], "outlet")
         self.assertEqual(
-            span.attributes["llm.output_messages.0.message.contents.0.message_content.type"],
+            attrs(span)["llm.output_messages.0.message.contents.0.message_content.type"],
             "reasoning",
         )
-        self.assertEqual(span.attributes["llm.token_count.total"], 5)
+        self.assertEqual(attrs(span)["llm.token_count.total"], 5)
 
     async def test_preflight_without_provider_response_is_not_an_llm_call(self):
         metadata = {}
@@ -490,9 +510,9 @@ class TracingTests(Harness):
         await self.emit(body(), metadata)
         span = self.spans("llm.call.1")[0]
         self.assertEqual(span.status.status_code, trace.StatusCode.UNSET)
-        self.assertFalse(span.attributes["openwebui.llm.completed"])
+        self.assertFalse(attrs(span)["openwebui.llm.completed"])
         self.assertEqual(span.end_time, 105_000_000_000)
-        self.assertEqual(span.attributes["llm.output_messages.0.message.content"], "Partiel")
+        self.assertEqual(attrs(span)["llm.output_messages.0.message.content"], "Partiel")
 
     async def test_provider_error_marks_llm_and_turn_as_failed(self):
         metadata = {}
@@ -518,11 +538,11 @@ class TracingTests(Harness):
         await self.emit(body("a2", "chat2"), second)
         spans = self.spans("llm.call.1")
         self.assertEqual(
-            [s.attributes["llm.output_messages.0.message.content"] for s in spans], ["A", "B"]
+            [attrs(s)["llm.output_messages.0.message.content"] for s in spans], ["A", "B"]
         )
-        self.assertNotEqual(spans[0].context.trace_id, spans[1].context.trace_id)
+        self.assertNotEqual(ctx(spans[0]).trace_id, ctx(spans[1]).trace_id)
         await self.emit(body("a1", "chat1"), first, filter_=self.new_filter())
-        self.assertEqual(self.spans("llm.call.1")[-1].context.span_id, spans[0].context.span_id)
+        self.assertEqual(ctx(self.spans("llm.call.1")[-1]).span_id, ctx(spans[0]).span_id)
 
     async def test_multimodal_input_and_missing_metadata_are_safe(self):
         request = {
@@ -554,9 +574,7 @@ class TracingTests(Harness):
         self.assertEqual(request, before)
         span = self.spans("llm.call.1")[0]
         self.assertEqual(
-            span.attributes[
-                "llm.input_messages.0.message.contents.1.message_content.image.image.url"
-            ],
+            attrs(span)["llm.input_messages.0.message.contents.1.message_content.image.image.url"],
             "https://example.invalid/image.png",
         )
 
@@ -572,7 +590,7 @@ class TracingTests(Harness):
         )
         await self.emit(body(), metadata)
         span = self.spans("llm.call.1")[0]
-        self.assertEqual(span.attributes["openwebui.llm.time_to_first_token_ms"], 3000)
+        self.assertEqual(attrs(span)["openwebui.llm.time_to_first_token_ms"], 3000)
 
     async def test_time_to_first_token_counts_reasoning_and_tool_arguments(self):
         for fragment, at in (({"reasoning_content": "Hmm"}, 101.5), ({"content": "x"}, 103)):
@@ -592,7 +610,7 @@ class TracingTests(Harness):
                 await self.emit(body(), metadata)
                 span = self.spans("llm.call.1")[0]
                 self.assertAlmostEqual(
-                    span.attributes["openwebui.llm.time_to_first_token_ms"],
+                    attrs(span)["openwebui.llm.time_to_first_token_ms"],
                     (at - 100) * 1000,
                     places=3,
                 )
@@ -618,14 +636,14 @@ class TracingTests(Harness):
         )
         await self.emit(body(), metadata)
         span = self.spans("llm.call.1")[0]
-        self.assertEqual(span.attributes["openwebui.llm.time_to_first_token_ms"], 2000)
+        self.assertEqual(attrs(span)["openwebui.llm.time_to_first_token_ms"], 2000)
 
     async def test_non_streamed_call_has_no_time_to_first_token(self):
         metadata = {"chat_id": "chat1", "message_id": "a1"}
         await self.request_at({"model": "qwen3:8b", "stream": False, "messages": []}, metadata, 100)
         await self.emit(body(), metadata)
         span = self.spans("llm.call.1")[0]
-        self.assertNotIn("openwebui.llm.time_to_first_token_ms", span.attributes)
+        self.assertNotIn("openwebui.llm.time_to_first_token_ms", attrs(span))
 
     async def test_responses_text_delta_sets_time_to_first_token(self):
         metadata = {"chat_id": "chat1", "message_id": "a1"}
@@ -641,7 +659,7 @@ class TracingTests(Harness):
         )
         await self.emit(body(), metadata)
         span = self.spans("llm.call.1")[0]
-        self.assertEqual(span.attributes["openwebui.llm.time_to_first_token_ms"], 2000)
+        self.assertEqual(attrs(span)["openwebui.llm.time_to_first_token_ms"], 2000)
 
 
 if __name__ == "__main__":
@@ -684,18 +702,18 @@ class LegacyOpenWebUITests(Harness):
 
         first, second = self.spans("llm.call.1")[0], self.spans("llm.call.2")[0]
         self.assertEqual(len(self.spans("llm.call.3")), 0)
-        self.assertEqual(first.attributes["openwebui.llm.input_source"], "inlet_filter")
-        self.assertEqual(first.attributes["llm.input_messages.0.message.content"], user["content"])
-        self.assertNotIn("llm.input_messages.1.message.role", first.attributes)
-        self.assertIn("llm.tools.0.tool.json_schema", first.attributes)
-        self.assertEqual(first.attributes["llm.invocation_parameters"], '{"temperature": 0.2}')
-        self.assertEqual(first.attributes["llm.token_count.total"], 9)
+        self.assertEqual(attrs(first)["openwebui.llm.input_source"], "inlet_filter")
+        self.assertEqual(attrs(first)["llm.input_messages.0.message.content"], user["content"])
+        self.assertNotIn("llm.input_messages.1.message.role", attrs(first))
+        self.assertIn("llm.tools.0.tool.json_schema", attrs(first))
+        self.assertEqual(attrs(first)["llm.invocation_parameters"], '{"temperature": 0.2}')
+        self.assertEqual(attrs(first)["llm.token_count.total"], 9)
         self.assertEqual((first.start_time, first.end_time), (102_000_000_000, 103_000_000_000))
-        self.assertEqual(second.attributes["openwebui.llm.input_source"], "unavailable")
-        self.assertEqual(second.attributes["llm.output_messages.0.message.content"], "Total : 29.")
+        self.assertEqual(attrs(second)["openwebui.llm.input_source"], "unavailable")
+        self.assertEqual(attrs(second)["llm.output_messages.0.message.content"], "Total : 29.")
         self.assertEqual((second.start_time, second.end_time), (106_000_000_000, 107_000_000_000))
         # Le debut d'appel n'est pas observable sans hook `request` : pas de TTFT invente.
-        self.assertNotIn("openwebui.llm.time_to_first_token_ms", first.attributes)
+        self.assertNotIn("openwebui.llm.time_to_first_token_ms", attrs(first))
         self.assertEqual(self.spans("open-webui.chat")[0].start_time, 100_000_000_000)
         self.assertEqual(len(self.spans("tool.vivia_roll_dice")), 1)
 
@@ -708,7 +726,7 @@ class LegacyOpenWebUITests(Harness):
                 {"type": "response.completed", "response": {"output": []}}, metadata, at + 1
             )
         await self.emit(body(), metadata)
-        starts = [s.start_time for s in self.spans() if s.name.startswith("llm.call.")]
+        starts = [ns(s.start_time) for s in self.spans() if s.name.startswith("llm.call.")]
         self.assertEqual(sorted(starts), [101_000_000_000, 105_000_000_000])
 
     async def test_non_streamed_call_without_request_hook_uses_inlet_and_outlet(self):
@@ -716,9 +734,9 @@ class LegacyOpenWebUITests(Harness):
         await self.inlet_at({"model": "m", "stream": False, "messages": []}, metadata, 100)
         await self.emit(body(), metadata)
         span = self.spans("llm.call.1")[0]
-        self.assertEqual(span.attributes["openwebui.llm.input_source"], "inlet_filter")
-        self.assertEqual(span.attributes["openwebui.llm.output_source"], "outlet")
-        self.assertEqual(span.attributes["llm.output_messages.0.message.content"], "Total : 29.")
+        self.assertEqual(attrs(span)["openwebui.llm.input_source"], "inlet_filter")
+        self.assertEqual(attrs(span)["openwebui.llm.output_source"], "outlet")
+        self.assertEqual(attrs(span)["llm.output_messages.0.message.content"], "Total : 29.")
 
     async def test_request_hook_takes_over_when_present(self):
         metadata = {}
@@ -731,8 +749,8 @@ class LegacyOpenWebUITests(Harness):
         await self.emit(body(), metadata)
         span = self.spans("llm.call.1")[0]
         self.assertEqual(len(self.spans("llm.call.2")), 0)
-        self.assertEqual(span.attributes["openwebui.llm.input_source"], "request_filter")
-        self.assertEqual(span.attributes["openwebui.llm.time_to_first_token_ms"], 2000)
+        self.assertEqual(attrs(span)["openwebui.llm.input_source"], "request_filter")
+        self.assertEqual(attrs(span)["openwebui.llm.time_to_first_token_ms"], 2000)
 
     async def test_answer_falls_back_to_output_when_content_is_empty(self):
         # Open WebUI 0.10 / 0.11 n'enregistrent que `output` : outlet recoit content="".
@@ -742,7 +760,7 @@ class LegacyOpenWebUITests(Harness):
             {"type": "message", "content": [{"type": "output_text", "text": "Total : 29."}]}
         )
         await self.emit(payload)
-        self.assertEqual(self.spans("open-webui.chat")[0].attributes["output.value"], "Total : 29.")
+        self.assertEqual(attrs(self.spans("open-webui.chat")[0])["output.value"], "Total : 29.")
 
     async def test_untimed_tools_sit_between_the_llm_calls_around_them(self):
         # Open WebUI 0.10 ne date pas les function_call : l'outil est place apres l'appel LLM
@@ -770,8 +788,8 @@ class LegacyOpenWebUITests(Harness):
                 await self.emit(body(output=output), metadata)
                 span = self.spans("tool.vivia_roll_dice")[0]
                 self.assertEqual((span.start_time, span.end_time), (103e9, 106e9))
-                self.assertEqual(span.attributes["openwebui.tool.timing_source"], "llm_calls")
-                self.assertFalse(span.attributes["openwebui.tool.timing_available"])
+                self.assertEqual(attrs(span)["openwebui.tool.timing_source"], "llm_calls")
+                self.assertFalse(attrs(span)["openwebui.tool.timing_available"])
                 order = sorted(self.spans(), key=lambda s: (s.start_time, s.name))
                 self.assertEqual(
                     [s.name for s in order if s.name != "open-webui.chat"],

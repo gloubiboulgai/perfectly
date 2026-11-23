@@ -66,19 +66,19 @@ outil = "check_grain"
 id = "glossaire_sda"
 question = "Que veut dire SDA ?"
 attendus = ["sources applicatives"]
-outil = "glossary"
+outil = "lookup_glossary"
 
 [[questions]]
 id = "glossaire_colonnes"
 question = "Que signifient les colonnes id_tiers et dt_maj ?"
 attendus = ["identifiant", "date"]
-outil = "glossary"
+outil = "lookup_glossary"
 
 [[questions]]
 id = "valeurs_segment"
 question = "Quelles sont les valeurs distinctes de SEGMENT dans DMDTRG.D_TIERS ?"
 attendus = ["PARTICULIER", "PRO", "PREMIUM"]
-outil = "distinct_values"
+outil = "list_distinct_values"
 
 [[questions]]
 id = "dependances_d_tiers"

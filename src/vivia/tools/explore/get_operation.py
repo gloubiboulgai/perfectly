@@ -1,48 +1,75 @@
-"""SQL des operations ELT d'un flux, tel qu'execute par le framework (templates #NOM# compris)."""
-
-from typing import Annotated, Any
+from typing import Annotated
 
 from pydantic import Field
 
 from vivia.oracle import client, framework
-from vivia.oracle import format as fmt
+from vivia.oracle.format import operation_title
 from vivia.tools import tool
-from vivia.tools.explore import queries
 
-_MAX_OPERATIONS = 1000
+MAX_SQL_CHARS = 200_000
+
+# --- queries ---
+
+OPERATIONS = (
+    "SELECT chain_name, flow_name, operation_nr, operation_description, target_table, operation "
+    "FROM ({source}) WHERE validity_end_date > SYSDATE AND {where} "
+    "ORDER BY chain_name, flow_name, operation_nr"
+)
+
+# --- format ---
+
+
+def _report(flow: str, rows: list[tuple]) -> str:
+    """SQL complet jusqu'a MAX_SQL_CHARS ; au-dela, refus (flux) ou troncature (une operation)."""
+    if not rows:
+        return f"Aucune operation pour le flux {flow}. Utiliser search_operations."
+    text = "\n\n".join(f"### {operation_title(*r[:5])}\n```sql\n{r[5] or ''}\n```" for r in rows)
+    if len(text) <= MAX_SQL_CHARS:
+        return text
+    if len(rows) > 1:
+        sizes = [f"- op {nr} : {len(sql or ''):,} caracteres" for _, _, nr, *_, sql in rows]
+        return "\n".join(
+            [
+                f"SQL du flux {flow} trop long ({len(text):,} caracteres > {MAX_SQL_CHARS:,}) : "
+                "rappeler get_operation avec `operation_nr` pour une operation a la fois.",
+                *sizes,
+            ]
+        )
+    return (
+        f"ATTENTION : SQL tronque a {MAX_SQL_CHARS:,} caracteres sur {len(text):,}. "
+        "La fin de l'operation manque.\n\n" + text[:MAX_SQL_CHARS]
+    )
+
+
+# --- tool ---
 
 
 @tool
 def get_operation(
-    flux: Annotated[str, Field(description="Nom du flux (ex. 'P_TIERS').")],
+    flow: Annotated[str, Field(description="ELT flow name (e.g. 'P_TIERS').")],
     operation_nr: Annotated[
         int | None,
-        Field(description="Numero de l'operation dans le flux. Omis = toutes, dans l'ordre."),
+        Field(description="Operation number within the flow. Omitted: every operation, in order."),
     ] = None,
-    chaine: Annotated[
+    chain: Annotated[
         str | None,
-        Field(description="Chaine du flux, si le meme nom de flux existe dans plusieurs chaines."),
+        Field(description="Chain of the flow, when the flow name exists in several chains."),
     ] = None,
 ) -> str:
-    """SQL complet des operations d'un flux (ou d'une seule), avec table cible et description.
+    """Return the full SQL of a flow's operations (or of one), with target table and description.
 
-    200 000 caracteres au plus : au-dela, un flux entier est refuse (rappeler avec
-    `operation_nr`) et une operation seule est tronquee, avec un avertissement.
+    Above 200,000 characters a whole flow is refused (call again with `operation_nr`) and a
+    single operation is truncated, with a warning.
 
-    Exemple : get_operation("P_TIERS"), ou get_operation("P_FLUX", operation_nr=2)
+    Example: get_operation("P_FLUX", operation_nr=2)
     """
-    where = ["flow_name = :flux"]
-    params: dict[str, Any] = {"flux": flux.strip().upper()}
+    where = ["flow_name = :flow"]
+    params: dict[str, object] = {"flow": flow.strip().upper()}
     if operation_nr is not None:
         where.append("operation_nr = :nr")
         params["nr"] = operation_nr
-    if chaine:
-        where.append("chain_name = :chaine")
-        params["chaine"] = chaine.strip().upper()
-
-    sql = queries.OPERATIONS_SQL.format(
-        source=framework.union(framework.OPERATIONS, queries.OPERATION_SOURCE),
-        where=" AND ".join(where),
-    )
-    _, rows = client.fetch(sql, params, max_rows=_MAX_OPERATIONS)
-    return fmt.operations_sql(flux, rows)
+    if chain:
+        where.append("chain_name = :chain")
+        params["chain"] = chain.strip().upper()
+    sql = OPERATIONS.format(source=framework.operations(), where=" AND ".join(where))
+    return _report(flow, client.fetch(sql, params, max_rows=1000)[1])

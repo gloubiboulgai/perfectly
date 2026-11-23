@@ -25,7 +25,7 @@ A coller dans le chat Open WebUI (modele `qwen3:8b`), contre les donnees de
 - Est-ce que id_mouvement est une vraie clé pour SDATRG.MOUVEMENT ? (oui, pas de doublons)
 - Et devise ? (non — tout le monde est en EUR, ça doit montrer des doublons)
 
-## glossary
+## lookup_glossary
 
 - Que veut dire SDA ?
 - Que signifient les colonnes id_tiers et dt_maj ?

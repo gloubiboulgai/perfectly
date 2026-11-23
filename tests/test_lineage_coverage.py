@@ -217,7 +217,7 @@ class LoadTests(unittest.TestCase):
         trac = next(q for q in seen if "<V_M_TRAC_DATA>" in q)
         self.assertIn("validity_end_date > SYSDATE", operations)
         self.assertIn("validity_end_date > SYSDATE", trac)
-        self.assertIn("validity_end_date", cov.OPERATION_SOURCE)
+        self.assertIn("validity_end_date", cov.framework.OPERATION_COLUMNS)
 
 
 class SummaryTests(unittest.TestCase):

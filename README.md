@@ -180,9 +180,9 @@ naïfs : de la recherche de sous-chaînes, aucun LLM-as-judge, qui viendra plus 
 
 ## Exploration Oracle
 
-`src/vivia/mcp/explore.py` expose 10 outils de lecture du DWH Oracle (compte lecture seule),
+10 outils de lecture du DWH Oracle (compte lecture seule),
 un fichier par outil dans `src/vivia/tools/explore/` : `describe_table`, `search_objects`,
-`run_select`, `check_grain`, `distinct_values`, `get_dependencies`, `glossary`, `get_operation`,
+`run_select`, `check_grain`, `list_distinct_values`, `get_dependencies`, `lookup_glossary`, `get_operation`,
 `search_operations`, `list_operations`. La connexion (`src/vivia/oracle/client.py`, `python-oracledb` en
 mode thin, pas de client Oracle a installer) lit `ORACLE_DSN`, `ORACLE_USER`, `ORACLE_PASSWORD`
 via `vivia.settings` (variables d'environnement, puis `.env`).
@@ -199,7 +199,7 @@ restaures (`lineage.mask_templates`, partage avec le lineage SQL).
 Le glossaire (`src/vivia/oracle/glossary.json`) est un dict plat
 `{"CLE": {"terme", "type", "role"}}` : `type` dit ce que la cle nomme (`schema`, `table`,
 `column`), `role` comment elle apparait dans un nom (`prefix`, `suffix`, `none`). Le tool
-`glossary(termes)` prend une liste dont chaque element est decoupe en segments : un terme, un
+`lookup_glossary(terms)` prend une liste dont chaque element est decoupe en segments : un terme, un
 nom de table ou de colonne, ou un SQL entier passent par le meme chemin.
 
 Vues du framework (`V_M_OPERATION`, `V_M_TRAC_DATA`, `V_M_FLOWDATA`) : lues dans `SDEINT` et
@@ -277,7 +277,7 @@ et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
   Un template seul en position de colonne (`SELECT sysdate, #pndate#, ...`) est traite comme une
   valeur : il ne cree pas d'arete. Un template doit tenir dans un identifiant ou une valeur, pas
   remplacer un bout de requete (`#WHERE_CLAUSE#`).
-- **Agent** : le tool MCP `sql_lineage(sql, columns, target)` renvoie le bloc Mermaid (affiche par
+- **Agent** : le tool MCP `get_lineage(sql, columns, target)` renvoie le bloc Mermaid (affiche par
   Open WebUI) puis la liste des aretes, lisible par le modele.
 - **Markdown** : `--md` ecrit un bloc ` ```mermaid ` (flowchart gauche-droite, une boite par table en
   mode colonne), rendu nativement par Open WebUI, GitHub ou VS Code, sans rien charger du web.

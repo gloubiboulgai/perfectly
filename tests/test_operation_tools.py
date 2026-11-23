@@ -1,11 +1,12 @@
 """Outils d'operations et lignage recursif, sans base : `client.fetch` est simule."""
 
+import importlib
+import pkgutil
 import re
 import unittest
 from unittest import mock
 
 from vivia.oracle import client, framework
-from vivia.tools.explore import queries
 from vivia.tools.explore.get_dependencies import get_dependencies
 from vivia.tools.explore.get_operation import get_operation
 from vivia.tools.explore.list_operations import list_operations
@@ -52,17 +53,17 @@ class OperationToolsTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_get_operation_returns_the_full_sql_and_filters_by_number_and_chain(self) -> None:
-        result = get_operation("p_tiers", operation_nr=1, chaine="sde_load")
+        result = get_operation("p_tiers", operation_nr=1, chain="sde_load")
         self.assertIn(SQL, result)
         self.assertIn("SDE_LOAD.P_TIERS op 1 -> `SDETRG.P_TIERS`", result)
         sql, params = self.calls[-1]
-        self.assertIn("operation_nr = :nr AND chain_name = :chaine", sql)
-        self.assertEqual(params, {"flux": "P_TIERS", "nr": 1, "chaine": "SDE_LOAD"})
+        self.assertIn("operation_nr = :nr AND chain_name = :chain", sql)
+        self.assertEqual(params, {"flow": "P_TIERS", "nr": 1, "chain": "SDE_LOAD"})
 
     def test_only_versions_still_valid_are_read(self) -> None:
         get_operation("P_TIERS")
         sql = self.calls[-1][0]
-        self.assertIn("WHERE validity_end_date > SYSDATE AND flow_name = :flux", sql)
+        self.assertIn("WHERE validity_end_date > SYSDATE AND flow_name = :flow", sql)
         self.assertIn("operation, validity_end_date FROM SDEINT.V_M_OPERATION", sql)
 
     def test_search_in_sql_shows_numbered_matching_lines(self) -> None:
@@ -77,14 +78,14 @@ class OperationToolsTests(unittest.TestCase):
         result = list_operations("sde_load", "p_tiers")
         self.assertIn("| SDE_LOAD | P_TIERS | 1 | Alimente P_TIERS | SDETRG.P_TIERS | 3 |", result)
         sql, params = self.calls[-1]
-        self.assertIn("chain_name = :chaine AND flow_name = :flux", sql)
-        self.assertEqual(params, {"chaine": "SDE_LOAD", "flux": "P_TIERS"})
+        self.assertIn("chain_name = :chain AND flow_name = :flow", sql)
+        self.assertEqual(params, {"chain": "SDE_LOAD", "flow": "P_TIERS"})
 
     def test_list_operations_of_a_whole_chain_when_no_flux_is_given(self) -> None:
         list_operations("SDE_LOAD")
         sql, params = self.calls[-1]
-        self.assertNotIn("flux = :flux", sql)
-        self.assertEqual(params, {"chaine": "SDE_LOAD"})
+        self.assertNotIn("flux = :flow", sql)
+        self.assertEqual(params, {"chain": "SDE_LOAD"})
 
     def test_dependencies_are_one_select_on_the_current_sources_with_their_zone(self) -> None:
         result = get_dependencies("f_ope")
@@ -112,18 +113,18 @@ class OperationToolsTests(unittest.TestCase):
 
 class OperationSizeTests(unittest.TestCase):
     def test_long_flux_is_refused_and_long_single_operation_is_truncated(self) -> None:
-        from vivia.oracle import format as fmt
+        from vivia.tools.explore import get_operation as op
 
         big = "x" * 150_000
         two = [(*OP, big), ("SDE_LOAD", "P_TIERS", 2, None, "SDETRG.P_TIERS", big)]
-        refused = fmt.operations_sql("P_TIERS", two)
+        refused = op._report("P_TIERS", two)
         self.assertIn("rappeler get_operation avec `operation_nr`", refused)
         self.assertIn("- op 2 : 150,000 caracteres", refused)
         self.assertLess(len(refused), 1000)
 
-        cut = fmt.operations_sql("P_TIERS", [(*OP, "y" * 300_000)])
+        cut = op._report("P_TIERS", [(*OP, "y" * 300_000)])
         self.assertTrue(cut.startswith("ATTENTION : SQL tronque"))
-        self.assertLess(len(cut), fmt.MAX_SQL_CHARS + 200)
+        self.assertLess(len(cut), op.MAX_SQL_CHARS + 200)
 
 
 class BindNamesTests(unittest.TestCase):
@@ -241,11 +242,16 @@ class BindNamesTests(unittest.TestCase):
     )
 
     def test_no_query_binds_a_reserved_word(self) -> None:
+        from vivia import tools
         from vivia.oracle import queries as oracle_queries
         from vivia.retrodoc import sql as retrodoc_sql
 
+        tool_modules = [
+            importlib.import_module(m.name)
+            for m in pkgutil.walk_packages(tools.__path__, "vivia.tools.")
+        ]
         found = set()
-        for module in (queries, oracle_queries, retrodoc_sql):
+        for module in (*tool_modules, oracle_queries, retrodoc_sql):
             for name, text in vars(module).items():
                 if isinstance(text, str) and name.isupper():
                     found |= {(name, b) for b in re.findall(r"(?<![:\w]):([A-Za-z_]\w*)", text)}

@@ -1,30 +1,42 @@
-"""Sources d'une table, declarees dans V_M_TRAC_DATA."""
-
 from typing import Annotated
 
 from pydantic import Field
 
 from vivia.oracle import client, framework
-from vivia.oracle import format as fmt
 from vivia.tools import tool
-from vivia.tools.explore import queries
+
+# --- queries ---
+
+# Sources en cours de validite d'une cible (le flux porte le nom de sa table).
+SOURCES = (
+    "SELECT DISTINCT source_application_code, source_name FROM ({source}) "
+    "WHERE target_name = :target AND validity_end_date > SYSDATE "
+    "ORDER BY source_application_code, source_name"
+)
+COLUMNS = "source_application_code, source_name, target_name, validity_end_date"
+
+# --- format ---
+
+
+def _report(table: str, rows: list[tuple]) -> str:
+    if not rows:
+        return f"Aucune source declaree dans V_M_TRAC_DATA pour {table}."
+    return "\n".join([f"## Sources de {table}", *(f"- `{name}` ({zone})" for zone, name in rows)])
+
+
+# --- tool ---
 
 
 @tool
 def get_dependencies(
-    table: Annotated[str, Field(description="Nom de la table, sans schema (ex. 'P_FLUX').")],
+    table: Annotated[str, Field(description="Table name without schema (e.g. 'P_FLUX').")],
 ) -> str:
-    """Tables sources de `table` (une ligne par source, avec sa zone).
+    """List the source tables of `table` declared in V_M_TRAC_DATA, with their zone.
 
-    Pour remonter plus haut, rappeler l'outil sur une source.
+    Call it again on a source to climb one more level.
 
-    Exemple : get_dependencies("F_OPERATION")
+    Example: get_dependencies("F_OPERATION")
     """
-    sql = queries.TRAC_DATA_SOURCES.format(
-        source=framework.union(
-            framework.TRAC_DATA,
-            "source_application_code, source_name, target_name, validity_end_date",
-        )
-    )
-    _, rows = client.fetch(sql, {"target": table.strip().upper()})
-    return fmt.dependencies_report(table.strip().upper(), rows)
+    table = table.strip().upper()
+    sql = SOURCES.format(source=framework.union(framework.TRAC_DATA, COLUMNS))
+    return _report(table, client.fetch(sql, {"target": table})[1])

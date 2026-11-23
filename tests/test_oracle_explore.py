@@ -63,7 +63,7 @@ class OracleExploreTests(unittest.TestCase):
         self.assertNotIn("doublons", result.lower())
 
     def test_check_grain_rejects_an_unsafe_filter(self) -> None:
-        result = check_grain("SDATRG.MOUVEMENT", ["id_mouvement"], filtre="1=1; DROP TABLE x")
+        result = check_grain("SDATRG.MOUVEMENT", ["id_mouvement"], where="1=1; DROP TABLE x")
         self.assertIn("Erreur", result)
 
     def test_describe_table_profiles_each_column_on_a_sample(self) -> None:

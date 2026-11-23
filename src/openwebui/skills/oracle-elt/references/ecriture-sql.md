@@ -17,7 +17,7 @@ Complète `oracle-elt` (dialecte, checklist) : ce skill donne la **méthode** et
    (« un compte par date d'arrêté »). Vérifier le grain des tables jointes avec `check_grain`
    sur la clé de jointure : une jointure sur une clé non unique multiplie les lignes.
 3. **Vérifier les valeurs.** Avant de filtrer sur un code (`CD_STATUT = 'A'`), lire les valeurs
-   réelles avec `distinct_values`. Ne jamais supposer un code, un libellé ou une casse.
+   réelles avec `list_distinct_values`. Ne jamais supposer un code, un libellé ou une casse.
 4. **Écrire**, en suivant §3 et §4.
 5. **Exécuter** sur un échantillon avec `run_select` et corriger jusqu'à ce qu'il passe. Un SQL
    non exécuté n'est jamais présenté comme correct.

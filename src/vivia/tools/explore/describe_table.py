@@ -1,16 +1,140 @@
-"""Fiche complete d'une table ou vue, en un seul appel."""
-
 from typing import Annotated
 
 import oracledb
 from pydantic import Field
 
-from vivia.oracle import client
-from vivia.oracle import format as fmt
-from vivia.oracle.identifiers import resolve
-from vivia.oracle.profile import profile_of_the_day
+from vivia.oracle import client, glossary
+from vivia.oracle.format import oracle_error
+from vivia.oracle.identifiers import ObjectName, resolve
+from vivia.oracle.profile import MAX_ROWS, SENTINELS, profile_of_the_day
 from vivia.tools import tool
-from vivia.tools.explore import queries
+
+# --- queries ---
+
+COLUMNS = """
+    SELECT c.column_name, c.data_type, c.nullable, m.comments
+    FROM all_tab_columns c
+    LEFT JOIN all_col_comments m
+      ON m.owner = c.owner AND m.table_name = c.table_name AND m.column_name = c.column_name
+    WHERE c.owner = :owner AND c.table_name = :name
+    ORDER BY c.column_id
+"""
+PK = """
+    SELECT acc.column_name
+    FROM all_constraints ac JOIN all_cons_columns acc
+      ON acc.owner = ac.owner AND acc.constraint_name = ac.constraint_name
+    WHERE ac.owner = :owner AND ac.table_name = :name AND ac.constraint_type = 'P'
+    ORDER BY acc.position
+"""
+UNIQUE_INDEXES = """
+    SELECT ai.index_name, aic.column_name
+    FROM all_indexes ai JOIN all_ind_columns aic
+      ON aic.index_owner = ai.owner AND aic.index_name = ai.index_name
+    WHERE ai.owner = :owner AND ai.table_name = :name AND ai.uniqueness = 'UNIQUE'
+    ORDER BY ai.index_name, aic.column_position
+"""
+PARTITIONED = "SELECT partitioned FROM all_tables WHERE owner = :owner AND table_name = :name"
+PARTITION_KIND = (
+    "SELECT partitioning_type FROM all_part_tables WHERE owner = :owner AND table_name = :name"
+)
+VIEW_TEXT = "SELECT text FROM all_views WHERE owner = :owner AND view_name = :name"
+
+# --- format ---
+
+
+def _n(n: int) -> str:
+    return f"{n:,}".replace(",", " ")
+
+
+def _pct(share: float) -> str:
+    return "<1 %" if 0 < share < 0.005 else f"{share:.0%}".replace("%", " %")
+
+
+def _short(value: object) -> str:
+    return str(value)[:10] if hasattr(value, "year") else str(value)[:24]
+
+
+def volume_text(profile: dict) -> str:
+    """Nombre total de lignes, puis ce sur quoi le profil est calcule."""
+    total = _n(profile["total"])
+    count = {"exact": total, "estime": f"~{total} (estimation)", "minimum": f"au moins {total}"}
+    if profile["sampled"]:
+        scope = f"un echantillon aleatoire de {_n(profile['rows'])} lignes"
+    elif profile["rows"] >= MAX_ROWS:
+        scope = f"les {_n(profile['rows'])} premieres lignes (non aleatoire)"
+    else:
+        scope = "toutes les lignes"
+    return (
+        f"Lignes : {count[profile['total_kind']]}. Profil (apres le signe |) calcule sur {scope}."
+    )
+
+
+def profile_text(s: dict, rows: int) -> str:
+    """Une colonne profilee en une ligne : nulls, valeurs, bornes, signalements."""
+    if s["non_null"] == 0:
+        return "vide (100 % null)"
+    parts = [f"{_pct(1 - s['non_null'] / rows)} null"]
+    if s["distinct"] == 1 and s["non_null"] == rows:
+        return f"constante : {_short(s['min'])}"
+    if s["values"]:
+        top = ", ".join(
+            f"{_short(v)}{' (sentinelle)' if str(v).upper() in SENTINELS else ''} {_pct(n / rows)}"
+            for v, n in s["values"]
+        )
+        parts.append(f"{s['distinct']} valeurs : {top}")
+    else:
+        unique = s["non_null"] == rows and s["distinct"] >= 0.99 * rows and rows >= 20
+        parts.append("unique sur l'echantillon" if unique else f"~{s['distinct']} valeurs")
+    if s["kind"] != "text":
+        parts.append(f"min {_short(s['min'])}, max {_short(s['max'])}")
+    if s["kind"] == "num" and s["x"]:
+        parts.append(f"{_pct(s['x'] / rows)} negatifs")
+    if s["kind"] == "date" and s["x"]:
+        parts.append(f"{_pct(s['x'] / rows)} a {_short(s['max'])} (sentinelle)")
+    if s["kind"] == "date" and s["y"]:
+        parts.append(f"{_pct(s['y'] / rows)} <= 1900-01-01 (sentinelle)")
+    return ", ".join(parts)
+
+
+def report(
+    obj: ObjectName,
+    cols: list[tuple],
+    pk: list[tuple],
+    uniques: list[tuple],
+    partition_kind: str | None,
+    view_text: str | None,
+    profile: dict | str | None = None,
+) -> str:
+    """`profile` : le dict de `oracle.profile.profile`, ou un texte qui dit pourquoi il manque."""
+    lines = [f"## {obj}", "", f"Zone/type : {glossary.zone_type(obj.schema)}", "", "### Colonnes"]
+    if isinstance(profile, dict):
+        lines.append(volume_text(profile))
+    elif profile:
+        lines.append(profile)
+    for c, t, n, m in cols:
+        line = f"- `{c}` {t}{' NULL' if n == 'Y' else ' NOT NULL'}{f' — {m}' if m else ''}"
+        if isinstance(profile, dict) and profile["rows"] and c in profile["columns"]:
+            line += f" | {profile_text(profile['columns'][c], profile['rows'])}"
+        lines.append(line)
+    if pk:
+        lines += ["", "### Cle primaire", ", ".join(c for (c,) in pk)]
+    if uniques:
+        groups: dict[str, list[str]] = {}
+        for idx, col in uniques:
+            groups.setdefault(idx, []).append(col)
+        lines += [
+            "",
+            "### Index uniques",
+            *(f"- `{i}` ({', '.join(c)})" for i, c in groups.items()),
+        ]
+    if view_text:
+        lines += ["", "### Vue (ce qu'elle lit)", f"```sql\n{view_text}\n```"]
+    elif partition_kind:
+        lines += ["", "### Partitionnement", partition_kind]
+    return "\n".join(lines)
+
+
+# --- tool ---
 
 
 @tool
@@ -18,47 +142,35 @@ def describe_table(
     table: Annotated[
         str,
         Field(
-            description="Table ou vue a decrire, 'SCHEMA.TABLE' ou nom seul (erreur si ambigu "
-            "entre plusieurs schemas)."
+            description="Table or view, 'SCHEMA.TABLE' or bare name, an error if ambiguous "
+            "(e.g. 'DMDTRG.D_TIERS')."
         ),
     ],
 ) -> str:
-    """Fiche d'une table ou vue : nombre de lignes, colonnes profilees, cle, index uniques.
+    """Describe a table or view: row count, profiled columns, primary key, unique indexes.
 
-    Le nombre de lignes est compte (COUNT(*)) ; chaque colonne porte un profil calcule sur un
-    echantillon des donnees, sans les statistiques Oracle : part de nulls, valeurs distinctes,
-    valeurs frequentes des colonnes de codes, bornes, valeurs sentinelles (9999-12-31, -1...).
+    Each column is profiled on a sample, without Oracle statistics: nulls, distinct values,
+    frequent codes, bounds and sentinel values (9999-12-31, -1...).
 
-    Accepte "SCHEMA.TABLE" ou un nom seul (ambiguite levee si plusieurs schemas correspondent).
-    Les operations qui l'alimentent (index hors ligne) et sa fiche de doc arriveront plus tard.
-
-    Exemple : describe_table("DMDTRG.D_TIERS")
+    Example: describe_table("DMDTRG.D_TIERS")
     """
     obj = resolve(table)
-
     params = {"owner": obj.schema, "name": obj.name}
-    _, cols = client.fetch(queries.DESCRIBE_TABLE_COLUMNS, params)
+    cols = client.fetch(COLUMNS, params)[1]
     if not cols:
         raise LookupError(f"{obj} introuvable. Utiliser search_objects pour verifier le nom.")
-
-    _, pk = client.fetch(queries.DESCRIBE_TABLE_PK, params)
-    _, uniques = client.fetch(queries.DESCRIBE_TABLE_UNIQUE_INDEXES, params)
-    _, part = client.fetch(queries.DESCRIBE_TABLE_VOLUMETRY, params)
-
-    partition_kind = None
+    pk = client.fetch(PK, params)[1]
+    uniques = client.fetch(UNIQUE_INDEXES, params)[1]
+    part = client.fetch(PARTITIONED, params)[1]
+    partition_kind = view_text = None
     if part and part[0][0] == "YES":
-        _, kind = client.fetch(queries.DESCRIBE_TABLE_PARTITION_KIND, params)
+        kind = client.fetch(PARTITION_KIND, params)[1]
         partition_kind = kind[0][0] if kind else "oui (type inconnu)"
-
-    view_text = None
-    if not part:
-        _, text = client.fetch(queries.DESCRIBE_TABLE_VIEW_TEXT, params)
+    if not part:  # pas dans ALL_TABLES : une vue
+        text = client.fetch(VIEW_TEXT, params)[1]
         view_text = text[0][0] if text else None
-
     try:  # le profil enrichit la fiche : sa panne ne doit jamais la faire echouer
         profile = profile_of_the_day(obj.schema, obj.name, tuple((c, t) for c, t, _, _ in cols))
     except oracledb.DatabaseError as err:
-        profile = f"Profil non calcule ({fmt.oracle_error(err)})."
-    return fmt.describe_table_report(
-        obj, cols, pk, uniques, part, partition_kind, view_text, profile
-    )
+        profile = f"Profil non calcule ({oracle_error(err)})."
+    return report(obj, cols, pk, uniques, partition_kind, view_text, profile)

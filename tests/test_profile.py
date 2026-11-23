@@ -7,9 +7,9 @@ from unittest import mock
 import oracledb
 
 from vivia.oracle import client
-from vivia.oracle import format as fmt
 from vivia.oracle import profile as prof
 from vivia.oracle.identifiers import ObjectName
+from vivia.tools.explore import describe_table as fmt
 
 COLUMNS = (
     ("ID", "NUMBER"),
@@ -180,7 +180,7 @@ class TextTests(unittest.TestCase):
     def test_report_puts_the_profile_next_to_each_column_and_explains_a_missing_one(self) -> None:
         obj = ObjectName("SDETRG", "P_TIERS")
         cols = [("ID", "NUMBER", "N", None), ("NOTE", "CLOB", "Y", None)]
-        report = fmt.describe_table_report(obj, cols, [], [], [], None, None, self.result)
+        report = fmt.report(obj, cols, [], [], None, None, self.result)
         self.assertIn(
             "Lignes : 12 345 678. Profil (apres le signe |) calcule sur un echantillon aleatoire "
             "de 2 000 lignes.",
@@ -190,8 +190,6 @@ class TextTests(unittest.TestCase):
         self.assertIn("- `ID` NUMBER NOT NULL | 0 % null, unique", report)
         self.assertIn("- `NOTE` CLOB NULL", report)
         self.assertNotIn("CLOB NULL |", report)  # LOB : pas de profil
-        failed = fmt.describe_table_report(
-            obj, cols, [], [], [], None, None, "Profil non calcule (ORA-00942)."
-        )
+        failed = fmt.report(obj, cols, [], [], None, None, "Profil non calcule (ORA-00942).")
         self.assertIn("Profil non calcule (ORA-00942).", failed)
         self.assertNotIn("|", failed.split("### Colonnes")[1].split("###")[0])

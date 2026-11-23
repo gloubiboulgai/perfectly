@@ -195,7 +195,7 @@ def test_unknown_template_stays_masked() -> None:
 
 
 def test_sql_lineage_tool_returns_mermaid_then_edges() -> None:
-    from vivia.tools.lineage.sql_lineage import sql_lineage
+    from vivia.tools.lineage.get_lineage import get_lineage as sql_lineage
 
     text = sql_lineage("SELECT o.id FROM #SCH#.orders o", columns=True, target="dwh.f")
     assert text.startswith("```mermaid")

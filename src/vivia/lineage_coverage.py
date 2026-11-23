@@ -33,10 +33,6 @@ TIMEOUT = 60  # secondes par operation
 SAMPLES = 10  # operations exportees dans sample/
 
 # SQL propre a ce script (il ne partage rien avec les outils du MCP explore).
-OPERATION_SOURCE = (
-    "chain_name, flow_name, operation_nr, operation_description, target_table, "
-    "operation, validity_end_date"
-)
 OPERATIONS = (
     "SELECT chain_name, flow_name, operation_nr, operation_description, target_table, operation "
     "FROM ({source}) WHERE validity_end_date > SYSDATE AND {where} "
@@ -412,9 +408,7 @@ def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict, dict]
     """Operations, dictionnaire et TRAC_DATA, lus en base."""
     params = {f"cible_{i}": c.strip().upper() for i, c in enumerate(cibles)}
     where = f"target_table IN ({', '.join(':' + n for n in params)})" if cibles else "1 = 1"
-    sql = OPERATIONS.format(
-        source=framework.union(framework.OPERATIONS, OPERATION_SOURCE), where=where
-    )
+    sql = OPERATIONS.format(source=framework.operations(), where=where)
     _, ops = client.fetch(sql, params, max_rows=limit or ALL, max_seconds=LOAD_SECONDS)
     columns: dict = {}
     _, rows = client.fetch(DICTIONARY_COLUMNS, max_rows=ALL, max_seconds=LOAD_SECONDS)

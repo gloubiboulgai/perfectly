@@ -10,6 +10,12 @@ VIEW_COLUMNS = "SELECT owner, column_name FROM all_tab_columns WHERE table_name 
 OPERATIONS = "V_M_OPERATION"
 TRAC_DATA = "V_M_TRAC_DATA"
 
+# Colonnes de V_M_OPERATION que lisent les outils et la couverture du lignage.
+OPERATION_COLUMNS = (
+    "chain_name, flow_name, operation_nr, operation_description, target_table, "
+    "operation, validity_end_date"
+)
+
 # Schemas lus pour les vues du framework (SDA n'en a pas). Les autres schemas qui exposent la
 # meme vue sont ignores.
 SCHEMAS = ("SDEINT", "DMDINT")
@@ -47,3 +53,8 @@ def union(view: str, columns: str) -> str:
                 f"Colonnes reelles : {', '.join(available)}."
             )
     return " UNION ALL ".join(f"SELECT {columns} FROM {s}.{view}" for s in schemas(view))
+
+
+def operations() -> str:
+    """V_M_OPERATION de tous les schemas, avec `OPERATION_COLUMNS`."""
+    return union(OPERATIONS, OPERATION_COLUMNS)

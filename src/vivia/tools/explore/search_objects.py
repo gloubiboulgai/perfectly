@@ -9,7 +9,7 @@ from vivia.oracle import format as fmt
 from vivia.tools.errors import guarded
 from vivia.tools.explore import queries
 
-_DEFAULT_LIMIT = 25
+LIMIT = 25
 
 # Garde en phase avec la section [zones] de vivia/oracle/glossary.toml.
 _Zone = Literal["SDA", "SDE", "DMD"]
@@ -31,17 +31,12 @@ def search_objects(
             "SDE (sources enrichies) ou DMD (data marts). Omis = toutes les zones."
         ),
     ] = None,
-    limite: Annotated[
-        int, Field(description="Nombre maximal de resultats renvoyes.", ge=1, le=200)
-    ] = _DEFAULT_LIMIT,
 ) -> str:
-    """Cherche une table ou une vue par nom ou par commentaire. 25 resultats par defaut.
+    """Cherche une table ou une vue par nom ou par commentaire (25 resultats au plus).
 
-    `zone` filtre sur le prefixe de schema (ex. "DMD" -> DMDSTG/DMDTRG/DMDINT). `limite` ajuste
-    le nombre maximal de resultats. Les fiches de documentation (phase 4) seront cherchees ici
-    aussi une fois qu'elles existeront.
+    `zone` filtre sur le prefixe de schema (ex. "DMD" -> DMDSTG/DMDTRG/DMDINT).
 
-    Exemple : search_objects("tiers"), ou search_objects("flux", zone="SDE", limite=50)
+    Exemple : search_objects("tiers"), ou search_objects("flux", zone="SDE")
     """
     params: dict[str, str] = {"needle": f"%{texte.upper()}%"}
     filter_t, filter_v = "", ""
@@ -50,5 +45,5 @@ def search_objects(
         filter_t, filter_v = "AND t.owner LIKE :zone", "AND v.owner LIKE :zone"
 
     sql = queries.SEARCH_OBJECTS.format(filter_t=filter_t, filter_v=filter_v)
-    _, rows = client.fetch(sql, params, max_rows=limite)
-    return fmt.search_objects_report(texte, zone, rows, limite)
+    _, rows = client.fetch(sql, params, max_rows=LIMIT)
+    return fmt.search_objects_report(texte, zone, rows, LIMIT)

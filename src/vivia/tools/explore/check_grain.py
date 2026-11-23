@@ -11,7 +11,7 @@ from vivia.oracle.sql_guard import ensure_safe_fragment
 from vivia.tools.errors import guarded
 from vivia.tools.explore import queries
 
-_FILTER_REQUIRED_ABOVE = 1_000_000  # num_rows au-dela duquel un filtre devient obligatoire
+_FILTER_REQUIRED_ABOVE = 1_000_000  # lignes au-dela desquelles un filtre est obligatoire
 
 
 @guarded
@@ -48,7 +48,7 @@ def check_grain(
     _, size = client.fetch(queries.CHECK_GRAIN_NUM_ROWS, {"o": obj.schema, "t": obj.name})
     num_rows = size[0][0] if size and size[0][0] is not None else None
     if num_rows and num_rows > _FILTER_REQUIRED_ABOVE and not filtre:
-        return fmt.too_many_rows(obj, num_rows, _FILTER_REQUIRED_ABOVE)
+        return f"Erreur : {obj} fait ~{num_rows:,} lignes, un filtre est obligatoire."
 
     where = f"WHERE {filtre}" if filtre else ""
     _, counts = client.fetch(queries.CHECK_GRAIN_COUNTS.format(keys=keys, obj=obj, where=where))

@@ -9,7 +9,6 @@ VIEW_COLUMNS = "SELECT owner, column_name FROM all_tab_columns WHERE table_name 
 
 OPERATIONS = "V_M_OPERATION"
 TRAC_DATA = "V_M_TRAC_DATA"
-FLOWDATA = "V_M_FLOWDATA"
 
 # Schemas lus pour les vues du framework (SDA n'en a pas). Les autres schemas qui exposent la
 # meme vue sont ignores.

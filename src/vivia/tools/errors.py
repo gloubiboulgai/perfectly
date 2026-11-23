@@ -7,7 +7,6 @@ from collections.abc import Callable
 import oracledb
 
 from vivia.oracle import format as fmt
-from vivia.oracle.identifiers import ResolutionError
 from vivia.oracle.sql_guard import RejectedSQL
 
 log = logging.getLogger(__name__)
@@ -23,7 +22,7 @@ def guarded[**P](tool: Callable[P, str]) -> Callable[P, str]:
             return tool(*args, **kwargs)
         except RejectedSQL as err:
             return f"Rejete : {err}"
-        except (ResolutionError, LookupError, ValueError) as err:
+        except (LookupError, ValueError) as err:
             return f"Erreur : {err}"
         except oracledb.Error as err:
             return fmt.oracle_error(err)

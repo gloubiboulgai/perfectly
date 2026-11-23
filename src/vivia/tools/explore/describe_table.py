@@ -39,7 +39,7 @@ def describe_table(
     params = {"owner": obj.schema, "name": obj.name}
     _, cols = client.fetch(queries.DESCRIBE_TABLE_COLUMNS, params)
     if not cols:
-        return fmt.unknown_object(obj)
+        raise LookupError(f"{obj} introuvable. Utiliser search_objects pour verifier le nom.")
 
     _, pk = client.fetch(queries.DESCRIBE_TABLE_PK, params)
     _, uniques = client.fetch(queries.DESCRIBE_TABLE_UNIQUE_INDEXES, params)

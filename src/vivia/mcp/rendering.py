@@ -7,9 +7,9 @@ from fastmcp import FastMCP
 from fastmcp.apps import AppConfig
 
 from vivia.tools.rendering import views
-from vivia.tools.rendering.chart import chart as _chart
-from vivia.tools.rendering.graph import graph as _graph
-from vivia.tools.rendering.table import table as _table
+from vivia.tools.rendering.chart import chart
+from vivia.tools.rendering.graph import graph
+from vivia.tools.rendering.table import table
 
 mcp = FastMCP("vivia-rendering")
 
@@ -29,6 +29,6 @@ def table_app() -> str:
     return views.TABLE_HTML
 
 
-mcp.tool(_chart, name="chart", app=AppConfig(resource_uri="ui://vivia/chart.html"))
-mcp.tool(_graph, name="graph", app=AppConfig(resource_uri="ui://vivia/graph.html"))
-mcp.tool(_table, name="table", app=AppConfig(resource_uri="ui://vivia/table.html"))
+mcp.tool(chart, app=AppConfig(resource_uri="ui://vivia/chart.html"))
+mcp.tool(graph, app=AppConfig(resource_uri="ui://vivia/graph.html"))
+mcp.tool(table, app=AppConfig(resource_uri="ui://vivia/table.html"))

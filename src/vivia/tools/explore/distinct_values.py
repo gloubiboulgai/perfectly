@@ -10,7 +10,7 @@ from vivia.oracle.identifiers import ensure_identifier, resolve
 from vivia.tools.errors import guarded
 from vivia.tools.explore import queries
 
-_DEFAULT_LIMIT = 25
+LIMIT = 25
 
 
 @guarded
@@ -22,9 +22,6 @@ def distinct_values(
         str,
         Field(description="Colonne dont on liste les valeurs distinctes (ex. 'type_mouvement')."),
     ],
-    limite: Annotated[
-        int, Field(description="Nombre maximal de valeurs distinctes renvoyees.", ge=1, le=500)
-    ] = _DEFAULT_LIMIT,
 ) -> str:
     """Liste les valeurs distinctes d'une colonne (ex. un statut, un type), triees.
 
@@ -33,6 +30,6 @@ def distinct_values(
     obj = resolve(table)
     col = ensure_identifier(colonne)
 
-    sql = queries.DISTINCT_VALUES.format(col=col, obj=obj, limit=limite)
-    _, rows = client.fetch(sql, max_rows=limite)
-    return fmt.distinct_values_report(col, rows, limite)
+    sql = queries.DISTINCT_VALUES.format(col=col, obj=obj, limit=LIMIT)
+    _, rows = client.fetch(sql, max_rows=LIMIT)
+    return fmt.distinct_values_report(col, rows, LIMIT)

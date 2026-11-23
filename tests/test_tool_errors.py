@@ -10,7 +10,6 @@ from unittest import mock
 import oracledb
 
 from vivia.oracle import client
-from vivia.oracle.identifiers import UnknownObject
 from vivia.tools.errors import guarded
 from vivia.tools.explore.get_dependencies import get_dependencies
 from vivia.tools.explore.run_select import run_select
@@ -30,11 +29,7 @@ def failing(error: Exception) -> Callable[[str], str]:
 
 
 class GuardedTests(unittest.TestCase):
-    def test_unknown_object_and_bad_input_are_told_plainly(self) -> None:
-        self.assertEqual(
-            failing(UnknownObject("X"))("x"),
-            "Erreur : objet inconnu : X. Utiliser search_objects pour le retrouver.",
-        )
+    def test_unknown_name_and_bad_input_are_told_plainly(self) -> None:
         self.assertEqual(failing(ValueError("colonne invalide"))("x"), "Erreur : colonne invalide")
         self.assertEqual(failing(LookupError("vue absente"))("x"), "Erreur : vue absente")
 

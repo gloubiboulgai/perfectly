@@ -76,12 +76,6 @@ def run_select_table(columns: list[str], rows: list[tuple], limit: int) -> str:
 # --- check_grain ---------------------------------------------------------------------------------
 
 
-def too_many_rows(obj: object, num_rows: int, limit: int) -> str:
-    return (
-        f"Erreur : {obj} fait ~{num_rows:,} lignes, un filtre est obligatoire au-dela de {limit:,}."
-    )
-
-
 def check_grain_report(
     keys: str,
     total: int,
@@ -155,10 +149,6 @@ def compare_sql_report(
 
 
 # --- describe_table --------------------------------------------------------------------------
-
-
-def unknown_object(obj: ObjectName) -> str:
-    return f"Erreur : {obj} introuvable. Utiliser search_objects pour verifier le nom."
 
 
 def _n(n: int) -> str:
@@ -272,7 +262,7 @@ def distinct_values_report(col: str, rows: list[tuple], limit: int) -> str:
     values = ", ".join("NULL" if v is None else str(v) for (v,) in rows)
     text = f"`{col}` : {values}" if rows else f"`{col}` : aucune valeur."
     if len(rows) >= limit:
-        text += f" … (limite a {limit}, augmenter `limite` si besoin)"
+        text += f" … (limite a {limit})"
     return text
 
 

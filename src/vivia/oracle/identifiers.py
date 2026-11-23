@@ -1,6 +1,7 @@
 """Normalisation des noms Oracle : SCHEMA.TABLE ou nom seul, ambiguite levee par requete."""
 
 import re
+from typing import NamedTuple
 
 from vivia.oracle.client import fetch
 from vivia.oracle.queries import RESOLVE_OWNERS
@@ -9,27 +10,9 @@ _QUALIFIED = re.compile(r"^([A-Za-z0-9_$#]+)\.([A-Za-z0-9_$#]+)$")
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_$#]*$")
 
 
-class ResolutionError(Exception):
-    """Base commune : les outils l'attrapent pour renvoyer un message exploitable."""
-
-
-class UnknownObject(ResolutionError):
-    def __init__(self, name: str) -> None:
-        super().__init__(f"objet inconnu : {name}. Utiliser search_objects pour le retrouver.")
-
-
-class AmbiguousObject(ResolutionError):
-    def __init__(self, name: str, schemas: list[str]) -> None:
-        self.schemas = schemas
-        super().__init__(
-            f"« {name} » existe dans plusieurs schemas ({', '.join(schemas)}). "
-            f"Preciser SCHEMA.{name}."
-        )
-
-
-class ObjectName:
-    def __init__(self, schema: str, name: str) -> None:
-        self.schema, self.name = schema, name
+class ObjectName(NamedTuple):
+    schema: str
+    name: str
 
     def __str__(self) -> str:
         return f"{self.schema}.{self.name}"
@@ -50,9 +33,11 @@ def resolve(name: str) -> ObjectName:
     _, rows = fetch(RESOLVE_OWNERS, {"name": obj})
     owners = sorted(r[0] for r in rows)
     if not owners:
-        raise UnknownObject(obj)
+        raise LookupError(f"objet inconnu : {obj}. Utiliser search_objects pour le retrouver.")
     if len(owners) > 1:
-        raise AmbiguousObject(obj, owners)
+        raise LookupError(
+            f"« {obj} » existe dans plusieurs schemas ({', '.join(owners)}). Preciser SCHEMA.{obj}."
+        )
     return ObjectName(owners[0], obj)
 
 

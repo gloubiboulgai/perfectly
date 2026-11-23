@@ -6,11 +6,10 @@ propre module sous `vivia.mcp`, et ce fichier se contente de les assembler. Sans
 namespace, les tools et resources gardent leurs noms/URIs d'origine.
 """
 
-import os
-
 from fastmcp import FastMCP
 
 from vivia.mcp import explore, lineage, rendering
+from vivia.settings import get_settings
 
 mcp = FastMCP("vivia")
 mcp.mount(rendering.mcp)
@@ -19,7 +18,7 @@ mcp.mount(explore.mcp)
 
 
 def main() -> None:
-    mcp.run(transport="http", host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
+    mcp.run(transport="http", host="0.0.0.0", port=get_settings().port)
 
 
 if __name__ == "__main__":

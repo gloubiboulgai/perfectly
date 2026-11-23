@@ -1,14 +1,16 @@
-"""Connexions OpenAI-compatibles `[[connections]]` : URL + cle lue dans l'environnement."""
+"""Connexions OpenAI-compatibles `[[connections]]` : URL + cle lue dans `vivia.settings`."""
 
-import os
+from pydantic import SecretStr
 
 from vivia.configure.client import OpenWebUI
+from vivia.settings import get_settings
 
 
 def sync_connections(api: OpenWebUI, connections: list[dict]) -> None:
     """Ajoute ou met a jour chaque connexion, reperee par son URL ; les autres restent intactes.
 
-    La cle n'est jamais dans le .toml : `api_key_env` nomme la variable qui la contient (.env).
+    La cle n'est jamais dans le .toml : `api_key_env` nomme la variable qui la contient (.env),
+    qui doit etre un champ de `vivia.settings.Settings`.
     """
     if not connections:
         return
@@ -18,9 +20,10 @@ def sync_connections(api: OpenWebUI, connections: list[dict]) -> None:
     keys += [""] * (len(urls) - len(keys))
     configs = dict(current.get("OPENAI_API_CONFIGS") or {})
     for conn in connections:
-        key = os.environ.get(conn["api_key_env"])
+        secret = getattr(get_settings(), conn["api_key_env"].lower(), None)
+        key = secret.get_secret_value() if isinstance(secret, SecretStr) else ""
         if not key:
-            raise SystemExit(f"{conn['api_key_env']} absente de l'environnement (voir .env)")
+            raise SystemExit(f"{conn['api_key_env']} vide ou absente de vivia.settings (voir .env)")
         url = conn["url"].rstrip("/")
         if url not in urls:
             urls.append(url)

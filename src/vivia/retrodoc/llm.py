@@ -4,15 +4,16 @@ Avec Ollama, fixer le contexte cote serveur (ex. OLLAMA_CONTEXT_LENGTH=131072) :
 OpenAI-compatible ne le transmet pas et le defaut est trop court pour le SQL des flux.
 """
 
-import os
 from pathlib import Path
 
 import httpx
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from pydantic import BaseModel, ValidationError
 
-URL = os.getenv("RETRODOC_LLM_URL", "http://localhost:11434/v1")
-MODEL = os.getenv("RETRODOC_MODEL", "qwen3.6:35b")
+from vivia.settings import get_settings
+
+URL = get_settings().retrodoc_llm_url
+MODEL = get_settings().retrodoc_model
 
 _jinja = Environment(
     loader=FileSystemLoader(Path(__file__).with_name("prompts")),

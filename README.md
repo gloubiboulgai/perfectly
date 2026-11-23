@@ -213,7 +213,7 @@ un fichier par outil dans `src/vivia/tools/explore/` : `describe_table`, `search
 `compare_sql`, `find_verified_query`) vivent dans `src/vivia/tools/text_to_sql/`, hors MCP tant
 que le text-to-sql n'est pas au programme ; ils ne partagent rien avec `explore`. La connexion (`src/vivia/oracle/client.py`, `python-oracledb` en
 mode thin, pas de client Oracle a installer) lit `ORACLE_DSN`, `ORACLE_USER`, `ORACLE_PASSWORD`
-(obligatoires), `ORACLE_CALL_TIMEOUT_MS` et `ORACLE_MAX_ROWS` (optionnels) dans l'environnement.
+(obligatoires), `ORACLE_CALL_TIMEOUT_MS` et `ORACLE_MAX_ROWS` (optionnels) via `vivia.settings` (variables d'environnement, puis `.env`).
 
 Chaque outil est decore par `@guarded` (`tools/errors.py`) : une erreur ne remonte jamais en
 exception mais en texte que l'agent peut exploiter (objet inconnu, SQL rejete, erreur Oracle avec

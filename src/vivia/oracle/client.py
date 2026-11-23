@@ -1,23 +1,23 @@
 """Connexion Oracle en lecture seule, une connexion par appel.
 
-Toute la configuration vient de l'environnement, comme `PORT` dans
-`vivia.mcp.server` : `ORACLE_DSN`, `ORACLE_USER`, `ORACLE_PASSWORD` (obligatoires),
-`ORACLE_CALL_TIMEOUT_MS` et `ORACLE_MAX_ROWS` (optionnels). Le compte est
-suppose lecture seule (SELECT) ; ce module n'execute jamais de DDL/DML.
+La configuration vient de `vivia.settings` : `ORACLE_DSN`, `ORACLE_USER`, `ORACLE_PASSWORD`
+(obligatoires pour se connecter), `ORACLE_CALL_TIMEOUT_MS` et `ORACLE_MAX_ROWS` (optionnels).
+Le compte est suppose lecture seule (SELECT) ; ce module n'execute jamais de DDL/DML.
 """
 
-import os
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
 import oracledb
 
+from vivia.settings import get_settings
+
 # Un CLOB (ex. M_OPERATION.SQL_TEXT) revient en str, comme un VARCHAR2.
 oracledb.defaults.fetch_lobs = False
 
-CALL_TIMEOUT_MS = int(os.getenv("ORACLE_CALL_TIMEOUT_MS", "30000"))
-MAX_ROWS = int(os.getenv("ORACLE_MAX_ROWS", "500"))
+CALL_TIMEOUT_MS = get_settings().oracle_call_timeout_ms
+MAX_ROWS = get_settings().oracle_max_rows
 
 
 @contextmanager
@@ -27,10 +27,11 @@ def connection(max_seconds: float | None = None) -> Generator[oracledb.Connectio
     `max_seconds` remplace `ORACLE_CALL_TIMEOUT_MS` pour cet appel precis (ex. mesurer
     sciemment une operation longue plutot que la couper au bout de 30s par defaut).
     """
+    s = get_settings()
+    if not (s.oracle_dsn and s.oracle_user and s.oracle_password.get_secret_value()):
+        raise ValueError("ORACLE_DSN, ORACLE_USER et ORACLE_PASSWORD doivent etre definis (.env).")
     conn = oracledb.connect(
-        dsn=os.environ["ORACLE_DSN"],
-        user=os.environ["ORACLE_USER"],
-        password=os.environ["ORACLE_PASSWORD"],
+        dsn=s.oracle_dsn, user=s.oracle_user, password=s.oracle_password.get_secret_value()
     )
     conn.call_timeout = int(max_seconds * 1000) if max_seconds is not None else CALL_TIMEOUT_MS
     try:

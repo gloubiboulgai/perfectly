@@ -13,6 +13,7 @@ from typing import cast
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.dialects.oracle import Oracle
 from sqlglot.lineage import lineage as _column_lineage
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.schema import MappingSchema, Schema, ensure_schema
@@ -22,8 +23,14 @@ _TPL = re.compile(r"#([\w$]+)#")
 _TPL_TABLE = re.compile(r"#([\w$]+(?:\.[\w$]+)+)#")  # #SCHEMA.TABLE# : une table templatifiee
 _MASK = re.compile(r"TPL#([\w$]+)#")
 _WRITES = exp.Insert | exp.Merge | exp.Update | exp.Create
-# Chaines, commentaires (a laisser tels quels) ou marqueur de jointure externe `(+)`.
-_JOIN_MARK = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/|\(\s*\+\s*\)", re.S)
+# Chaines et commentaires (laisses tels quels), marqueur de jointure externe `(+)`, precision
+# d'un type intervalle (`INTERVAL DAY(9) TO SECOND(9)`, que sqlglot refuse).
+_NOISE = re.compile(
+    r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/|\(\s*\+\s*\)|\b(YEAR|DAY|SECOND)\s*\(\s*\d+\s*\)",
+    re.S | re.I,
+)
+# `GLOB` est un operateur SQLite pour sqlglot ; en Oracle c'est un nom comme un autre (alias).
+Oracle.Tokenizer.KEYWORDS.pop("GLOB", None)
 
 
 def mask_templates(sql: str) -> str:
@@ -50,14 +57,14 @@ def resolve_known_templates(sql: str, schema: Schema) -> str:
 
 
 def prepare(sql: str, schema: Schema) -> str:
-    """SQL pret a parser : gabarits masques ou resolus, marqueurs `(+)` retires."""
-    return strip_join_marks(resolve_known_templates(mask_templates(sql), schema))
+    """SQL pret a parser : gabarits masques ou resolus, `(+)` et precisions retires."""
+    return strip_noise(resolve_known_templates(mask_templates(sql), schema))
 
 
-def strip_join_marks(sql: str) -> str:
-    """Retire les `(+)` de jointure externe : ils ne changent pas quelle colonne alimente laquelle,
-    et sqlglot les signale ou les refuse hors d'un simple `WHERE a = b(+)`."""
-    return _JOIN_MARK.sub(lambda m: m[0] if m[0][0] in "'-/" else "", sql)
+def strip_noise(sql: str) -> str:
+    """Retire les `(+)` de jointure externe et la precision des types intervalle : ils ne changent
+    pas quelle colonne alimente laquelle, et sqlglot les signale ou les refuse."""
+    return _NOISE.sub(lambda m: m[0] if m[0][0] in "'-/" else m[1] or "", sql)
 
 
 def _unmask(name: str) -> str:

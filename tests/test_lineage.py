@@ -111,12 +111,26 @@ def test_insert_without_column_list_uses_the_dictionary_order() -> None:
 
 
 def test_join_marks_are_stripped_outside_strings_and_comments() -> None:
-    from vivia.lineage import strip_join_marks
+    from vivia.lineage import strip_noise
 
     sql = "WHERE a.ID = b.ID(+) AND c.X ( + ) = 1 AND d = '(+)' -- (+) reste\n AND e = f.G(+)"
-    assert strip_join_marks(sql) == (
+    assert strip_noise(sql) == (
         "WHERE a.ID = b.ID AND c.X  = 1 AND d = '(+)' -- (+) reste\n AND e = f.G"
     )
+
+
+def test_glob_alias_and_interval_precision_are_parsed() -> None:
+    schema = {"S": {"A": {"X": "V", "D": "V"}}}
+    sql = (
+        "INSERT INTO T (P, Q, R) SELECT glob.X, 'k' || GLOB.X,"
+        " CAST(glob.D AS INTERVAL DAY(9) TO SECOND(9)) FROM S.A glob"
+    )
+    edges = lineage(sql, columns=True, schema=schema)
+    assert {(e["source"], e["target"]) for e in edges} == {
+        ("S.A.X", "T.P"),
+        ("S.A.X", "T.Q"),
+        ("S.A.D", "T.R"),
+    }
 
 
 def test_join_mark_inside_a_select_expression_does_not_warn(

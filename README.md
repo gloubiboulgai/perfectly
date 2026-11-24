@@ -262,6 +262,8 @@ pour la journee ; la retro-doc utilise le meme calcul.
 
 ## Lineage SQL
 
+Concepts, limites et usages : [docs/lineage.md](docs/lineage.md).
+
 `src/vivia/lineage/` extrait le lineage d'un script SQL Oracle avec [sqlglot](https://github.com/tobymao/sqlglot)
 (parseur pur Python, dialecte Oracle). Sont lus `INSERT`, `MERGE`, `UPDATE` et `CREATE ... AS` ;
 les CTE et sous-requetes sont traversees.
@@ -303,6 +305,8 @@ et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
   mode colonne), rendu nativement par Open WebUI, GitHub ou VS Code, sans rien charger du web.
 
 ## Retro-doc
+
+Concepts et cycle de vie : [docs/retrodoc.md](docs/retrodoc.md).
 
 Un JSON par table SDA/SDE strategique, dans `artifacts/retrodoc/doc/`. Le code collecte les faits
 (dictionnaire, profil sur echantillon, flux via `V_M_TRAC_DATA`, SQL des flux producteurs,

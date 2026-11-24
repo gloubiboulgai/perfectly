@@ -1,0 +1,147 @@
+# Lineage : comprendre d'où viennent les données
+
+Cette page explique les concepts. Les commandes et options sont dans le
+[README](../README.md#lineage-sql).
+
+## 1. Le problème
+
+Dans le DWH, une colonne d'un datamart est le résultat d'une chaîne d'opérations SQL. La
+source est copiée en SDA, transformée en SDE, exposée par des vues INT, puis agrégée en DMD.
+Deux questions reviennent sans cesse :
+
+- **Provenance** : d'où vient ce montant ? Quelles colonnes sources, transformées par quelles
+  opérations ?
+- **Impact** : si on modifie ou supprime cette colonne, qu'est-ce qui casse en aval ?
+
+`V_M_TRAC_DATA` y répond en partie. Elle déclare quelles **tables** une opération lit, mais
+pas quelles **colonnes**. Elle est aussi saisie à la main, donc elle peut être fausse ou
+périmée. vivia calcule donc le lineage **à partir du SQL réellement exécuté** (`V_M_OPERATION`
+et le texte des vues).
+
+## 2. Les deux niveaux
+
+| Niveau | Un lien veut dire | Exemple |
+|---|---|---|
+| Table | l'opération lit `S` pour écrire `T` | `SDESTG.CLIENT -> SDETRG.P_TIERS` |
+| Colonne | la valeur de `T.C` est calculée à partir de `S.X` | `SDESTG.CLIENT.NOM -> SDETRG.P_TIERS.NOM` |
+
+Le niveau colonne est beaucoup plus utile, et beaucoup plus difficile à calculer. Pour chaque
+colonne écrite, il faut suivre son expression à travers les alias, les CTE, les sous-requêtes,
+les `UNION`, les `CASE` et les jointures, jusqu'aux colonnes des tables réellement lues.
+
+Exemple :
+
+```sql
+INSERT INTO SDETRG.P_TIERS (ID_TIERS, LIB_SEGMENT)
+WITH seg AS (SELECT CD_SEG, LIBELLE FROM SDESTG.SEGMENT)
+SELECT c.ID, NVL(s.LIBELLE, 'Inconnu')
+FROM SDEINT.V_CLIENT c LEFT JOIN seg s ON s.CD_SEG = c.CD_SEG
+```
+
+donne :
+
+```
+SDEINT.V_CLIENT.ID       -> SDETRG.P_TIERS.ID_TIERS
+SDESTG.SEGMENT.LIBELLE   -> SDETRG.P_TIERS.LIB_SEGMENT
+```
+
+`'Inconnu'` est une constante, elle ne crée pas de lien. `c.CD_SEG` ne sert qu'à la jointure.
+Le lineage suit les valeurs, pas les conditions (voir les limites).
+
+## 3. Comment c'est calculé
+
+Le parseur est [sqlglot](https://github.com/tobymao/sqlglot) en dialecte Oracle. Avant
+l'analyse, le SQL du framework est préparé :
+
+- **Gabarits `#NOM#`** : masqués pour être lisibles par le parseur. Un gabarit qui nomme un
+  schéma ou une table connue (`#DMDTRG#.#T#`) est remplacé par ce nom.
+- **Bruit retiré** : `(+)` de jointure externe, précision des `INTERVAL`, préfixes `C0$`/`CX$`
+  des tables de travail.
+- **Le dictionnaire `ALL_TAB_COLUMNS`** sert à développer les `SELECT *` et à nommer les
+  colonnes d'un `INSERT` sans liste de colonnes. Oracle range la i-ème expression dans la
+  i-ème colonne.
+- **Tables sans schéma**, ou derrière un `#SCH#` inconnu, dans cet ordre :
+  1. un `*TRG` qui porte la table ;
+  2. pour une table lue, la vue `V_<table>`, puis `V_<table>$C`, `$V`, `$CV` d'un `*INT` ;
+  3. sinon, le premier schéma qui porte la table.
+
+  Une table lue introuvable mais qualifiée (`SDETRG.T`) est cherchée dans les mêmes vues de
+  l'INT de sa zone (`SDEINT`).
+
+## 4. Du lineage d'une requête au graphe
+
+Analysée seule, une opération ne donne qu'un saut. Pour suivre une colonne de la source au
+datamart, il faut **relier les sauts**, et c'est le rôle du graphe :
+
+```mermaid
+flowchart LR
+  A["V_M_OPERATION<br/>+ ALL_VIEWS.TEXT"] --> B["vivia-lineage-coverage<br/>(batch)"]
+  D["ALL_TAB_COLUMNS"] --> B
+  B --> C["artifacts/lineage/edges.csv<br/>source, cible, opération"]
+  B --> R["summary.txt<br/>qualité du lineage"]
+  C --> T["trace_column<br/>(vers l'amont)"]
+  C --> I["find_impacts<br/>(vers l'aval)"]
+```
+
+- Les **vues** sont analysées comme des opérations, car leur texte est un `SELECT`. Une chaîne
+  table → vue → opération → table se suit donc sans trou.
+- Chaque nom est mis sous la forme `SCHEMA.TABLE.COLONNE`. Une même colonne doit avoir le même
+  nom dans toutes les opérations, sinon les sauts ne se relient pas.
+- `trace_column` et `find_impacts` parcourent le graphe niveau par niveau. Les boucles des
+  chargements incrémentaux (T lit T) ne sont développées qu'une fois. Chaque saut nomme son
+  opération : `get_operation(flux, n°)` montre le SQL de la transformation.
+
+Le graphe est une photo : il date du dernier run complet de `vivia-lineage-coverage`, et les
+outils affichent cette date. Il faut le relancer après des évolutions ETL, idéalement toutes
+les nuits.
+
+## 5. Lire le résumé de `vivia-lineage-coverage`
+
+| Indicateur | Ce qu'il dit |
+|---|---|
+| `ok` / `vide` / `sans_cible` / `erreur` | ce que donne chaque opération : des liens, aucun lien (`DELETE`, constantes), pas de table cible connue, échec du parseur |
+| `non_analysable:plsql` | blocs `BEGIN…END`, ignorés exprès (voir les limites) |
+| colonnes **avec source** | part des colonnes écrites dont on a trouvé au moins une colonne d'origine. C'est le chiffre principal (≈ 90 % au 24/11) |
+| **sans source** | constantes, `SYSDATE`, `#PNDATE#`… (normal) ou échec partiel (à surveiller) |
+| colonnes `DL_` | colonnes techniques de chargement, comptées à part |
+| **raccordement** | part des tables lues qu'une opération ou une vue alimente. Une table lue que rien n'écrit est soit une vraie source (STG chargée de l'extérieur), soit une **chaîne coupée** |
+| sources hors `V_M_TRAC_DATA` | tables que le SQL lit mais que TRAC_DATA ne déclare pas : erreur du parseur ou déclaration incomplète |
+
+Attention : « avec source » mesure la **couverture**, pas la **justesse**. Une source peut être
+trouvée et fausse, par exemple une table ambiguë résolue vers le mauvais schéma. Seule une
+relecture par échantillon (`sample/`) mesure la justesse, et elle n'a pas été faite.
+
+## 6. Limites
+
+| Limite | Effet | Contournement |
+|---|---|---|
+| PL/SQL (`BEGIN…END`, `EXECUTE IMMEDIATE`) | ≈ 18 % des opérations ignorées, les chaînes qui y passent sont coupées | aucun pour l'instant |
+| Conditions (`WHERE`, `EXISTS`, clés de jointure) | une colonne qui filtre n'est pas une source. `CASE WHEN EXISTS (...)` n'a pas de source | `get_operation` pour lire la condition |
+| Nature de la transformation | le graphe dit « vient de », pas « copie », « somme » ou « règle » | `get_operation` sur le saut |
+| Table présente dans plusieurs schémas | résolue par convention (TRG, puis vue INT, puis premier trouvé) et peut tomber à côté | qualifier la table dans le SQL |
+| Gabarit de requête (`#WHERE_CLAUSE#`) | non analysable | aucun |
+| SQL dynamique, procédures, chargements hors framework | invisibles | aucun |
+| Colonne que sqlglot ne sait pas suivre (`UNION` aux branches nommées différemment) | cette colonne reste sans source, les autres sont gardées | aucun |
+
+## 7. À quoi ça sert
+
+- **Expliquer un chiffre** : un utilisateur demande d'où vient un montant. `trace_column`
+  donne la chaîne complète, `get_operation` le calcul de chaque étape.
+- **Préparer une évolution** : avant de modifier ou supprimer une colonne source,
+  `find_impacts` liste tout ce qui en dépend, jusqu'aux datamarts.
+- **Exigences réglementaires (BCBS 239)** : la banque doit pouvoir montrer l'origine de ses
+  données de risque. Un lineage calculé à partir du code exécuté se défend mieux qu'une
+  déclaration manuelle.
+- **Gouvernance** : les écarts entre le SQL et `V_M_TRAC_DATA` signalent une documentation
+  périmée.
+- **Documentation** : la rétro-doc ([retrodoc.md](retrodoc.md)) peut reprendre l'origine des
+  colonnes depuis le graphe au lieu de la faire deviner au LLM.
+
+## 8. Où est le code
+
+| Fichier | Rôle |
+|---|---|
+| `src/vivia/lineage/__init__.py` | préparation du SQL, résolution des tables, lineage d'un script (`lineage()`) |
+| `src/vivia/lineage/graph.py` | lecture du graphe, résolution d'un nom de colonne, parcours, texte des outils |
+| `src/vivia/lineage_coverage.py` | batch sur toutes les opérations et vues : rapport, résumé, `edges.csv` |
+| `src/vivia/tools/lineage/` | outils MCP `get_lineage`, `trace_column`, `find_impacts` |

@@ -21,8 +21,16 @@ def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False)
     rend visible de tous les comptes, sinon seul l'admin le voit.
 
     `only_declared` desactive tout autre modele (Ollama, connexions, modeles du workspace) :
-    une entree `is_active=false` de meme id le retire de la liste, pour tous les comptes.
+    une entree `is_active=false` de meme id le retire de la liste, pour tous les comptes. Un
+    `base_model_id` reste actif : sans lui, le modele derive est introuvable.
     """
+    bases = {m["base_model_id"] for m in models if m.get("base_model_id")}
+    for base in bases:  # reactive un modele de base desactive par un `make configure` passe
+        if api.get(f"/api/v1/models/model?id={quote(base, safe='')}"):
+            upsert_model(api, {"id": base, "is_active": True})
+    available = [m["id"] for m in (api.get("/api/models") or {}).get("data", [])]
+    for base in bases - set(available):
+        print(f"  ! base_model_id {base} absent d'Open WebUI ; modeles disponibles : {available}")
     for model in models:
         grants = {"access_grants": PUBLIC_READ} if model.get("public") else {}
         upsert_model(api, {k: v for k, v in model.items() if k != "public"} | grants)
@@ -32,7 +40,7 @@ def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False)
         print(f"  model {model['id']} (tools: {tools} ; skills: {skills})")
     if not only_declared:
         return
-    declared = {m["id"] for m in models}
+    declared = {m["id"] for m in models} | bases
     # /api/models ne liste que les modeles actifs : un modele deja desactive n'y est plus.
     for model in (api.get("/api/models") or {}).get("data", []):
         if model["id"] in declared or model.get("owned_by") == "arena":

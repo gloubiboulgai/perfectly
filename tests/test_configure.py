@@ -58,6 +58,24 @@ class OnlyDeclaredModelsTests(unittest.TestCase):
         self.assertEqual(body, {"id": "mon-assistant", "base_model_id": "x", "is_active": False})
         self.assertNotIn("arena-model", posts)
 
+    def test_base_model_is_reactivated_and_kept_active(self) -> None:
+        derived = {"id": "vivia", "base_model_id": "gw.m", "name": "Vivia"}
+        api = FakeOpenWebUI(
+            [{"id": "gw.m", "owned_by": "openai"}],
+            {"gw.m": {"id": "gw.m", "is_active": False}},  # desactive par un configure passe
+        )
+        configure.sync_models(cast(OpenWebUI, api), [derived], only_declared=True)
+        self.assertEqual(api.posts[0][1], {"id": "gw.m", "is_active": True})
+        self.assertNotIn({"id": "gw.m", "is_active": False}, [b for _, b in api.posts])
+
+    def test_unknown_base_model_is_reported(self) -> None:
+        api = FakeOpenWebUI([{"id": "gw.vrai", "owned_by": "openai"}], {})
+        derived = {"id": "vivia", "base_model_id": "gw.faux", "name": "Vivia"}
+        with mock.patch("builtins.print") as out:
+            configure.sync_models(cast(OpenWebUI, api), [derived])
+        self.assertIn("gw.faux absent", str(out.call_args_list))
+        self.assertIn("gw.vrai", str(out.call_args_list))
+
     def test_nothing_is_disabled_without_the_option(self) -> None:
         self.assertEqual(list(self.run_sync(False)), ["qwen3:8b"])
 

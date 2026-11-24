@@ -133,9 +133,13 @@ def test_glob_alias_and_interval_precision_are_parsed() -> None:
     }
 
 
-def test_framework_prefixes_are_dropped() -> None:
+@pytest.mark.parametrize(
+    "table",
+    ["S.C0$A", '"S"."C0$A"', "s.cx$a", "#S#.C0$A", "#S.C0$A#", "S.#C0$A#", "#S#.#CX$A#"],
+)
+def test_framework_prefixes_are_dropped(table: str) -> None:
     schema = {"S": {"A": {"X": "V"}, "T": {"P": "V"}}}
-    sql = "INSERT INTO S.C0$T (P) SELECT a.X || 'C0$' FROM S.CX$A a"
+    sql = f"INSERT INTO S.C0$T (P) SELECT a.X || 'C0$' FROM {table} a"
     edges = lineage(sql, columns=True, schema=schema)
     assert [(e["source"], e["target"]) for e in edges] == [("S.A.X", "S.T.P")]
 

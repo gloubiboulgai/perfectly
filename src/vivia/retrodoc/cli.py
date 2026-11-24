@@ -58,12 +58,18 @@ def main() -> None:
     args = parser.parse_args()
 
     fw = collect.framework()
+    print(f"V_M_TRAC_DATA : {len(fw['trac'])} dependances ; {len(fw['tables'])} tables *TRG")
     if args.step == "select":
-        save(STORE / "selection.json", collect.strategic(fw, args.n))
+        selection = collect.strategic(fw, args.n)
+        save(STORE / "selection.json", selection)
+        print(f"{len(selection)} tables SDA/SDE dans {STORE / 'selection.json'}")
         return
 
     glossary = load(STORE / "glossaire.json", {})
     tables = [t.upper() for t in args.tables] or list(load(STORE / "selection.json", {}))
+    if not tables:
+        raise SystemExit("Aucune table : lancer `vivia-retrodoc select`, ou donner SCHEMA.TABLE.")
+    print(f"{len(tables)} tables a documenter (le LLM peut prendre plusieurs minutes par table)")
 
     def run(table: str) -> str:
         try:

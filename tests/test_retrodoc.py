@@ -101,3 +101,18 @@ class RetrodocTests(unittest.TestCase):
             self.assertEqual(doc["colonnes"]["CD_SEG"]["origine"], ["SDATRG.TIERS.CD_SEG"])
             self.assertEqual(doc["colonnes"]["CD_SEG"]["cardinalite"], 4)
             self.assertNotIn("description", doc["colonnes"]["ID_TIERS"])
+
+
+class CliTests(unittest.TestCase):
+    def test_run_without_selection_says_what_to_do(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        fw = {"trac": [], "tables": {}, "frequence": {}}
+        with (
+            mock.patch.object(cli, "STORE", Path(folder.name)),
+            mock.patch.object(collect, "framework", return_value=fw),
+            mock.patch("sys.argv", ["vivia-retrodoc", "run"]),
+            self.assertRaises(SystemExit) as stop,
+        ):
+            cli.main()
+        self.assertIn("vivia-retrodoc select", str(stop.exception))

@@ -23,7 +23,7 @@ from typing import Never
 from sqlglot import exp
 from sqlglot.schema import ensure_schema
 
-from vivia.lineage import lineage, mask_templates, prepare
+from vivia.lineage import lineage, mask_templates, prepare, strip_noise
 from vivia.oracle import client, framework
 
 OUT = Path("artifacts/lineage_coverage")
@@ -117,7 +117,7 @@ def init(columns: dict, trac: dict[str, set[str]]) -> None:
 def target_of(cible: str | None) -> str:
     """SCHEMA.TABLE de la cible : tel quel si qualifie, sinon l'unique schema qui la porte
     (de preference *TRG). Vide si l'operation n'a pas de table cible."""
-    name = (cible or "").strip().upper()
+    name = strip_noise((cible or "").strip().upper())
     if not name or "." in name:
         return name
     owners = _state["owners"].get(name, [])
@@ -127,7 +127,7 @@ def target_of(cible: str | None) -> str:
 
 def trac_name(table: str) -> str:
     """Nom TRAC_DATA d'une table lue : sans schema, ni prefixe V_ de vue, ni suffixe $..."""
-    bare = table.rsplit(".", 1)[-1].upper()
+    bare = strip_noise(table.rsplit(".", 1)[-1].upper())
     return re.sub(r"\$.*", "", bare.removeprefix("V_"))
 
 

@@ -124,6 +124,7 @@ class AnalyzeTests(unittest.TestCase):
         self.assertEqual(cov.target_of("t"), "SDETRG.T")
         self.assertEqual(cov.target_of("SDETRG.T"), "SDETRG.T")
         self.assertEqual(cov.target_of("INCONNUE"), "INCONNUE")
+        self.assertEqual(cov.target_of("C0$T"), "SDETRG.T")  # prefixe du framework retire
 
     @unittest.skipUnless(hasattr(signal, "setitimer"), "Unix seulement")
     def test_time_limit_interrupts_a_long_analysis(self) -> None:

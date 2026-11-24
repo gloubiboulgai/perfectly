@@ -24,9 +24,11 @@ _TPL_TABLE = re.compile(r"#([\w$]+(?:\.[\w$]+)+)#")  # #SCHEMA.TABLE# : une tabl
 _MASK = re.compile(r"TPL#([\w$]+)#")
 _WRITES = exp.Insert | exp.Merge | exp.Update | exp.Create
 # Chaines et commentaires (laisses tels quels), marqueur de jointure externe `(+)`, precision
-# d'un type intervalle (`INTERVAL DAY(9) TO SECOND(9)`, que sqlglot refuse).
+# d'un type intervalle (`INTERVAL DAY(9) TO SECOND(9)`, que sqlglot refuse), prefixe `C0$`/`CX$`
+# d'une table de travail du framework (`C0$F_T` est la table `F_T` du dictionnaire).
 _NOISE = re.compile(
-    r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/|\(\s*\+\s*\)|\b(YEAR|DAY|SECOND)\s*\(\s*\d+\s*\)",
+    r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/|\(\s*\+\s*\)|\b(YEAR|DAY|SECOND)\s*\(\s*\d+\s*\)"
+    r"|(?<![\w$#])C[0X]\$(?=\w)",
     re.S | re.I,
 )
 # `GLOB` est un operateur SQLite pour sqlglot ; en Oracle c'est un nom comme un autre (alias).
@@ -57,13 +59,13 @@ def resolve_known_templates(sql: str, schema: Schema) -> str:
 
 
 def prepare(sql: str, schema: Schema) -> str:
-    """SQL pret a parser : gabarits masques ou resolus, `(+)` et precisions retires."""
+    """SQL pret a parser : gabarits masques ou resolus, bruit retire (`strip_noise`)."""
     return strip_noise(resolve_known_templates(mask_templates(sql), schema))
 
 
 def strip_noise(sql: str) -> str:
-    """Retire les `(+)` de jointure externe et la precision des types intervalle : ils ne changent
-    pas quelle colonne alimente laquelle, et sqlglot les signale ou les refuse."""
+    """Retire les `(+)` de jointure externe, la precision des types intervalle et les prefixes
+    `C0$`/`CX$` : ils ne changent pas quelle colonne alimente laquelle, et genent sqlglot."""
     return _NOISE.sub(lambda m: m[0] if m[0][0] in "'-/" else m[1] or "", sql)
 
 

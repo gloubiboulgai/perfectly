@@ -47,6 +47,18 @@ class AnalyzeTests(unittest.TestCase):
         sql = "INSERT INTO T (A) SELECT f.ID FROM SDEINT.V_P_FLUX$CV f"
         self.assertEqual(cov.analyze(op(sql))["hors_trac"], ["P_FLUX"])
 
+    def test_statement_kind_skips_comments_and_parentheses(self) -> None:
+        cases = {
+            "-- charge\n/* x */ INSERT INTO t SELECT 1 FROM dual": "insert",
+            "(SELECT a FROM t)": "select",
+            "  with w as (select 1 from dual) select * from w": "select",
+            "-- etape 1\nBEGIN NULL; END;": "plsql",
+            "ALTER SESSION SET x = 1": "alter",
+            "-- rien": "vide",
+        }
+        for sql, kind in cases.items():
+            self.assertEqual(cov.statement_kind(sql), kind, sql)
+
     def test_unsupported_sql_and_errors_become_a_status(self) -> None:
         self.assertEqual(cov.analyze(op("BEGIN NULL; END;"))["statut"], "non_analysable:plsql")
         self.assertEqual(

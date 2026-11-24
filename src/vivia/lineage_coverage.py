@@ -148,19 +148,10 @@ def odd_templates(sql: str) -> list[str]:
 
 
 # Premier mot significatif du SQL : dit le type d'instruction sans rien parser.
-STATEMENTS = {
-    "select": re.compile(r"^\s*(WITH|SELECT)\b", re.I),
-    "insert": re.compile(r"^\s*INSERT\b", re.I),
-    "merge": re.compile(r"^\s*MERGE\b", re.I),
-    "update": re.compile(r"^\s*UPDATE\b", re.I),
-    "delete": re.compile(r"^\s*DELETE\b", re.I),
-    "create": re.compile(r"^\s*CREATE\b", re.I),
-    "truncate": re.compile(r"^\s*TRUNCATE\b", re.I),
-}
-
-
 def statement_kind(sql: str) -> str:
-    return next((k for k, rx in STATEMENTS.items() if rx.search(sql)), "autre")
+    """`plsql`... si non analysable, sinon le premier mot du code (hors commentaires et `(`)."""
+    word = re.match(r"[\s(]*(\w*)", _NOT_CODE.sub(" ", sql))[1].lower()  # type: ignore[index]
+    return unsupported_kind(sql) or {"with": "select", "": "vide"}.get(word, word)
 
 
 def preflight(ops: list[tuple], columns: dict) -> str:

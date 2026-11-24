@@ -2,8 +2,12 @@
 decouverts par `vivia.oracle.framework.union`.
 """
 
-# Qui lit quoi : une ligne par (flux, table cible, table source).
-TRAC = ("V_M_TRAC_DATA", "chaine, flux, table_cible, table_source")
+# Qui lit quoi : une ligne par (flux, table cible, table source), versions en cours seulement.
+TRAC = ("V_M_TRAC_DATA", "chain_name, flow_name, target_name, source_name, validity_end_date")
+TRAC_CURRENT = (
+    "SELECT chain_name, flow_name, target_name, source_name FROM ({source}) "
+    "WHERE validity_end_date > SYSDATE"
+)
 
 # Frequence de chargement par flux.
 FLOWS = ("V_M_FLOWDATA", "chain_name, flow_name, load_frequency")
@@ -13,7 +17,8 @@ OPS = (
     "chain_name, flow_name, operation_nr, target_table, operation, validity_end_date",
 )
 
-# Toutes les operations des flux qui ecrivent dans :t (tables intermediaires comprises).
+# Toutes les operations des flux qui ecrivent dans :t, nom sans schema (tables intermediaires
+# comprises).
 OPERATIONS = """
     WITH ops AS (SELECT * FROM ({source}) WHERE validity_end_date > SYSDATE)
     SELECT chain_name, flow_name, operation_nr, target_table, operation FROM ops
@@ -21,11 +26,10 @@ OPERATIONS = """
     ORDER BY chain_name, flow_name, operation_nr
 """
 
-# Vue -> table(s) qu'elle lit : les flux lisent SDEINT.V_X, ecrit dans SDETRG.X.
-VIEW_TABLES = (
-    "SELECT owner || '.' || name, referenced_owner || '.' || referenced_name "
-    "FROM all_dependencies WHERE type = 'VIEW' AND referenced_type = 'TABLE' "
-    "AND owner LIKE '%INT'"
+# Le framework nomme les tables sans schema : nom -> SCHEMA.TABLE (zones SDA, SDE, DMD).
+TABLES = (
+    "SELECT table_name, owner || '.' || table_name FROM all_tables "
+    "WHERE REGEXP_LIKE(owner, '^(SDA|SDE|DMD)TRG$') ORDER BY owner"
 )
 
 PK = """

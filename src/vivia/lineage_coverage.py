@@ -28,6 +28,7 @@ from sqlglot.schema import ensure_schema
 from vivia.lineage import default_table, lineage, mask_templates, prepare, strip_noise
 from vivia.lineage.graph import GRAPH, VIEW, Edge
 from vivia.oracle import client, framework
+from vivia.oracle.framework import trac_name
 
 OUT = Path("artifacts/lineage_coverage")
 ALL = 10_000_000
@@ -140,12 +141,6 @@ def qualify_node(node: str) -> str:
         return node
     table = target_of(path[-1]) if path else ""
     return f"{table}.{column}" if "." in table else node
-
-
-def trac_name(table: str) -> str:
-    """Nom TRAC_DATA d'une table lue : sans schema, ni prefixe V_ de vue, ni suffixe $..."""
-    bare = strip_noise(table.rsplit(".", 1)[-1].upper())
-    return re.sub(r"\$.*", "", bare.removeprefix("V_"))
 
 
 def short_error(err: Exception) -> str:

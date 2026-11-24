@@ -4,7 +4,7 @@ import re
 from collections import Counter
 
 from vivia.oracle.client import fetch
-from vivia.oracle.framework import union
+from vivia.oracle.framework import trac_name, union
 from vivia.oracle.profile import profile_of_the_day
 from vivia.retrodoc import sql
 
@@ -13,21 +13,23 @@ DOC_ZONES = ("SDA", "SDE")
 
 
 def framework() -> dict:
-    """TRAC_DATA (sources ramenees de la vue a la table) et frequence par flux, charges une fois."""
-    _, views = fetch(sql.VIEW_TABLES, max_rows=ALL)
-    table_of = dict(views)
-    _, trac = fetch(union(*sql.TRAC), max_rows=ALL)
+    """TRAC_DATA (noms du framework, sans schema), tables connues et frequence par flux,
+    charges une fois."""
+    _, tables = fetch(sql.TABLES, max_rows=ALL)
+    _, trac = fetch(sql.TRAC_CURRENT.format(source=union(*sql.TRAC)), max_rows=ALL)
     _, flows = fetch(union(*sql.FLOWS), max_rows=ALL)
     return {
-        "trac": [(ch, fl, cible, table_of.get(src, src)) for ch, fl, cible, src in trac],
+        "tables": dict(reversed(tables)),  # en cas de doublon, le premier schema (tri par owner)
+        "trac": [(ch, fl, trac_name(cible), trac_name(src)) for ch, fl, cible, src in trac],
         "frequence": {(ch, fl): freq for ch, fl, freq in flows},
     }
 
 
 def strategic(fw: dict, n: int) -> dict[str, int]:
-    """Les `n` tables SDA/SDE lues par le plus de flux : {table: nb de flux}."""
-    reads = {(src, ch, fl) for ch, fl, _, src in fw["trac"] if src[:3] in DOC_ZONES}
-    return dict(Counter(src for src, _, _ in reads).most_common(n))
+    """Les `n` tables SDA/SDE lues par le plus de flux : {SCHEMA.TABLE: nb de flux}."""
+    reads = {(fw["tables"].get(src, ""), ch, fl) for ch, fl, _, src in fw["trac"]}
+    counts = Counter(table for table, _, _ in reads if table[:3] in DOC_ZONES)
+    return dict(counts.most_common(n))
 
 
 def facts(table: str, fw: dict, glossary: dict[str, str]) -> dict:
@@ -36,10 +38,11 @@ def facts(table: str, fw: dict, glossary: dict[str, str]) -> dict:
     cols = columns(table)
     _, pk = fetch(sql.PK, {"owner": owner, "name": name})
     _, comment = fetch(sql.TABLE_COMMENT, {"owner": owner, "name": name})
-    _, ops = fetch(sql.OPERATIONS.format(source=union(*sql.OPS)), {"t": table}, max_rows=ALL)
+    _, ops = fetch(sql.OPERATIONS.format(source=union(*sql.OPS)), {"t": name}, max_rows=ALL)
     sample, profiled = profile(table, cols)
-    producers = sorted({(ch, fl) for ch, fl, _, cible, _ in ops if cible == table})
-    sources = sorted({src for _, _, cible, src in fw["trac"] if cible == table})
+    producers = sorted({(ch, fl) for ch, fl, _, cible, _ in ops if trac_name(cible) == name})
+    read = {src for _, _, cible, src in fw["trac"] if cible == name}
+    sources = sorted(fw["tables"][src] for src in read if src in fw["tables"])
     words = set(re.findall(r"[A-Z0-9]+", " ".join([table, *cols, *(op[4] or "" for op in ops)])))
     return {
         "table": table,
@@ -52,7 +55,7 @@ def facts(table: str, fw: dict, glossary: dict[str, str]) -> dict:
             {"flux": f"{ch}.{fl}", "frequence": fw["frequence"].get((ch, fl))}
             for ch, fl in producers
         ],
-        "consommateurs": sorted({f"{ch}.{fl}" for ch, fl, _, src in fw["trac"] if src == table}),
+        "consommateurs": sorted({f"{ch}.{fl}" for ch, fl, _, src in fw["trac"] if src == name}),
         "sources": {s: [describe(c, t, m) for c, (t, m) in columns(s).items()] for s in sources},
         "operations": [
             {"flux": f"{ch}.{fl}", "ordre": ordre, "table_cible": cible, "sql": text}

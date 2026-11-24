@@ -1,7 +1,9 @@
 """Vues du framework ETL : schemas decouverts dans le dictionnaire, colonnes verifiees."""
 
+import re
 from functools import cache
 
+from vivia.lineage import strip_noise
 from vivia.oracle import client
 
 VIEW_OWNERS = "SELECT owner FROM all_views WHERE view_name = :name ORDER BY owner"
@@ -53,6 +55,13 @@ def union(view: str, columns: str) -> str:
                 f"Colonnes reelles : {', '.join(available)}."
             )
     return " UNION ALL ".join(f"SELECT {columns} FROM {s}.{view}" for s in schemas(view))
+
+
+def trac_name(table: str) -> str:
+    """Nom d'une table tel que l'ecrit le framework (V_M_TRAC_DATA, TARGET_TABLE) : sans schema,
+    ni prefixe `C0$`/`CX$` ou `V_` de vue, ni suffixe `$...`."""
+    bare = strip_noise(table.rsplit(".", 1)[-1].upper())
+    return re.sub(r"\$.*", "", bare.removeprefix("V_"))
 
 
 def operations() -> str:

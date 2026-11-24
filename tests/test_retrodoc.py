@@ -8,13 +8,18 @@ from unittest import mock
 from vivia.retrodoc import cli, collect, llm, sql
 from vivia.retrodoc.doc import Colonne, Redaction
 
-OPS = [("SDE_LOAD", "P_TIERS", 1, "SDETRG.P_TIERS", "SELECT ID_TIERS, CD_SEG FROM SDAINT.V_TIERS")]
+OPS = [("SDE_LOAD", "P_TIERS", 1, "P_TIERS", "SELECT ID_TIERS, CD_SEG FROM SDAINT.V_TIERS")]
 ANSWERS = {
-    sql.VIEW_TABLES: [("SDAINT.V_TIERS", "SDATRG.TIERS")],
-    "V_M_TRAC_DATA": [
-        ("SDE_LOAD", "P_TIERS", "SDETRG.P_TIERS", "SDAINT.V_TIERS"),
-        ("DMD_LOAD", "D_TIERS", "DMDTRG.D_TIERS", "SDETRG.P_TIERS"),
-        ("DMD_LOAD", "F_OPE", "DMDTRG.F_OPE", "SDETRG.P_TIERS"),
+    sql.TABLES: [
+        ("TIERS", "SDATRG.TIERS"),
+        ("P_TIERS", "SDETRG.P_TIERS"),
+        ("D_TIERS", "DMDTRG.D_TIERS"),
+    ],
+    # Le framework nomme les tables sans schema ; une vue V_X$C designe la table X.
+    sql.TRAC_CURRENT.format(source="V_M_TRAC_DATA"): [
+        ("SDE_LOAD", "P_TIERS", "P_TIERS", "V_TIERS$C"),
+        ("DMD_LOAD", "D_TIERS", "D_TIERS", "P_TIERS"),
+        ("DMD_LOAD", "F_OPE", "F_OPE", "P_TIERS"),
     ],
     "V_M_FLOWDATA": [("SDE_LOAD", "P_TIERS", "DAILY")],
     sql.PK: [("ID_TIERS",)],

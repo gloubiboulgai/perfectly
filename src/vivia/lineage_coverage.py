@@ -147,7 +147,6 @@ def odd_templates(sql: str) -> list[str]:
     return sorted({m[0].lower() for m in found})[:5]
 
 
-# Premier mot significatif du SQL : dit le type d'instruction sans rien parser.
 def statement_kind(sql: str) -> str:
     """`plsql`... si non analysable, sinon le premier mot du code (hors commentaires et `(`)."""
     word = re.match(r"[\s(]*(\w*)", _NOT_CODE.sub(" ", sql))[1].lower()  # type: ignore[index]

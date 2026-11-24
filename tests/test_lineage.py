@@ -189,6 +189,28 @@ def test_a_column_sqlglot_cannot_follow_does_not_lose_the_others() -> None:
     assert {(e["source"], e["target"]) for e in edges} == {("S.A.X", "T.Q"), ("S.B.X", "T.Q")}
 
 
+def test_a_bare_select_is_matched_to_its_target_by_alias_not_by_position() -> None:
+    cols = {"MT_F": "N", "MT_BLCG": "N", "MT_PJ": "N"}
+    schema = {"S": {"T": cols, "SRC": {"A": "N", "B": "N", "C": "N"}}}
+    sql = "SELECT s.A AS MT_BLCG, s.B AS MT_PJ, s.C AS MT_F FROM S.SRC s"
+    edges = lineage(sql, columns=True, schema=schema, target="S.T")
+    assert {(e["source"], e["target"]) for e in edges} == {
+        ("S.SRC.A", "S.T.MT_BLCG"),
+        ("S.SRC.B", "S.T.MT_PJ"),
+        ("S.SRC.C", "S.T.MT_F"),
+    }
+    # INSERT sans liste : Oracle range par position, quels que soient les alias.
+    edges = lineage("INSERT INTO S.T " + sql, columns=True, schema=schema)
+    assert ("S.SRC.A", "S.T.MT_F") in {(e["source"], e["target"]) for e in edges}
+
+
+def test_columns_after_an_unexpanded_star_are_not_matched_by_position() -> None:
+    schema = {"S": {"T": {"X": "N", "Y": "N"}, "SRC": {"A": "N"}}}
+    sql = "INSERT INTO S.T SELECT u.*, s.A FROM S.SRC s, X.INCONNUE u"
+    targets = {e["target"] for e in lineage(sql, columns=True, schema=schema)}
+    assert "S.T.Y" not in targets  # s.A n'alimente pas forcement Y : le `*` peut tout couvrir
+
+
 def test_join_mark_inside_a_select_expression_does_not_warn(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

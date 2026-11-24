@@ -178,13 +178,21 @@ def lineage(
             identify=False,
         )
         # Sans liste de colonnes, Oracle range le i-eme SELECT dans la i-eme colonne de la table.
+        # Exception : un SELECT seul ou une vue (`Create`) dont chaque alias nomme une colonne de
+        # la cible est range par nom (l'outil ETL n'impose pas l'ordre de la table).
         into = stmt.this.find(exp.Table)
-        cols = cols or (mapping.column_names(into) if into else None) or query.named_selects
+        names = mapping.column_names(into) if into else []
+        selected = [sel.alias_or_name.upper() for sel in query.selects]
+        if not cols and isinstance(stmt, exp.Create) and set(selected) <= set(names):
+            cols = selected
+        cols = cols or names or query.named_selects
         keys = []  # alias positionnels (doublons, expressions sans nom), sauf `*` non resolu
         for i, sel in enumerate(query.selects):
-            keys.append("*" if isinstance(sel, exp.Star) else f"C{i}")
+            keys.append("*" if sel.is_star else f"C{i}")
             if keys[-1] != "*":
                 sel.replace(exp.alias_(sel.unalias(), keys[-1]))
+        if "*" in keys:  # un `*` non developpe couvre un nombre inconnu de colonnes : la suite
+            keys = keys[: keys.index("*") + 1]  # ne se range plus par position
         nodes = _nodes(query, mapping, keys)
         for key, col in zip(keys, cols, strict=False):
             dst = f"{out}.{_unmask(col)}"

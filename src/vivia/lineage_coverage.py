@@ -1,12 +1,14 @@
 """Couverture du lignage colonne sur toutes les operations ELT (lecture seule).
 
-Pour chaque operation de V_M_OPERATION : analyse avec le dictionnaire ALL_TAB_COLUMNS (qui
-developpe les `*`), temps, colonnes cibles rattachees a une source, tables hors dictionnaire,
-ecart avec V_M_TRAC_DATA. Une ligne JSON par operation dans artifacts/lineage_coverage/, puis
-un resume : de quoi decider si le lignage colonne est assez fiable pour construire le graphe.
+Pour chaque operation de V_M_OPERATION et chaque vue des schemas zone + type : analyse avec le
+dictionnaire ALL_TAB_COLUMNS (qui developpe les `*`), temps, colonnes cibles rattachees a une
+source, tables hors dictionnaire, ecart avec V_M_TRAC_DATA. Une ligne JSON par operation dans
+artifacts/lineage_coverage/, puis un resume. Un run complet ecrit aussi le graphe colonne
+(`vivia.lineage.graph.GRAPH`) lu par les outils trace_column et find_impacts.
 """
 
 import argparse
+import csv
 import json
 import re
 import signal
@@ -24,6 +26,7 @@ from sqlglot import exp
 from sqlglot.schema import ensure_schema
 
 from vivia.lineage import lineage, mask_templates, prepare, strip_noise
+from vivia.lineage.graph import GRAPH, VIEW, Edge
 from vivia.oracle import client, framework
 
 OUT = Path("artifacts/lineage_coverage")
@@ -43,6 +46,11 @@ DICTIONARY_COLUMNS = (
     "SELECT owner, table_name, column_name, data_type FROM all_tab_columns "
     "WHERE REGEXP_LIKE(owner, '^(SDA|SDE|DMD)(STG|TRG|INT)$') "
     "ORDER BY owner, table_name, column_id"
+)
+# Vues : leur texte est lu comme une operation `CREATE VIEW <vue> AS <texte>` (TEXT est un LONG).
+VIEWS = (
+    "SELECT owner, view_name, text FROM all_views "
+    "WHERE REGEXP_LIKE(owner, '^(SDA|SDE|DMD)(STG|TRG|INT)$') AND {where}"
 )
 # Toutes les sources declarees, par cible.
 TRAC_DATA_ALL = (
@@ -123,6 +131,16 @@ def target_of(cible: str | None) -> str:
     owners = _state["owners"].get(name, [])
     owners = [o for o in owners if o.endswith("TRG")] or owners
     return f"{owners[0]}.{name}" if len(owners) == 1 else name
+
+
+def qualify_node(node: str) -> str:
+    """`T.COL` ou `#SCH#.T.COL` -> `SCHEMA.T.COL` quand le dictionnaire connait la table : un meme
+    noeud porte le meme nom dans toutes les operations, et le graphe se raccorde."""
+    *path, column = node.split(".")
+    if len(path) == 2 and path[0] in _state["owners"].get(path[1], ()):
+        return node
+    table = target_of(path[-1]) if path else ""
+    return f"{table}.{column}" if "." in table else node
 
 
 def trac_name(table: str) -> str:
@@ -221,7 +239,7 @@ def analyze(op: tuple) -> dict:
 
 def _analyze(op: tuple) -> dict:
     cible, sql = op[4], op[5] or ""
-    out = {"op": op_id(op), "cible": cible, "lignes": sql.count("\n") + 1}
+    out = {"op": op_id(op), "cible": cible, "lignes": sql.count("\n") + 1, "aretes": []}
     if kind := unsupported_kind(sql):
         return out | {"statut": f"non_analysable:{kind}"}
     out["templates"] = odd_templates(sql)
@@ -260,7 +278,9 @@ def _analyze(op: tuple) -> dict:
     )
     declared = _state["trac"].get(trac_name(cible), set()) if cible else set()
     used = {trac_name(t) for t in tables if not t.split(".")[0].endswith("STG")}
+    aretes = {(qualify_node(e["source"]), qualify_node(e["target"])): None for e in edges}
     return out | {
+        "aretes": [list(a) for a in aretes],
         "statut": "ok" if edges else ("vide" if target else "sans_cible"),
         "secondes": _since(start),
         "colonnes": len(wanted),
@@ -306,6 +326,17 @@ def summarize(rows: list[dict]) -> str:
                   f"p95 {p95} s, max {times[-1]} s"]  # fmt: skip
     slow = sorted((r for r in rows if "secondes" in r), key=lambda r: -r["secondes"])[:5]
     lines += [f"  {r['secondes']:>7} s  {r['lignes']:>5} lignes  {r['op']}" for r in slow]
+
+    # Le graphe se raccorde-t-il ? Une table lue que rien n'ecrit est une source primaire (STG
+    # chargee de l'exterieur) ou une chaine coupee (PL/SQL, echec, hors perimetre).
+    links = [a for r in rows for a in r.get("aretes", ())]
+    written = {t.rsplit(".", 1)[0] for _, t in links}
+    read = Counter(s.rsplit(".", 1)[0] for s, _ in links)
+    lines += ["", f"Graphe : {len(links)} liens colonne ; tables lues alimentees par une "
+              f"operation ou une vue : {len(read.keys() & written)}/{len(read)}"]  # fmt: skip
+    cut = [(t, n) for t, n in read.most_common() if t not in written and "STG." not in t + "."]
+    lines.append("  tables hors STG lues mais jamais ecrites (sources ou chaines coupees) :")
+    lines += [f"  {n:6} x {t}" for t, n in cut[:10]] or ["  aucune"]
 
     failed = [r for r in rows if r["statut"] == "erreur"]
     errors = Counter(r["message"] for r in failed)
@@ -360,6 +391,24 @@ def dump_failures(rows: list[dict], ops: list[tuple]) -> int:
     return len(modes)
 
 
+def write_graph(rows: list[dict], ops: list[tuple]) -> int:
+    """Ecrit le graphe colonne de toutes les operations (fichier remplace d'un coup : le MCP
+    peut le lire pendant l'ecriture)."""
+    by_id = {op_id(op): op for op in ops}
+    tmp = GRAPH.with_suffix(".tmp")
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    count = 0
+    with tmp.open("w", newline="") as f:
+        out = csv.writer(f)
+        out.writerow(Edge._fields)
+        for row in rows:
+            if op := by_id.get(row["op"]):
+                out.writerows([*a, op[0], op[1], op[2]] for a in row.get("aretes", ()))
+                count += len(row.get("aretes", ()))
+    tmp.replace(GRAPH)
+    return count
+
+
 def write_sample(ops: list[tuple], rows: list[dict], trac: dict[str, set[str]]) -> int:
     """Pour `n` operations analysees sans erreur : les aretes colonne calculees en face des
     sources declarees dans TRAC_DATA. Sert a verifier que le lignage est JUSTE, pas seulement
@@ -404,6 +453,12 @@ def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict, dict]
     _, rows = client.fetch(DICTIONARY_COLUMNS, max_rows=ALL, max_seconds=LOAD_SECONDS)
     for owner, table, column, data_type in rows:
         columns.setdefault(owner, {}).setdefault(table, {})[column] = data_type
+    names = ", ".join(":" + n for n in params)
+    where = f"view_name IN ({names})" if cibles else "1 = 1"
+    _, views = client.fetch(
+        VIEWS.format(where=where), params, max_rows=limit or ALL, max_seconds=LOAD_SECONDS
+    )
+    ops += [(VIEW, f"{o}.{v}", 0, None, f"{o}.{v}", text) for o, v, text in views]
     sql = TRAC_DATA_ALL.format(
         source=framework.union(framework.TRAC_DATA, "source_name, target_name, validity_end_date")
     )
@@ -437,9 +492,8 @@ def main() -> None:
         if args.resume and report.exists()
         else []
     )
-    rows = [
-        r for r in kept if r["statut"] != "erreur"
-    ]  # les erreurs sont refaites : le code change
+    # Les erreurs sont refaites (le code change), et les lignes d'avant le graphe (sans `aretes`).
+    rows = [r for r in kept if r["statut"] != "erreur" and "aretes" in r]
     done = {r["op"] for r in rows}
     jobs = [op for op in ops if op_id(op) not in done]
     print(f"{len(jobs)} a analyser, {len(done)} deja faites", file=sys.stderr)
@@ -457,6 +511,8 @@ def main() -> None:
     modes = dump_failures(rows, ops)
     init(columns, trac)  # meme etat que les process, pour l'echantillon ci-dessous
     sampled = write_sample(ops, rows, trac)
+    if not args.cibles and not args.n:  # un run partiel n'ecrase pas le graphe complet
+        summary += f"\n\nGraphe : {write_graph(rows, ops)} liens dans {GRAPH}."
     summary += (
         f"\n\n{modes} mode(s) d'echec distinct(s) dans {OUT / 'failures'} (un .sql chacun)."
         f"\n{sampled} operation(s) a relire dans {OUT / 'sample'}."

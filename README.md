@@ -72,12 +72,12 @@ recoit que la question posee.
 
 ## Tools MCP
 
-11 outils, tous en lecture seule, qui renvoient du texte :
+13 outils, tous en lecture seule, qui renvoient du texte :
 
 - `src/vivia/tools/explore/` : `describe_table`, `search_objects`, `run_select`, `check_grain`,
   `list_distinct_values`, `get_dependencies`, `lookup_glossary`, `get_operation`,
   `search_operations`, `list_operations` ;
-- `src/vivia/tools/lineage/` : `get_lineage`.
+- `src/vivia/tools/lineage/` : `get_lineage`, `trace_column`, `find_impacts`.
 
 Un outil = un fichier `src/vivia/tools/<categorie>/<verbe_objet>.py` dont la fonction du meme
 nom est decoree par `@tool` (`vivia/tools/__init__.py`). Le fichier porte ses trois sections :
@@ -292,6 +292,13 @@ et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
   remplacer un bout de requete (`#WHERE_CLAUSE#`).
 - **Agent** : le tool MCP `get_lineage(sql, columns, target)` renvoie le bloc Mermaid (affiche par
   Open WebUI) puis la liste des aretes, lisible par le modele.
+- **Graphe colonne** : `trace_column(column)` remonte aux origines d'une colonne,
+  `find_impacts(column)` descend vers tout ce qu'elle alimente, a travers toutes les operations et
+  les vues. Chaque saut nomme son operation (`get_operation` en montre le SQL). Ils lisent
+  `artifacts/lineage/edges.csv` (code partage : `vivia/lineage/graph.py`), ecrit par un run
+  complet de `vivia-lineage-coverage` et monte en lecture seule dans le conteneur `mcp` ; un
+  nouveau fichier est relu sans redemarrage. Sans ce fichier, les deux outils disent de le
+  produire.
 - **Markdown** : `--md` ecrit un bloc ` ```mermaid ` (flowchart gauche-droite, une boite par table en
   mode colonne), rendu nativement par Open WebUI, GitHub ou VS Code, sans rien charger du web.
 
@@ -319,14 +326,20 @@ uv run vivia-retrodoc run -j 2            # documente la selection (ou : run SDE
 ### Couverture du lignage colonne
 
 `uv run vivia-lineage-coverage` (lecture seule) analyse **toutes** les operations de
-`V_M_OPERATION` avec le dictionnaire `ALL_TAB_COLUMNS` (qui developpe les `*` et nomme les
+`V_M_OPERATION` et **toutes les vues** des schemas zone + type (`ALL_VIEWS.TEXT`, lu comme
+`CREATE VIEW <vue> AS ...`) avec le dictionnaire `ALL_TAB_COLUMNS` (qui developpe les `*` et nomme les
 colonnes d'un `INSERT` sans liste), puis resume : operations analysees, en erreur, en timeout ou
 non analysables (PL/SQL, `INSERT ALL`, `WITH FUNCTION`) ; part des colonnes cibles avec une
 source, derriere un `*` non developpe, ou sans source (constante, `COUNT(*)` ou echec) ; temps
-par operation ; tables lues absentes du dictionnaire ; sources lues absentes de `V_M_TRAC_DATA`.
+par operation ; raccordement du graphe (tables lues qu'une operation ou une vue alimente, et
+les plus lues que rien n'ecrit : sources primaires ou chaines coupees) ; tables lues absentes du
+dictionnaire ; sources lues absentes de `V_M_TRAC_DATA`. Un run complet (sans cible ni `-n`)
+ecrit le graphe colonne `artifacts/lineage/edges.csv` (`source,target,chain,flow,operation_nr`,
+noms qualifies `SCHEMA.TABLE.COLONNE` par le dictionnaire) lu par `trace_column` et
+`find_impacts`.
 Une ligne JSON par operation dans `artifacts/lineage_coverage/report.jsonl`, ecrite au fil de
 l'eau : `--resume` reprend apres un arret : il saute les operations reussies et refait celles en erreur
-(utile apres une correction du parseur). Une operation
+(utile apres une correction du parseur) ou ecrites avant le graphe. Une operation
 sans table cible est analysee si c'est un `INSERT`/`MERGE`, sinon marquee `sans_cible`. Les blocs
 PL/SQL (`BEGIN`/`DECLARE`, meme precedes d'un commentaire ou d'un label `<<x>>`) sont marques
 `non_analysable:plsql`. Un template qui nomme un schema ou une table du dictionnaire
@@ -337,8 +350,7 @@ Chaque operation est limitee a 60 s (Unix). Sorties dans `artifacts/lineage_cove
 `preflight.txt` (forme des cibles, types d'instruction, formes non reconnues, ecrit avant
 l'analyse), `report.jsonl`, `summary.txt` (un extrait du SQL par erreur frequente, colonnes
 techniques `DL_` a part), `failures/` (un `.sql` par mode d'echec) et `sample/` (10 operations a
-relire, aretes calculees face aux sources de `V_M_TRAC_DATA`). Sert a decider si le lignage
-colonne est assez fiable avant de construire le graphe.
+relire, aretes calculees face aux sources de `V_M_TRAC_DATA`).
 
 ## Tests
 

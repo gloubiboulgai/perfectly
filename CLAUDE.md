@@ -26,8 +26,9 @@ Le fichier a trois sections, dans cet ordre (une section vide est omise) :
 3. `# --- tool ---` : la fonction `@tool` : normaliser l'entree, construire le SQL,
    `client.fetch`, formater.
 
-Ce qui sert a plusieurs outils vit dans `vivia/oracle/` (`format.py`, `framework.py`,
-`identifiers.py`...), jamais dans `vivia/tools/` : tout module de `tools/` est un outil.
+Ce qui sert a plusieurs outils vit hors de `vivia/tools/` : `vivia/oracle/` (`format.py`,
+`framework.py`, `identifiers.py`...) ou `vivia/lineage/` (`graph.py`). Tout module de `tools/`
+est un outil.
 
 Regles, verifiees par `tests/test_tools_architecture.py` :
 

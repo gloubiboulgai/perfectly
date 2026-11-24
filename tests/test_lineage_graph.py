@@ -1,0 +1,75 @@
+"""Graphe colonne et outils trace_column / find_impacts, sur un graphe ecrit a la main."""
+
+import csv
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from vivia.lineage import graph
+from vivia.tools.lineage.find_impacts import find_impacts
+from vivia.tools.lineage.trace_column import trace_column
+
+EDGES = [
+    ("SDESTG.SRC.X", "SDEINT.V_MID.X", graph.VIEW, "SDEINT.V_MID", 0),
+    ("SDEINT.V_MID.X", "SDETRG.T.A", "CH", "F_T", 3),
+    ("SDESTG.OTHER.Y", "SDETRG.T.A", "CH", "F_T", 3),
+    ("SDETRG.T.A", "SDETRG.T.A", "CH", "F_T", 4),  # chargement incremental : T lit T
+    ("SDETRG.T.A", "DMDTRG.R.M", "CH2", "F_R", 1),
+    ("SDEINT.T2.C", "DMDTRG.R.N", "CH2", "F_R", 1),
+    ("SDETRG.T2.C", "DMDTRG.R.N", "CH2", "F_R", 1),
+]
+
+
+class GraphTests(unittest.TestCase):
+    def use(self, edges: list[tuple] | None) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "edges.csv"
+        if edges is not None:
+            with path.open("w", newline="") as f:
+                csv.writer(f).writerows([graph.Edge._fields, *edges])
+        patch = mock.patch.object(graph, "GRAPH", path)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def setUp(self) -> None:
+        self.use(EDGES)
+
+    def test_trace_goes_through_views_and_operations_up_to_the_origins(self) -> None:
+        text = trace_column("sdetrg.t.a")
+        self.assertIn("Origines : `SDESTG.OTHER.Y`, `SDESTG.SRC.X`", text)
+        self.assertIn("- `SDEINT.V_MID.X` <- `SDESTG.SRC.X` — vue SDEINT.V_MID", text)
+        self.assertIn("- `SDETRG.T.A` <- `SDEINT.V_MID.X` — flux F_T op 3 (chaine CH)", text)
+        self.assertIn("Niveau 2", text)
+        self.assertNotIn("Niveau 3", text)  # la boucle T <- T n'est developpee qu'une fois
+
+    def test_impacts_accept_a_name_without_schema(self) -> None:
+        text = find_impacts("SRC.X")
+        self.assertIn("Impacts de `SDESTG.SRC.X`", text)
+        self.assertIn("Colonnes finales : `DMDTRG.R.M`", text)
+        self.assertIn("- `SDETRG.T.A` -> `DMDTRG.R.M` — flux F_R op 1 (chaine CH2)", text)
+
+    def test_ends_of_the_graph_say_so(self) -> None:
+        self.assertIn("aucune source", trace_column("SDESTG.SRC.X"))
+        self.assertIn("aucune operation ni vue ne la lit", find_impacts("DMDTRG.R.M"))
+
+    def test_bad_names_explain_what_to_try(self) -> None:
+        self.assertIn("ambigu, preciser le schema : SDEINT.T2.C, SDETRG.T2.C", trace_column("T2.C"))
+        self.assertIn("Colonnes de la table : SDETRG.T.A", trace_column("SDETRG.T.ZZ"))
+        self.assertIn("search_objects", trace_column("NULLE.PART"))
+        self.assertIn("TABLE.COLONNE", trace_column("COLONNE"))
+
+    def test_missing_graph_says_how_to_build_it(self) -> None:
+        self.use(None)
+        self.assertIn("vivia-lineage-coverage", trace_column("SDETRG.T.A"))
+
+    def test_a_wide_graph_is_cut_with_a_count(self) -> None:
+        self.use([("S.T.K", f"S.U{i}.C", "CH", "F", i) for i in range(2000)])
+        text = find_impacts("S.T.K")
+        self.assertLess(len(text), graph.MAX_CHARS + 500)
+        self.assertIn("liens de plus", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

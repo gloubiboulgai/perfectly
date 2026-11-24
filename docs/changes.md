@@ -1,5 +1,19 @@
 # Journal des changements
 
+## 24/11/2026 — graphe colonne : trace_column et find_impacts
+
+- `vivia-lineage-coverage` analyse aussi les vues (`ALL_VIEWS.TEXT`, comme des operations), garde
+  les aretes de chaque operation (noms qualifies par le dictionnaire) et, sur un run complet,
+  ecrit `artifacts/lineage/edges.csv`. Le resume mesure le raccordement du graphe.
+- `vivia/lineage/graph.py` : lecture du graphe, resolution d'un nom de colonne, parcours par
+  niveau (boucles incrementales gerees), texte renvoye.
+- Outils `trace_column` (amont, jusqu'aux origines) et `find_impacts` (aval) ; `compose.yaml`
+  monte `artifacts/lineage` dans le conteneur `mcp`.
+- Lineage : alias `GLOB`, precision des types `INTERVAL`, prefixes `C0$`/`CX$` (aussi dans un
+  `#gabarit#`) ; type d'instruction du pre-vol pris au premier mot du code.
+- `make configure` ne desactive plus le modele de base d'un modele derive, et signale un
+  `base_model_id` introuvable.
+
 ## 23-24/11/2026 — simplification et architecture des outils
 
 Tout est commité sur `claude/sql-lineage-parser-oracle-f1v0a5`.

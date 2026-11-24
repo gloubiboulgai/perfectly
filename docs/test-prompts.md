@@ -60,3 +60,14 @@ A coller dans le chat Open WebUI (modele `qwen3:8b`), contre les donnees de
 
 - Fais-moi le lineage par colonne de ce SQL : INSERT INTO SDETRG.P_TIERS (ID_TIERS, NOM) SELECT t.ID_TIERS, t.NOM FROM SDAINT.V_TIERS t
 - Quel est le lineage par table de l'opération 1 du flux P_TIERS ? (doit enchaîner get_operation puis get_lineage avec `target`)
+
+## trace_column
+
+- D'où vient la colonne NOM de SDETRG.P_TIERS ?
+- Comment est calculé MT_PMNT dans F_AF_PMNT_DTL ? (doit enchaîner trace_column puis get_operation sur le saut voulu)
+- D'où vient CD_TIERS ? (nom sans table : doit demander laquelle ou chercher avec search_objects)
+
+## find_impacts
+
+- Si on supprime la colonne CD_SEG de SDEINT.V_P_TIERS, qu'est-ce qui est impacté ?
+- Quelles tables du DMD dépendent de SDESTG.T_CLIENT.CD_TIERS ?

@@ -1,0 +1,27 @@
+from typing import Annotated
+
+from pydantic import Field
+
+from vivia.lineage import graph
+from vivia.tools import tool
+
+# --- tool ---
+
+
+@tool
+def find_impacts(
+    column: Annotated[
+        str,
+        Field(
+            description="Column whose downstream uses are listed, 'SCHEMA.TABLE.COLUMN' or "
+            "'TABLE.COLUMN' (e.g. 'SDESTG.T_CLIENT.CD_TIERS')."
+        ),
+    ],
+) -> str:
+    """List every column fed by a column, across every ETL operation and view, down to the end.
+
+    Use it before changing or dropping a column. get_operation(flow, operation_nr) shows a hop.
+
+    Example: find_impacts("SDESTG.T_CLIENT.CD_TIERS")
+    """
+    return graph.report(column, upstream=False)

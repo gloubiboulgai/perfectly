@@ -47,6 +47,24 @@ class AnalyzeTests(unittest.TestCase):
         sql = "INSERT INTO T (A) SELECT f.ID FROM SDEINT.V_P_FLUX$CV f"
         self.assertEqual(cov.analyze(op(sql))["hors_trac"], ["P_FLUX"])
 
+    def test_edges_are_kept_with_fully_qualified_names(self) -> None:
+        row = cov.analyze(op("INSERT INTO T (A, B) SELECT ID_TIERS, 'x' FROM V_P_TIERS"))
+        self.assertEqual(row["aretes"], [["SDEINT.V_P_TIERS.ID_TIERS", "SDETRG.T.A"]])
+        self.assertEqual(cov.analyze(op("BEGIN NULL; END;"))["aretes"], [])
+
+    def test_a_view_is_analyzed_as_the_operation_that_fills_it(self) -> None:
+        view = (
+            cov.VIEW,
+            "SDETRG.T",
+            0,
+            None,
+            "SDETRG.T",
+            "SELECT ID_TIERS, NOM, CD_SEG FROM V_P_TIERS",
+        )
+        row = cov.analyze(view)
+        self.assertEqual(row["statut"], "ok")
+        self.assertIn(["SDEINT.V_P_TIERS.NOM", "SDETRG.T.B"], row["aretes"])
+
     def test_statement_kind_skips_comments_and_parentheses(self) -> None:
         cases = {
             "-- charge\n/* x */ INSERT INTO t SELECT 1 FROM dual": "insert",
@@ -167,6 +185,7 @@ class MainTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         patches = [
             mock.patch.object(cov, "OUT", Path(folder.name)),
+            mock.patch.object(cov, "GRAPH", Path(folder.name) / "edges.csv"),
             mock.patch.object(cov, "load", lambda cibles, limit: (ops, COLUMNS, TRAC)),
             mock.patch.object(cov, "ProcessPoolExecutor", Inline),
             mock.patch.object(sys, "argv", ["vivia-lineage-coverage", *flags]),
@@ -202,9 +221,28 @@ class MainTests(unittest.TestCase):
         lines = (out / "report.jsonl").read_text().splitlines()
         self.assertEqual(sorted(json.loads(x)["op"] for x in lines), ["CH.F1.1", "CH.F2.1"])
 
+    def test_a_full_run_writes_the_graph_a_partial_one_does_not(self) -> None:
+        sql = "INSERT INTO T (A) SELECT ID_TIERS FROM V_P_TIERS"
+        partial = self.run_main([("CH", "F1", 2, None, "T", sql)], "T")
+        self.assertFalse((partial / "edges.csv").exists())
+        lines = (self.run_main([("CH", "F1", 2, None, "T", sql)]) / "edges.csv").read_text()
+        self.assertEqual(lines.splitlines()[1], "SDEINT.V_P_TIERS.ID_TIERS,SDETRG.T.A,CH,F1,2")
+
+    def test_resume_redoes_the_rows_written_before_the_graph(self) -> None:
+        good = ("CH", "F2", 1, None, "T", "SELECT t.* FROM SDEINT.V_P_TIERS t")
+        out = self.run_main([good])
+        row = json.loads((out / "report.jsonl").read_text())
+        (out / "report.jsonl").write_text(
+            json.dumps({k: v for k, v in row.items() if k != "aretes"}) + "\n"
+        )
+        with mock.patch.object(cov, "analyze", wraps=cov.analyze) as analyze:
+            self.run_main_again(out, [good])
+        self.assertEqual(analyze.call_count, 1)
+
     def run_main_again(self, out: Path, ops: list[tuple]) -> None:
         with (
             mock.patch.object(cov, "OUT", out),
+            mock.patch.object(cov, "GRAPH", out / "edges.csv"),
             mock.patch.object(cov, "load", lambda cibles, limit: (ops, COLUMNS, TRAC)),
             mock.patch.object(cov, "ProcessPoolExecutor", Inline),
             mock.patch.object(sys, "argv", ["vivia-lineage-coverage", "--resume"]),
@@ -231,6 +269,7 @@ class LoadTests(unittest.TestCase):
         self.assertIn("validity_end_date > SYSDATE", operations)
         self.assertIn("validity_end_date > SYSDATE", trac)
         self.assertIn("validity_end_date", cov.framework.OPERATION_COLUMNS)
+        self.assertTrue(any("all_views" in q for q in seen))
 
 
 class SummaryTests(unittest.TestCase):

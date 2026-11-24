@@ -343,7 +343,8 @@ l'eau : `--resume` reprend apres un arret : il saute les operations reussies et 
 sans table cible est analysee si c'est un `INSERT`/`MERGE`, sinon marquee `sans_cible`. Les blocs
 PL/SQL (`BEGIN`/`DECLARE`, meme precedes d'un commentaire ou d'un label `<<x>>`) sont marques
 `non_analysable:plsql`. Un template qui nomme un schema ou une table du dictionnaire
-(`#DMDTRG#.#T#`) est lu comme ce nom, pour retrouver ses colonnes.
+(`#DMDTRG#.#T#`) est lu comme ce nom, pour retrouver ses colonnes. Une table nommee sans schema prend celui
+qui la porte (`*TRG` d'abord, sinon le premier trouve si elle est en SDESTG et DMDSTG).
 
 Options : tables cibles en arguments, `-n` (nombre d'operations), `-j` (processus), `--resume`.
 Chaque operation est limitee a 60 s (Unix). Sorties dans `artifacts/lineage_coverage/` :

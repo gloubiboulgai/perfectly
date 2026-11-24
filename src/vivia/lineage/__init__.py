@@ -58,6 +58,16 @@ def resolve_known_templates(sql: str, schema: Schema) -> str:
     return _MASK.sub(lambda m: m[1] if known(m[1]) else m[0], sql)
 
 
+def default_schema(table: str, schema: Schema) -> str | None:
+    """Schema d'une table nommee sans schema : un `*TRG` s'il la porte, sinon le premier trouve
+    (une meme table existe souvent en SDESTG et DMDSTG ; sqlglot refuserait l'ambiguite)."""
+    if not isinstance(schema, MappingSchema):
+        return None
+    mapping = cast("Mapping[str, Mapping[str, object]]", schema.mapping)
+    owners = [owner for owner, tables in mapping.items() if table.upper() in tables]
+    return next((o for o in owners if o.endswith("TRG")), owners[0] if owners else None)
+
+
 def prepare(sql: str, schema: Schema) -> str:
     """SQL pret a parser : gabarits masques ou resolus, bruit retire (`strip_noise`)."""
     return resolve_known_templates(mask_templates(strip_noise(sql)), schema)
@@ -122,6 +132,11 @@ def lineage(
             stmt = exp.Create(this=table, kind="TABLE", expression=stmt)
         if not isinstance(stmt, _WRITES):
             continue
+        ctes = {c.alias_or_name.upper() for c in stmt.find_all(exp.CTE)}
+        for table in stmt.find_all(exp.Table):
+            bare = table.name and not table.db and table.name.upper() not in ctes
+            if bare and (owner := default_schema(table.name, mapping)):
+                table.set("db", exp.to_identifier(owner))
         out = _name(stmt.this.find(exp.Table))
         if not columns:
             skip = {out} | {c.alias_or_name.upper() for c in stmt.find_all(exp.CTE)}

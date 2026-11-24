@@ -144,6 +144,19 @@ def test_framework_prefixes_are_dropped(table: str) -> None:
     assert [(e["source"], e["target"]) for e in edges] == [("S.A.X", "S.T.P")]
 
 
+def test_a_table_in_several_schemas_takes_the_trg_one_or_the_first_found() -> None:
+    columns = {"A": "N"}
+    schema = {"DMDSTG": {"T": columns}, "SDESTG": {"T": columns, "U": columns}}
+    sql = "INSERT INTO X (P, Q) SELECT t.A, u.A FROM T t JOIN U u ON t.A = u.A"
+    edges = lineage(sql, columns=True, schema=schema)
+    assert {e["source"] for e in edges} == {"DMDSTG.T.A", "SDESTG.U.A"}
+    schema["SDETRG"] = {"T": columns}
+    assert {e["source"] for e in lineage(sql, columns=True, schema=schema)} == {
+        "SDETRG.T.A",
+        "SDESTG.U.A",
+    }
+
+
 def test_join_mark_inside_a_select_expression_does_not_warn(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

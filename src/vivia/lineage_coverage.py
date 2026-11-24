@@ -25,7 +25,7 @@ from typing import Never
 from sqlglot import exp
 from sqlglot.schema import ensure_schema
 
-from vivia.lineage import lineage, mask_templates, prepare, strip_noise
+from vivia.lineage import default_schema, lineage, mask_templates, prepare, strip_noise
 from vivia.lineage.graph import GRAPH, VIEW, Edge
 from vivia.oracle import client, framework
 
@@ -123,14 +123,13 @@ def init(columns: dict, trac: dict[str, set[str]]) -> None:
 
 
 def target_of(cible: str | None) -> str:
-    """SCHEMA.TABLE de la cible : tel quel si qualifie, sinon l'unique schema qui la porte
-    (de preference *TRG). Vide si l'operation n'a pas de table cible."""
+    """SCHEMA.TABLE de la cible : tel quel si qualifie, sinon avec `default_schema`. Vide si
+    l'operation n'a pas de table cible."""
     name = strip_noise((cible or "").strip().upper())
     if not name or "." in name:
         return name
-    owners = _state["owners"].get(name, [])
-    owners = [o for o in owners if o.endswith("TRG")] or owners
-    return f"{owners[0]}.{name}" if len(owners) == 1 else name
+    owner = default_schema(name, _state["schema"])
+    return f"{owner}.{name}" if owner else name
 
 
 def qualify_node(node: str) -> str:

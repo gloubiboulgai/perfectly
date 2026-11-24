@@ -17,9 +17,9 @@ ANSWERS = {
     ],
     # Le framework nomme les tables sans schema ; une vue V_X$C designe la table X.
     sql.TRAC_CURRENT.format(source="V_M_TRAC_DATA"): [
-        ("SDE_LOAD", "P_TIERS", "P_TIERS", "V_TIERS$C"),
-        ("DMD_LOAD", "D_TIERS", "D_TIERS", "P_TIERS"),
-        ("DMD_LOAD", "F_OPE", "F_OPE", "P_TIERS"),
+        ("SDE_LOAD", "P_TIERS", "V_TIERS$C"),
+        ("DMD_LOAD", "D_TIERS", "P_TIERS"),
+        ("DMD_LOAD", "F_OPE", "P_TIERS"),
     ],
     "V_M_FLOWDATA": [("SDE_LOAD", "P_TIERS", "DAILY")],
     sql.PK: [("ID_TIERS",)],

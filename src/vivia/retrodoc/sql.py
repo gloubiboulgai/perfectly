@@ -2,11 +2,10 @@
 decouverts par `vivia.oracle.framework.union`.
 """
 
-# Qui lit quoi : une ligne par (flux, table cible, table source), versions en cours seulement.
-TRAC = ("V_M_TRAC_DATA", "chain_name, flow_name, target_name, source_name, validity_end_date")
+# Qui lit quoi : une ligne par (chaine, table cible, table source), versions en cours seulement.
+TRAC = ("V_M_TRAC_DATA", "chain_name, target_name, source_name, validity_end_date")
 TRAC_CURRENT = (
-    "SELECT chain_name, flow_name, target_name, source_name FROM ({source}) "
-    "WHERE validity_end_date > SYSDATE"
+    "SELECT chain_name, target_name, source_name FROM ({source}) WHERE validity_end_date > SYSDATE"
 )
 
 # Frequence de chargement par flux.

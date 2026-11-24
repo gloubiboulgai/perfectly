@@ -20,14 +20,14 @@ def framework() -> dict:
     _, flows = fetch(union(*sql.FLOWS), max_rows=ALL)
     return {
         "tables": dict(reversed(tables)),  # en cas de doublon, le premier schema (tri par owner)
-        "trac": [(ch, fl, trac_name(cible), trac_name(src)) for ch, fl, cible, src in trac],
+        "trac": [(ch, trac_name(cible), trac_name(src)) for ch, cible, src in trac],
         "frequence": {(ch, fl): freq for ch, fl, freq in flows},
     }
 
 
 def strategic(fw: dict, n: int) -> dict[str, int]:
-    """Les `n` tables SDA/SDE lues par le plus de flux : {SCHEMA.TABLE: nb de flux}."""
-    reads = {(fw["tables"].get(src, ""), ch, fl) for ch, fl, _, src in fw["trac"]}
+    """Les `n` tables SDA/SDE lues par le plus de cibles : {SCHEMA.TABLE: nb de cibles}."""
+    reads = {(fw["tables"].get(src, ""), ch, cible) for ch, cible, src in fw["trac"]}
     counts = Counter(table for table, _, _ in reads if table[:3] in DOC_ZONES)
     return dict(counts.most_common(n))
 
@@ -41,7 +41,7 @@ def facts(table: str, fw: dict, glossary: dict[str, str]) -> dict:
     _, ops = fetch(sql.OPERATIONS.format(source=union(*sql.OPS)), {"t": name}, max_rows=ALL)
     sample, profiled = profile(table, cols)
     producers = sorted({(ch, fl) for ch, fl, _, cible, _ in ops if trac_name(cible) == name})
-    read = {src for _, _, cible, src in fw["trac"] if cible == name}
+    read = {src for _, cible, src in fw["trac"] if cible == name}
     sources = sorted(fw["tables"][src] for src in read if src in fw["tables"])
     words = set(re.findall(r"[A-Z0-9]+", " ".join([table, *cols, *(op[4] or "" for op in ops)])))
     return {
@@ -55,7 +55,7 @@ def facts(table: str, fw: dict, glossary: dict[str, str]) -> dict:
             {"flux": f"{ch}.{fl}", "frequence": fw["frequence"].get((ch, fl))}
             for ch, fl in producers
         ],
-        "consommateurs": sorted({f"{ch}.{fl}" for ch, fl, _, src in fw["trac"] if src == name}),
+        "consommateurs": sorted({f"{ch}.{cible}" for ch, cible, src in fw["trac"] if src == name}),
         "sources": {s: [describe(c, t, m) for c, (t, m) in columns(s).items()] for s in sources},
         "operations": [
             {"flux": f"{ch}.{fl}", "ordre": ordre, "table_cible": cible, "sql": text}

@@ -31,6 +31,32 @@ A coller dans le chat Open WebUI (modele `qwen3:8b`), contre les donnees de
 - Que signifient les colonnes id_tiers et dt_maj ?
 - Dans cette requête, quels termes du glossaire sont utilisés : SELECT id_tiers, mt_solde FROM DMDTRG.D_TIERS WHERE dt_maj > SYSDATE ?
 
-## find_usages
+## list_distinct_values
 
-- Qui dépend de ou référence la table D_TIERS ?
+- Quelles sont les valeurs possibles de type_mouvement dans SDATRG.MOUVEMENT ?
+- Liste les devises utilisées dans les mouvements. (une seule : EUR)
+
+## get_dependencies
+
+- D'où vient la table P_FLUX ? (source : MOUVEMENT, zone SDA)
+- Et STG_FLUX ? Remonte jusqu'aux sources applicatives. (doit rappeler l'outil sur P_FLUX)
+
+## get_operation
+
+- Montre-moi le SQL qui alimente P_TIERS.
+- Donne-moi l'opération 2 du flux P_FLUX, chaîne SDE_LOAD.
+
+## search_operations
+
+- Quelles opérations utilisent #PNDATE# ?
+- Où est lue la vue SDAINT.V_MOUVEMENT ?
+
+## list_operations
+
+- Liste les opérations de la chaîne SDE_LOAD.
+- Combien de lignes fait le SQL du flux P_TIERS ?
+
+## get_lineage
+
+- Fais-moi le lineage par colonne de ce SQL : INSERT INTO SDETRG.P_TIERS (ID_TIERS, NOM) SELECT t.ID_TIERS, t.NOM FROM SDAINT.V_TIERS t
+- Quel est le lineage par table de l'opération 1 du flux P_TIERS ? (doit enchaîner get_operation puis get_lineage avec `target`)

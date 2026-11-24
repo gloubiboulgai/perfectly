@@ -43,7 +43,7 @@ ENABLE_EVALUATION_ARENA_MODELS = false
 
 [api."configs/tool_servers"]
 TOOL_SERVER_CONNECTIONS = [
-  { url = "http://mcp:8000/mcp", type = "mcp", auth_type = "none", key = "", path = "", info = { id = "vivia", name = "vivia", description = "Tools de test (now, calc, roll_dice, text_stats)" }, config = { enable = true } },
+  { url = "http://mcp:8000/mcp", type = "mcp", auth_type = "none", key = "", path = "", info = { id = "vivia", name = "vivia", description = "Exploration du DWH Oracle et lineage SQL" }, config = { enable = true } },
 ]
 
 # ---------------------------------------------------------------------------

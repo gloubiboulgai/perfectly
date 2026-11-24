@@ -1,8 +1,53 @@
-# Changements de la session — 22/11/2026
+# Journal des changements
 
-Déjà commité dans `98bb151` : ménage des tools explore, déplacement `tools/text_to_sql/`,
+## 23-24/11/2026 — simplification et architecture des outils
+
+Tout est commité sur `claude/sql-lineage-parser-oracle-f1v0a5`.
+
+**Structure**
+- `src/` contient deux paquets : `openwebui/` (functions et skills, avant a la racine) et
+  `vivia/`, qui porte maintenant `vivia/lineage/` (avant `src/lineage/`).
+- Plus de `ROOT` : tout chemin est relatif a la racine du depot, d'ou tout se lance.
+- Configuration : `src/vivia/settings.py`, un `BaseSettings` pydantic (`settings = Settings()`),
+  lu dans l'environnement puis dans `.env`. Plus aucun `os.getenv`.
+- `load_config()` (`configure/client.py`) charge `vivia.toml` + `vivia.users.toml` pour
+  `vivia-configure`, `vivia-eval` et `vivia-feedback-backfill`.
+
+**Outils MCP**
+- Supprimes : `chart`, `graph`, `table` et `views.py` (MCP Apps, non supportees par Open WebUI
+  0.10), et `tools/text_to_sql/` (`compile_sql`, `compare_sql`, `find_verified_query`), jamais
+  enregistres dans le MCP. Le skill `oracle-elt` ne les cite plus.
+- `@tool` (`vivia/tools/__init__.py`) applique `guarded` et enregistre l'outil ; `vivia/mcp.py`
+  importe tous les modules de `vivia.tools`. Plus de `mcp/explore.py` ni de liste manuelle.
+- Un fichier par outil, en trois sections `queries` / `format` / `tool`. `queries.py` est
+  supprime, `oracle/format.py` ne garde que le partage. `framework.operations()` remplace les
+  trois copies de la source `V_M_OPERATION`.
+- Interface en anglais (arguments `text`, `where`, `key_columns`, `column`, `terms`, `flow`,
+  `chain`). Renommes : `distinct_values` -> `list_distinct_values`, `glossary` ->
+  `lookup_glossary`, `sql_lineage` -> `get_lineage` (renvoie Mermaid + aretes en texte).
+- `tests/test_tools_architecture.py` et `CLAUDE.md` : regles de nommage, docstring (100-500
+  caracteres, ligne `Example:`), descriptions d'arguments (20-200 caracteres, `(e.g. ...)`).
+
+**Lineage**
+- Couverture : les blocs PL/SQL precedes d'un commentaire ou d'un label `<<x>>` sont ignores
+  (`non_analysable:plsql`) au lieu de finir en `ParseError`.
+- Un template qui nomme un schema ou une table du dictionnaire (`#DMDTRG#.#T#`) est lu comme
+  ce nom : ses colonnes sont retrouvees (corrige les `cannot resolve <colonne>`).
+
+**Simplifications**
+- Options retirees : `--config`, `--dataset`, `--endpoint`, `--project` (deja dans
+  `vivia.toml`), `-t`, `--sample`, `--preflight` (couverture), `limite` de `search_objects` et
+  `list_distinct_values`, `port` et timeouts Oracle (constantes).
+- Toutes les fonctions sont typees (regle ruff `ANN`) ; `uv run pyright` : 0 erreur.
+
+**A faire au deploiement** : `docker compose build mcp && docker compose up -d mcp`, puis
+`make configure` (nouvelle description du tool server).
+
+## 22/11/2026
+
+Déjà commité dans `98bb151` : ménage des tools explore, déplacement `tools/text_to_sql/` (supprimé depuis),
 glossaire JSON, `oracle/framework.py`, suppression de `operations.py`.
-Ce document couvre **ce qui n'est pas encore commité**.
+Tout est commité depuis.
 
 ## 1. Oracle de test : deux pièges, deux fixes
 
@@ -47,12 +92,11 @@ Fichiers : `src/vivia/lineage/__init__.py`, `tests/test_lineage.py`.
   - type d'instruction par opération : `select` / `insert` / `merge` / `update` / …
   - top des formes non reconnues (`#…`, `&var`) sur tout le corpus
 - **`failures/`** : un `.sql` par mode d'échec distinct, nommé `01_0342_parseerror_….sql`, avec en en-tête le nombre d'opérations, l'op id, la cible, les formes non reconnues et le contexte fautif.
-- **`sample/`** : `--sample N` (10 par défaut) écrit un `.md` par opération avec les arêtes colonne calculées **en face** des sources déclarées dans TRAC_DATA → vérifie que le lineage est *juste*, pas seulement *présent*.
+- **`sample/`** : 10 opérations, un `.md` par opération avec les arêtes colonne calculées **en face** des sources déclarées dans TRAC_DATA → vérifie que le lineage est *juste*, pas seulement *présent*.
 - Le résumé chiffre désormais : `erreurs d'analyse portant une forme non reconnue : N/M`.
 
 ```sh
-uv run --env-file .env vivia-lineage-coverage --preflight      # 30 s, aucune analyse
-uv run --env-file .env vivia-lineage-coverage -j 8 -t 60       # run complet
+uv run --env-file .env vivia-lineage-coverage -j 8             # run complet (pre-vol ecrit d'abord)
 uv run --env-file .env vivia-lineage-coverage --resume -j 8     # après correction : refait les échecs seuls
 ```
 
@@ -74,7 +118,7 @@ Fichier : `src/vivia/lineage_coverage.py`.
 ```sh
 uv sync --group dev
 uv run vivia-eval push   # crée/rafraîchit le dataset Phoenix "vivia-explore"
-uv run vivia-eval run    # lance l'expérience (--model, --dataset, --config)
+uv run vivia-eval run    # lance l'expérience (--model)
 ```
 
 - **Comment ça s'intègre** : la task appelle `POST /api/chat/completions` sur le modèle dérivé de `vivia.toml` → c'est **l'agent réellement déployé** qui est évalué, prompt système et tools MCP compris. Aucune variable d'environnement en plus (URLs dans `vivia.toml`, admin dans `vivia.users.toml`).
@@ -91,12 +135,12 @@ make test                 # 187 passent ; les tests Oracle se skippent sans la b
 
 1. Recréer la base de test (§1) et attendre le marqueur.
 2. `make test` → les 15 échecs de schéma périmé doivent disparaître.
-3. `uv run --env-file .env vivia-lineage-coverage --preflight` → lire `target_table` et le type d'instruction.
+3. `uv run --env-file .env vivia-lineage-coverage` → lire `preflight.txt` (forme de `target_table`, type d'instruction).
 4. Run complet, puis me passer la main sur `failures/`.
 5. `uv run vivia-eval push && uv run vivia-eval run` quand la stack tourne.
 
 ## 6. Reste à faire (hors de cette session)
 
-- Refactor d'architecture validé mais **non commencé** : `format.py` et `glossary.py` sortent d'`oracle/`, `framework.py` devient `vivia/framework.py`, `format` éclate en `tools/<mcp>/format.py`. Déplacement pur, zéro changement de comportement.
+- Refactor d'architecture : fait autrement le 23-24/11 (un fichier par outil, voir ci-dessus).
 - Roadmap complète : `docs/roadmap.md`.
 - Clé OpenRouter en clair dans `.env` et exposée en sortie de commande : à révoquer.

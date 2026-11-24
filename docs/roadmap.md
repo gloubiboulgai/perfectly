@@ -23,7 +23,7 @@ Et le détail qui décide de toute la suite : chez Omni, donner le modèle séma
 à un agent vaut **+7 points** ; l'**obliger à compiler à travers** en vaut **+20**. ⚠️
 
 C'est exactement la position de vivia aujourd'hui : on fournit du contexte en lecture
-(`describe_table`, `glossary`, `get_operation`) et on laisse l'agent écrire du SQL Oracle
+(`describe_table`, `lookup_glossary`, `get_operation`) et on laisse l'agent écrire du SQL Oracle
 libre dans `run_select`. Le gisement est là.
 
 Corollaire : le pattern qui monte n'est plus *text-to-SQL* mais **text-to-requête-structurée
@@ -35,16 +35,16 @@ un refus) et la communauté (Cube).
 ## Où on en est
 
 **Acquis, et aligné sur l'état de l'art**
-- Contexte progressif table → colonnes → valeurs (`describe_table`, `distinct_values`) : c'est
+- Contexte progressif table → colonnes → valeurs (`describe_table`, `list_distinct_values`) : c'est
   le pattern de dbt MCP et d'OpenMetadata.
 - Profilage de colonnes sur échantillon : attaque le *value grounding*, deuxième mode d'échec
   en production. C'est ce que fait ReFoRCE (arXiv:2502.00675) avec son exploration de colonnes
   guidée par le feedback d'exécution. ✅
 - Parseur de lineage sqlglot, table et colonne, templates `#NOM#` préservés.
 - Exécution bornée en lecture seule, SQL validé avant envoi (`sql_guard`), erreurs ORA
-  traduites en conseil actionnable (`@guarded`).
+  traduites en conseil actionnable (`@tool`, qui applique `guarded`).
 - Télémétrie Phoenix : une trace par tour, `session.id = chat_id`, votes récupérés.
-- 10 outils : dans la zone où la sélection d'outils reste fiable (la précision se dégrade
+- 11 outils : dans la zone où la sélection d'outils reste fiable (la précision se dégrade
   nettement au-delà de 30-50).
 
 **L'avantage structurel que les autres n'ont pas.** `M_OPERATION` contient **le SQL de chaque
@@ -177,18 +177,12 @@ Trois conséquences :
 - le golden set **doit contenir des exemples dont la bonne réponse est une clarification ou un
   refus**, sinon on optimise un agent pour toujours répondre.
 
-### 1.4 Refactor de structure (dette, à solder ici)
-Le dossier `oracle/` a accueilli trois modules qui n'en relèvent pas. Déplacement pur, zéro
-changement de comportement :
-```
-src/vivia/oracle/        client  identifiers  sql_guard  profile   ← dialecte et accès
-src/vivia/framework.py   vues V_M_* du framework ETL maison
-src/vivia/glossary.py    + glossary.json                           ← vocabulaire métier
-src/vivia/tools/<mcp>/   queries  format  <un fichier par tool>
-```
-Critère de tri : *est-ce que ça parle d'Oracle, ou de ce que montre un tool ?* `format` et
-`glossary` échouent au test, `profile` et `sql_guard` le passent (`ORA-01446`, `SAMPLE BLOCK`,
-mots réservés : personne ne doit re-dériver ça).
+### 1.4 Refactor de structure (fait le 23-24/11)
+Un outil = un fichier `tools/<categorie>/<verbe_objet>.py` (sections `queries`, `format`,
+`tool`), enregistre par `@tool` ; ce qui sert a plusieurs outils reste dans `vivia/oracle/`.
+Regles dans `CLAUDE.md`, verifiees par `tests/test_tools_architecture.py`. Reste ouvert :
+sortir `framework.py` et `glossary.py` d'`oracle/` (ils ne parlent pas d'Oracle mais du
+framework ETL et du vocabulaire metier) — deplacement pur, a faire si le dossier grossit.
 
 ---
 
@@ -301,7 +295,7 @@ ni les mêmes outils. OpenMetadata a un `get_persona_context` dédié. Nous adre
 publics avec un seul prompt et un seul jeu d'outils.
 
 ### 4.3 Hygiène de la surface d'outils
-Nous sommes à 10 outils, dans la bonne zone mais à la limite — et la trajectoire de cette roadmap
+Nous sommes à 11 outils, dans la bonne zone mais à la limite — et la trajectoire de cette roadmap
 (`query_semantic`, `validate_query`, `find_context`, écriture) la fait sortir. Deux décisions à
 prendre maintenant plutôt qu'à 20 outils :
 - **grouper par persona** plutôt qu'empiler ;
@@ -345,7 +339,7 @@ un outil dont le seul travail est de transformer une question en tables candidat
 - **Empiler les outils.** Au-delà de 30-50, la sélection se dégrade nettement.
 - **Charger plus de contexte par défaut.** « Less Is More? » ✅ montre que l'ajout de contexte
   peut *dégrader* une description générée. À mesurer, pas à supposer.
-- **Text-to-SQL généraliste** (`tools/text_to_sql/` reste au frigo) : hors sujet jusqu'à ce que
+- **Text-to-SQL généraliste** (`tools/text_to_sql/` supprimé, récupérable dans l'historique git) : hors sujet jusqu'à ce que
   le contrat sémantique de la phase 2 existe — c'est lui qui rend le text-to-SQL utile.
 
 ## Risques

@@ -15,9 +15,14 @@ make configure                         # applique vivia.toml a Open WebUI
 
 ## Configuration
 
-Tout passe par `vivia.toml` : admin, utilisateurs, groupes, permissions par defaut,
-modele par defaut, tool servers MCP, skills, functions. `make configure` est idempotent,
-rejouable a volonte, et ne demande jamais de passer par l'UI.
+Tout passe par `vivia.toml` (permissions par defaut, modeles, tool servers MCP, skills,
+functions) et `vivia.users.toml` (admin, utilisateurs et groupes : mots de passe en clair, non
+commite, copier `vivia.users.toml.example`). `make configure` est idempotent, rejouable a
+volonte, et ne demande jamais de passer par l'UI.
+
+La configuration de l'application (Oracle, LLM de la retro-doc, cles) est lue par
+`src/vivia/settings.py` : variables d'environnement, puis `.env` du dossier courant. Tout se
+lance depuis la racine du depot.
 
 Chaque table `[api."<chemin>"]` est POSTee telle quelle sur `/api/v1/<chemin>` : ajouter ou
 retirer un reglage ne demande aucune modification de code, et n'importe quel endpoint de
@@ -38,7 +43,7 @@ RAG, qui l'appellent directement.
 
 `[[connections]]` ajoute une connexion OpenAI-compatible (reperee par son URL, les autres
 connexions restent intactes). Sa cle n'est jamais dans le `.toml` : `api_key_env` nomme la
-variable de `.env` qui la contient (`make configure` charge `.env`). Avec `prefix_id = "gw"`,
+variable de `.env` qui la contient, declaree comme champ de `vivia.settings.Settings`. Avec `prefix_id = "gw"`,
 ses modeles apparaissent en `gw.<id distant>`.
 
 Un `[[models]]` avec `base_model_id` cree un modele derive : son propre id et nom, ses tools
@@ -67,11 +72,27 @@ recoit que la question posee.
 
 ## Tools MCP
 
-Un outil = un fichier `src/vivia/tools/<categorie>/<outil>.py` dont la fonction du meme nom est
-decoree par `@tool` (`vivia/tools/__init__.py`). `src/vivia/mcp.py` importe tous les modules de
-`vivia.tools` : chaque `@tool` s'y enregistre, sans liste a tenir a jour. Le serveur tourne en
-streamable-HTTP sur `http://mcp:8000/mcp`. Regles d'ecriture d'un outil : `CLAUDE.md`.
-L'image embarque le code : apres modification, `docker compose build mcp` puis `up -d`.
+11 outils, tous en lecture seule, qui renvoient du texte :
+
+- `src/vivia/tools/explore/` : `describe_table`, `search_objects`, `run_select`, `check_grain`,
+  `list_distinct_values`, `get_dependencies`, `lookup_glossary`, `get_operation`,
+  `search_operations`, `list_operations` ;
+- `src/vivia/tools/lineage/` : `get_lineage`.
+
+Un outil = un fichier `src/vivia/tools/<categorie>/<verbe_objet>.py` dont la fonction du meme
+nom est decoree par `@tool` (`vivia/tools/__init__.py`). Le fichier porte ses trois sections :
+`queries` (son SQL), `format` (son texte), `tool` (la fonction). `src/vivia/mcp.py` importe tous
+les modules de `vivia.tools` : chaque `@tool` s'y enregistre, sans liste a tenir a jour. Le
+serveur tourne en streamable-HTTP sur `http://mcp:8000/mcp`. L'image embarque le code : apres
+modification, `docker compose build mcp` puis `up -d`.
+
+L'interface que lit le modele (noms d'outils et d'arguments, docstrings, descriptions) est en
+anglais ; les messages renvoyes restent en francais. Les regles d'ecriture (nommage, longueurs,
+ligne `Example:`) sont dans `CLAUDE.md` et verifiees par `tests/test_tools_architecture.py`.
+
+`@tool` applique `guarded` : une erreur ne remonte jamais en exception mais en texte que l'agent
+peut exploiter (objet inconnu, SQL rejete, erreur Oracle avec un conseil sur la suite a donner,
+bug interne). Les conseils par code ORA sont dans `oracle/format.py`.
 
 ## Telemetrie
 
@@ -180,16 +201,9 @@ naïfs : de la recherche de sous-chaînes, aucun LLM-as-judge, qui viendra plus 
 
 ## Exploration Oracle
 
-10 outils de lecture du DWH Oracle (compte lecture seule),
-un fichier par outil dans `src/vivia/tools/explore/` : `describe_table`, `search_objects`,
-`run_select`, `check_grain`, `list_distinct_values`, `get_dependencies`, `lookup_glossary`, `get_operation`,
-`search_operations`, `list_operations`. La connexion (`src/vivia/oracle/client.py`, `python-oracledb` en
-mode thin, pas de client Oracle a installer) lit `ORACLE_DSN`, `ORACLE_USER`, `ORACLE_PASSWORD`
-via `vivia.settings` (variables d'environnement, puis `.env`).
-
-`@tool` applique `guarded` : une erreur ne remonte jamais en
-exception mais en texte que l'agent peut exploiter (objet inconnu, SQL rejete, erreur Oracle avec
-un conseil sur la suite a donner, bug interne). Les conseils par code ORA sont dans `oracle/format.py`.
+Les outils `explore` lisent le DWH avec un compte en lecture seule. La connexion
+(`src/vivia/oracle/client.py`, `python-oracledb` en mode thin, pas de client Oracle a installer)
+lit `ORACLE_DSN`, `ORACLE_USER` et `ORACLE_PASSWORD` dans `vivia.settings`.
 
 Aucun outil n'a besoin de plus que `SELECT` : pas d'`EXPLAIN PLAN`, pas de DDL/DML, pas
 d'AWR/ASH/Diagnostics Pack. `run_select` valide le SQL libre par `sqlglot` (dialecte `oracle`,
@@ -206,14 +220,13 @@ Vues du framework (`V_M_OPERATION`, `V_M_TRAC_DATA`, `V_M_FLOWDATA`) : lues dans
 `DMDINT` seulement (`SCHEMAS` de `oracle/framework.py`, verifies dans `ALL_VIEWS`), avec
 les vrais noms de colonnes de la prod (`chain_name`, `flow_name`, `operation` pour le SQL,
 `target_table`, `validity_end_date`...) et seulement les versions en cours de validite. Si une
-colonne manque, l'erreur liste les colonnes reelles. Chaque outil construit sa requete lui-meme
-a partir de `tools/explore/queries.py` : rien n'est factorise entre MCP, et les scripts
-(`lineage_coverage.py`, `retrodoc/`) portent leur propre SQL plutot que d'importer celui d'un
-outil.
-`get_operation` (SQL d'un flux ou d'une operation, 200 000 caracteres au plus),
-`search_operations(texte)` (nom de flux, description et SQL, avec les lignes trouvees),
-`list_operations(chaine, flux)` (numero, description, table cible, taille du SQL ; toute la
-chaine si le flux est omis). `get_dependencies("P_FLUX")` : un seul `SELECT` sur `V_M_TRAC_DATA`
+colonne manque, l'erreur liste les colonnes reelles. Chaque outil porte son SQL dans son fichier ;
+seule la source `V_M_OPERATION` est partagee (`framework.operations()`, aussi lue par
+`lineage_coverage.py`). La retro-doc porte son propre SQL (`retrodoc/sql.py`).
+`get_operation(flow, operation_nr, chain)` (SQL d'un flux ou d'une operation, 200 000
+caracteres au plus), `search_operations(text)` (nom de flux, description et SQL, avec les lignes
+trouvees), `list_operations(chain, flow)` (numero, description, table cible, taille du SQL ;
+toute la chaine si le flux est omis). `get_dependencies("P_FLUX")` : un seul `SELECT` sur `V_M_TRAC_DATA`
 (`target_name`), les sources avec leur zone ; pour remonter, rappeler l'outil sur une source.
 
 ```sh
@@ -295,7 +308,8 @@ uv run vivia-retrodoc run -j 2            # documente la selection (ou : run SDE
 ```
 
 - Noms des vues du framework : `src/vivia/retrodoc/sql.py`. Prompts : `prompts/*.j2`.
-- LLM : `RETRODOC_LLM_URL` (defaut Ollama `http://localhost:11434/v1`), `RETRODOC_MODEL`. Avec
+- LLM : `RETRODOC_LLM_URL` (defaut Ollama `http://localhost:11434/v1`) et `RETRODOC_MODEL`, lus
+  par `vivia.settings`. Avec
   Ollama, fixer `OLLAMA_CONTEXT_LENGTH` (ex. 131072) et `OLLAMA_NUM_PARALLEL` >= `-j`.
 - `glossaire.json` (`{"ACRONYME": "definition"}`) : seuls les termes presents dans la table et son
   SQL sont donnes au LLM.
@@ -313,13 +327,26 @@ par operation ; tables lues absentes du dictionnaire ; sources lues absentes de 
 Une ligne JSON par operation dans `artifacts/lineage_coverage/report.jsonl`, ecrite au fil de
 l'eau : `--resume` reprend apres un arret : il saute les operations reussies et refait celles en erreur
 (utile apres une correction du parseur). Une operation
-sans table cible est analysee si c'est un `INSERT`/`MERGE`, sinon marquee `sans_cible`. Options : tables
-cibles en arguments, `-n` (nombre d'operations), `-j` (processus). Chaque operation est limitee a 60 s (Unix). Le resume donne un extrait du SQL pour chaque erreur d'analyse frequente, et separe les colonnes
-techniques `DL_` (souvent des constantes) des colonnes metier. Sert a decider si le lignage colonne est assez fiable avant de construire le graphe.
+sans table cible est analysee si c'est un `INSERT`/`MERGE`, sinon marquee `sans_cible`. Les blocs
+PL/SQL (`BEGIN`/`DECLARE`, meme precedes d'un commentaire ou d'un label `<<x>>`) sont marques
+`non_analysable:plsql`. Un template qui nomme un schema ou une table du dictionnaire
+(`#DMDTRG#.#T#`) est lu comme ce nom, pour retrouver ses colonnes.
+
+Options : tables cibles en arguments, `-n` (nombre d'operations), `-j` (processus), `--resume`.
+Chaque operation est limitee a 60 s (Unix). Sorties dans `artifacts/lineage_coverage/` :
+`preflight.txt` (forme des cibles, types d'instruction, formes non reconnues, ecrit avant
+l'analyse), `report.jsonl`, `summary.txt` (un extrait du SQL par erreur frequente, colonnes
+techniques `DL_` a part), `failures/` (un `.sql` par mode d'echec) et `sample/` (10 operations a
+relire, aretes calculees face aux sources de `V_M_TRAC_DATA`). Sert a decider si le lignage
+colonne est assez fiable avant de construire le graphe.
 
 ## Tests
 
 ```sh
-make test   # tous les tests, sans appel LLM, sans conteneur, sans reseau
-make lint
+make test         # tous les tests, sans appel LLM, sans conteneur, sans reseau
+make lint         # ruff check (annotations de type obligatoires) + format
+uv run pyright    # 0 erreur attendue
 ```
+
+Les tests Oracle se sautent sans la base de test (`docker/oracle-test`).
+`tests/test_tools_architecture.py` verifie les regles d'ecriture des outils (`CLAUDE.md`).

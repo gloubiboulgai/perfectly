@@ -59,9 +59,10 @@ l'analyse, le SQL du framework est préparé :
   des tables de travail.
 - **Le dictionnaire `ALL_TAB_COLUMNS`** sert à développer les `SELECT *` et à nommer les
   colonnes d'un `INSERT` sans liste de colonnes. Oracle range la i-ème expression dans la
-  i-ème colonne. Un `SELECT` seul écrit par l'outil ETL, ou une vue, dont chaque alias nomme
-  une colonne de la cible est rangé **par nom**. Après un `*` non développé (table inconnue), les
-  colonnes suivantes ne sont plus rangées : leur position est inconnue.
+  i-ème colonne. Un `SELECT` seul écrit par l'outil ETL, ou une vue, est rangé **par nom**,
+  colonne par colonne : un alias qui nomme une colonne de la cible va dans cette colonne ; les
+  autres expressions prennent la colonne de leur position si aucun alias ne l'a prise. Après un
+  `*` non développé (table inconnue), la position ne dit plus rien : seuls les alias comptent.
 - **Tables sans schéma**, ou derrière un `#SCH#` inconnu, dans cet ordre :
   1. un `*TRG` qui porte la table ;
   2. pour une table lue, la vue `V_<table>`, puis `V_<table>$C`, `$V`, `$CV` d'un `*INT` ;

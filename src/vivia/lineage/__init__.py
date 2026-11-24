@@ -8,7 +8,7 @@ import argparse
 import contextlib
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -177,30 +177,44 @@ def lineage(
             validate_qualify_columns=False,
             identify=False,
         )
-        # Sans liste de colonnes, Oracle range le i-eme SELECT dans la i-eme colonne de la table.
-        # Exception : un SELECT seul ou une vue (`Create`) dont chaque alias nomme une colonne de
-        # la cible est range par nom (l'outil ETL n'impose pas l'ordre de la table).
+        # INSERT : Oracle range le i-eme SELECT dans la i-eme colonne (de la liste, sinon de la
+        # table), quels que soient les alias. SELECT seul ecrit par l'outil ETL, ou vue
+        # (`Create`) : `_by_name`.
         into = stmt.this.find(exp.Table)
         names = mapping.column_names(into) if into else []
-        selected = [sel.alias_or_name.upper() for sel in query.selects]
-        if not cols and isinstance(stmt, exp.Create) and set(selected) <= set(names):
-            cols = selected
+        by_name = isinstance(stmt, exp.Create) and not cols and bool(names)
+        if by_name:
+            cols = _by_name([sel.alias_or_name.upper() for sel in query.selects], names)
         cols = cols or names or query.named_selects
         keys = []  # alias positionnels (doublons, expressions sans nom), sauf `*` non resolu
         for i, sel in enumerate(query.selects):
             keys.append("*" if sel.is_star else f"C{i}")
             if keys[-1] != "*":
                 sel.replace(exp.alias_(sel.unalias(), keys[-1]))
-        if "*" in keys:  # un `*` non developpe couvre un nombre inconnu de colonnes : la suite
-            keys = keys[: keys.index("*") + 1]  # ne se range plus par position
+        if "*" in keys and not by_name:  # un `*` non developpe couvre un nombre inconnu de
+            keys = keys[: keys.index("*") + 1]  # colonnes : la suite ne se range plus
         nodes = _nodes(query, mapping, keys)
         for key, col in zip(keys, cols, strict=False):
+            if col is None:
+                continue
             dst = f"{out}.{_unmask(col)}"
             for leaf in nodes[key].walk() if key in nodes else ():
                 if not leaf.downstream and isinstance(leaf.expression, exp.Table):
                     name = _unmask(leaf.name.rsplit(".", 1)[-1].strip('"'))
                     edges[f"{_name(leaf.expression)}.{name}", dst] = None
     return [{"source": s, "target": t} for s, t in edges]
+
+
+def _by_name(selected: list[str], names: Sequence[str]) -> list[str | None]:
+    """Colonne cible de chaque expression d'un SELECT seul : celle de son alias si la cible la
+    porte, sinon celle de sa position si aucun alias ne l'a prise ; apres un `*` non developpe,
+    la position ne dit plus rien. None : rattachee a rien."""
+    claimed, cols, star = set(selected) & set(names), [], False
+    for i, name in enumerate(selected):
+        free = not star and i < len(names) and names[i] not in claimed
+        cols.append(name if name in names else names[i] if free else None)
+        star |= name == "*"
+    return cols
 
 
 def _nodes(query: exp.Query, schema: Schema, keys: list[str]) -> dict[str, Node]:

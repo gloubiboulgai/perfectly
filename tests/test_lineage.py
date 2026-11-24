@@ -199,6 +199,13 @@ def test_a_bare_select_is_matched_to_its_target_by_alias_not_by_position() -> No
         ("S.SRC.B", "S.T.MT_PJ"),
         ("S.SRC.C", "S.T.MT_F"),
     }
+    # Un alias absent de la cible, ou une expression sans alias, ne decale pas les autres.
+    sql2 = "SELECT s.A + 1, s.B AS MT_PJ, s.A AS AUTRE, s.C AS MT_F FROM S.SRC s"
+    edges = lineage(sql2, columns=True, schema=schema, target="S.T")
+    assert {(e["source"], e["target"]) for e in edges} == {
+        ("S.SRC.B", "S.T.MT_PJ"),
+        ("S.SRC.C", "S.T.MT_F"),
+    }
     # INSERT sans liste : Oracle range par position, quels que soient les alias.
     edges = lineage("INSERT INTO S.T " + sql, columns=True, schema=schema)
     assert ("S.SRC.A", "S.T.MT_F") in {(e["source"], e["target"]) for e in edges}

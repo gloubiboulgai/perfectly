@@ -36,3 +36,33 @@
 - **Optimisation** : formuler une demande, pas une difficulté. Par exemple : « J'ai besoin d'un environnement où exécuter un flux complet sans risque pour l'acceptation et la production : qui peut m'aider, et d'ici quand ? »
 
 **À éviter.** Annoncer des dates de livraison pour la rétro-doc ou l'optimisation tant que l'architecture et l'environnement ne sont pas fixés.
+
+---
+
+## Antisèche : comment marche le lineage colonne
+
+Détail complet : `docs/lineage.md`. Code : `src/vivia/lineage/`, `src/vivia/lineage_coverage.py`.
+
+- **D'où viennent les données ?** Du SQL réellement exécuté : `V_M_OPERATION` (SQL des opérations ETL) et le texte des vues (`ALL_VIEWS`). Pas de `V_M_TRAC_DATA` : elle déclare des tables, pas des colonnes, et elle est saisie à la main.
+- **Avec quoi ?** sqlglot, un parseur SQL open source, en dialecte Oracle. Aucun LLM : le calcul est déterministe, le même SQL donne toujours le même graphe.
+- **Que fait-il sur une requête ?** Pour chaque colonne écrite (`INSERT`, `MERGE`, `UPDATE`, `CREATE AS`), il suit l'expression à travers alias, CTE, sous-requêtes, `UNION` et `CASE`, jusqu'aux colonnes des tables lues. Une constante (`'Inconnu'`, `SYSDATE`, `#PNDATE#`) ne crée pas de lien.
+- **Comment gère-t-il le SQL du framework ?** Le SQL est préparé avant d'être analysé :
+  - les gabarits `#NOM#` sont masqués, ou remplacés quand ils nomment une table ou un schéma connu ;
+  - `(+)` et les préfixes `C0$`/`CX$` sont retirés ;
+  - les `SELECT *` sont développés avec `ALL_TAB_COLUMNS`, et un `INSERT` sans liste de colonnes est rangé par position.
+- **Et les tables sans schéma ?** Résolues par convention : d'abord le schéma `*TRG`, puis la vue INT (`V_<table>`, `$C`, `$V`, `$CV`), sinon le premier schéma trouvé. C'est la principale source d'erreur possible.
+- **Comment on passe d'une requête à une chaîne complète ?** Un batch (`vivia-lineage-coverage`) analyse toutes les opérations et toutes les vues. Il écrit une arête par lien `SCHEMA.TABLE.COLONNE → SCHEMA.TABLE.COLONNE`, avec la chaîne, le flux et l'opération (`artifacts/lineage/edges.csv`). Les vues relient les tables entre elles, donc une chaîne SDA → SDE → INT → DMD se suit sans trou.
+- **Comment on l'interroge ?** Outils `trace_column` (vers l'amont) et `find_impacts` (vers l'aval), niveau par niveau. Les boucles des chargements incrémentaux (T lit T) ne sont suivies qu'une fois. Chaque lien nomme son opération, et `get_operation` montre le SQL.
+- **Quels chiffres ?** Au 24/11 : environ 90 % des colonnes écrites ont au moins une source ; environ 18 % des opérations sont du PL/SQL, ignoré.
+- **C'est juste ?** Pas encore vérifié. 90 % mesure la couverture, pas la justesse. Prochaine étape : relire un échantillon d'opérations avec un data engineer.
+- **Qu'est-ce qu'il ne voit pas ?**
+  - le PL/SQL (`BEGIN…END`, `EXECUTE IMMEDIATE`), le SQL dynamique et les chargements hors framework ;
+  - les colonnes qui servent seulement à filtrer ou à joindre : elles ne sont pas des sources, alors qu'elles peuvent changer les lignes en aval ;
+  - la nature du calcul : le graphe dit « vient de », pas « copie » ou « somme ». Le détail est dans `get_operation`.
+- **Il est à jour ?** C'est une photo datée du dernier run complet. Les outils affichent la date. Fréquence de relance à décider : chaque nuit, ou seulement les opérations modifiées.
+- **À quoi ça sert, concrètement ?**
+  - impact d'une évolution avant mise en production ;
+  - origine d'un chiffre faux pendant un incident ;
+  - origine des colonnes pour la rétro-doc ;
+  - écarts avec `V_M_TRAC_DATA` ;
+  - traçabilité des données de risque (BCBS 239).

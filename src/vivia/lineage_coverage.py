@@ -25,7 +25,7 @@ from typing import Never
 from sqlglot import exp
 from sqlglot.schema import ensure_schema
 
-from vivia.lineage import default_schema, lineage, mask_templates, prepare, strip_noise
+from vivia.lineage import default_table, lineage, mask_templates, prepare, strip_noise
 from vivia.lineage.graph import GRAPH, VIEW, Edge
 from vivia.oracle import client, framework
 
@@ -123,13 +123,13 @@ def init(columns: dict, trac: dict[str, set[str]]) -> None:
 
 
 def target_of(cible: str | None) -> str:
-    """SCHEMA.TABLE de la cible : tel quel si qualifie, sinon avec `default_schema`. Vide si
+    """SCHEMA.TABLE de la cible : tel quel si qualifie, sinon avec `default_table`. Vide si
     l'operation n'a pas de table cible."""
     name = strip_noise((cible or "").strip().upper())
     if not name or "." in name:
         return name
-    owner = default_schema(name, _state["schema"])
-    return f"{owner}.{name}" if owner else name
+    found = default_table(name, _state["schema"], source=False)
+    return ".".join(found) if found else name
 
 
 def qualify_node(node: str) -> str:

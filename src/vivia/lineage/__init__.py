@@ -58,14 +58,23 @@ def resolve_known_templates(sql: str, schema: Schema) -> str:
     return _MASK.sub(lambda m: m[1] if known(m[1]) else m[0], sql)
 
 
-def default_schema(table: str, schema: Schema) -> str | None:
-    """Schema d'une table nommee sans schema : un `*TRG` s'il la porte, sinon le premier trouve
-    (une meme table existe souvent en SDESTG et DMDSTG ; sqlglot refuserait l'ambiguite)."""
+def default_table(table: str, schema: Schema, source: bool = True) -> tuple[str, str] | None:
+    """(schema, nom) d'une table nommee sans schema, dans cet ordre :
+    1. un `*TRG` qui la porte ;
+    2. pour une source, la vue `V_<table>$C`, `$V` puis `$CV` d'un `*INT` ;
+    3. le premier schema qui la porte (une meme table existe souvent en SDESTG et DMDSTG ;
+       sqlglot refuserait l'ambiguite)."""
     if not isinstance(schema, MappingSchema):
         return None
     mapping = cast("Mapping[str, Mapping[str, object]]", schema.mapping)
-    owners = [owner for owner, tables in mapping.items() if table.upper() in tables]
-    return next((o for o in owners if o.endswith("TRG")), owners[0] if owners else None)
+    name = table.upper()
+    views = [f"V_{name}{suffix}" for suffix in ("$C", "$V", "$CV")] if source else []
+    found = [(o, name) for o, tables in mapping.items() if o.endswith("TRG") and name in tables]
+    found += [
+        (o, v) for v in views for o, tables in mapping.items() if o.endswith("INT") and v in tables
+    ]
+    found += [(o, name) for o, tables in mapping.items() if name in tables]
+    return found[0] if found else None
 
 
 def prepare(sql: str, schema: Schema) -> str:
@@ -133,10 +142,14 @@ def lineage(
         if not isinstance(stmt, _WRITES):
             continue
         ctes = {c.alias_or_name.upper() for c in stmt.find_all(exp.CTE)}
+        written = stmt.this.find(exp.Table)
         for table in stmt.find_all(exp.Table):
             bare = table.name and not table.db and table.name.upper() not in ctes
-            if bare and (owner := default_schema(table.name, mapping)):
-                table.set("db", exp.to_identifier(owner))
+            if bare and (found := default_table(table.name, mapping, table is not written)):
+                if not table.alias:  # `T.COL` doit encore designer la table renommee
+                    table.set("alias", exp.TableAlias(this=exp.to_identifier(table.name)))
+                table.set("db", exp.to_identifier(found[0]))
+                table.set("this", exp.to_identifier(found[1]))
         out = _name(stmt.this.find(exp.Table))
         if not columns:
             skip = {out} | {c.alias_or_name.upper() for c in stmt.find_all(exp.CTE)}

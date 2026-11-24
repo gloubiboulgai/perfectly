@@ -157,6 +157,18 @@ def test_a_table_in_several_schemas_takes_the_trg_one_or_the_first_found() -> No
     }
 
 
+def test_a_source_missing_from_trg_is_read_from_its_int_view() -> None:
+    columns = {"A": "N"}
+    schema = {"SDEINT": {"V_T$V": columns, "V_T$CV": columns}, "SDESTG": {"T": columns}}
+    sql = "INSERT INTO X (P, Q) SELECT T.A, t2.A FROM T, T t2"
+    edges = lineage(sql, columns=True, schema=schema)
+    assert {e["source"] for e in edges} == {"SDEINT.V_T$V.A"}  # $V avant $CV, avant SDESTG
+    schema["SDEINT"]["V_T$C"] = columns
+    assert {e["source"] for e in lineage(sql, columns=True, schema=schema)} == {"SDEINT.V_T$C.A"}
+    schema["SDETRG"] = {"T": columns}
+    assert {e["source"] for e in lineage(sql, columns=True, schema=schema)} == {"SDETRG.T.A"}
+
+
 def test_join_mark_inside_a_select_expression_does_not_warn(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

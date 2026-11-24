@@ -169,6 +169,26 @@ def test_a_source_missing_from_trg_is_read_from_its_int_view() -> None:
     assert {e["source"] for e in lineage(sql, columns=True, schema=schema)} == {"SDETRG.T.A"}
 
 
+def test_a_missing_qualified_table_is_read_from_the_int_view_of_its_zone() -> None:
+    columns = {"A": "N"}
+    schema = {"DMDINT": {"V_T": columns}, "SDEINT": {"V_T$C": columns, "V_U$CV": columns}}
+    sql = "INSERT INTO X (P, Q) SELECT t.A, u.A FROM SDETRG.T t, #SCH#.U u"
+    edges = lineage(sql, columns=True, schema=schema)
+    assert {e["source"] for e in edges} == {"SDEINT.V_T$C.A", "SDEINT.V_U$CV.A"}
+    schema["SDEINT"]["V_T"] = columns  # V_ sans suffixe d'abord ; DMDINT n'est pas la zone SDE
+    assert "SDEINT.V_T.A" in {e["source"] for e in lineage(sql, columns=True, schema=schema)}
+
+
+def test_a_column_sqlglot_cannot_follow_does_not_lose_the_others() -> None:
+    schema = {"S": {"A": {"ID": "N", "X": "N"}, "B": {"ID": "N", "X": "N"}}}
+    sql = (
+        "INSERT INTO T (P, Q) SELECT ID, X FROM "
+        '(SELECT "ID" AS "id", X FROM S.A UNION SELECT ID, X FROM S.B)'
+    )
+    edges = lineage(sql, columns=True, schema=schema)
+    assert {(e["source"], e["target"]) for e in edges} == {("S.A.X", "T.Q"), ("S.B.X", "T.Q")}
+
+
 def test_join_mark_inside_a_select_expression_does_not_warn(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -237,11 +257,12 @@ def test_templated_names_found_in_the_dictionary_resolve_their_columns() -> None
     assert edges == [{"source": "DMDTRG.T_SIMLEY.CD_CALENDRIER", "target": "DMDTRG.T_OUT.A"}]
 
 
-def test_unknown_template_stays_masked() -> None:
+def test_table_behind_an_unknown_template_schema_is_found_by_name() -> None:
     schema = {"DMDTRG": {"T_SIMLEY": {"CD_CALENDRIER": "V"}}}
     sql = "INSERT INTO #SCH#.T_OUT (A) SELECT s.CD_CALENDRIER FROM #SCH#.T_SIMLEY s"
     edges = lineage(sql, columns=True, schema=schema)
-    assert edges == [{"source": "#SCH#.T_SIMLEY.CD_CALENDRIER", "target": "#SCH#.T_OUT.A"}]
+    # La table lue est retrouvee par son nom ; la cible, absente du dictionnaire, reste masquee.
+    assert edges == [{"source": "DMDTRG.T_SIMLEY.CD_CALENDRIER", "target": "#SCH#.T_OUT.A"}]
 
 
 def test_sql_lineage_tool_returns_mermaid_then_edges() -> None:

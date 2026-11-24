@@ -5,6 +5,7 @@ dans un identifiant, pas en premiere position) avant le parsing, puis restitues 
 """
 
 import argparse
+import contextlib
 import re
 import sys
 from collections.abc import Mapping
@@ -14,6 +15,7 @@ from typing import cast
 import sqlglot
 from sqlglot import exp
 from sqlglot.dialects.oracle import Oracle
+from sqlglot.lineage import Node
 from sqlglot.lineage import lineage as _column_lineage
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.schema import MappingSchema, Schema, ensure_schema
@@ -58,22 +60,28 @@ def resolve_known_templates(sql: str, schema: Schema) -> str:
     return _MASK.sub(lambda m: m[1] if known(m[1]) else m[0], sql)
 
 
-def default_table(table: str, schema: Schema, source: bool = True) -> tuple[str, str] | None:
-    """(schema, nom) d'une table nommee sans schema, dans cet ordre :
-    1. un `*TRG` qui la porte ;
-    2. pour une source, la vue `V_<table>$C`, `$V` puis `$CV` d'un `*INT` ;
-    3. le premier schema qui la porte (une meme table existe souvent en SDESTG et DMDSTG ;
-       sqlglot refuserait l'ambiguite)."""
+def default_table(
+    table: str, schema: Schema, source: bool = True, db: str = ""
+) -> tuple[str, str] | None:
+    """(schema, nom) de la table `db.table` absente du dictionnaire, ou nommee sans schema
+    (`db` vide ou gabarit non resolu), dans cet ordre :
+    1. sans schema : un `*TRG` qui la porte ;
+    2. pour une source : la vue `V_<table>`, puis `V_<table>$C`, `$V`, `$CV` d'un `*INT`
+       (de la zone de `db` : SDETRG.T -> SDEINT.V_T) ;
+    3. sans schema : le premier schema qui la porte (une meme table existe souvent en SDESTG et
+       DMDSTG ; sqlglot refuserait l'ambiguite).
+    None si la table est deja au dictionnaire, ou introuvable."""
     if not isinstance(schema, MappingSchema):
         return None
     mapping = cast("Mapping[str, Mapping[str, object]]", schema.mapping)
-    name = table.upper()
-    views = [f"V_{name}{suffix}" for suffix in ("$C", "$V", "$CV")] if source else []
-    found = [(o, name) for o, tables in mapping.items() if o.endswith("TRG") and name in tables]
-    found += [
-        (o, v) for v in views for o, tables in mapping.items() if o.endswith("INT") and v in tables
-    ]
-    found += [(o, name) for o, tables in mapping.items() if name in tables]
+    name, db = table.upper(), "" if db.upper().startswith("TPL#") else db.upper()
+    if db and name in mapping.get(db, ()):
+        return None
+    found = [] if db else [(o, name) for o in mapping if o.endswith("TRG") and name in mapping[o]]
+    views = [f"V_{name}{suffix}" for suffix in ("", "$C", "$V", "$CV")] if source else []
+    zone = [o for o in mapping if o.endswith("INT") and o.startswith(db[:3])]
+    found += [(o, v) for v in views for o in zone if v in mapping[o]]
+    found += [] if db else [(o, name) for o in mapping if name in mapping[o]]
     return found[0] if found else None
 
 
@@ -144,8 +152,9 @@ def lineage(
         ctes = {c.alias_or_name.upper() for c in stmt.find_all(exp.CTE)}
         written = stmt.this.find(exp.Table)
         for table in stmt.find_all(exp.Table):
-            bare = table.name and not table.db and table.name.upper() not in ctes
-            if bare and (found := default_table(table.name, mapping, table is not written)):
+            named = table.name and table.name.upper() not in ctes
+            source = table is not written
+            if named and (found := default_table(table.name, mapping, source, table.db)):
                 if not table.alias:  # `T.COL` doit encore designer la table renommee
                     table.set("alias", exp.TableAlias(this=exp.to_identifier(table.name)))
                 table.set("db", exp.to_identifier(found[0]))
@@ -176,14 +185,27 @@ def lineage(
             keys.append("*" if isinstance(sel, exp.Star) else f"C{i}")
             if keys[-1] != "*":
                 sel.replace(exp.alias_(sel.unalias(), keys[-1]))
-        nodes = _column_lineage(None, query, mapping, dialect="oracle")
+        nodes = _nodes(query, mapping, keys)
         for key, col in zip(keys, cols, strict=False):
             dst = f"{out}.{_unmask(col)}"
-            for leaf in nodes[key].walk():
+            for leaf in nodes[key].walk() if key in nodes else ():
                 if not leaf.downstream and isinstance(leaf.expression, exp.Table):
                     name = _unmask(leaf.name.rsplit(".", 1)[-1].strip('"'))
                     edges[f"{_name(leaf.expression)}.{name}", dst] = None
     return [{"source": s, "target": t} for s, t in edges]
+
+
+def _nodes(query: exp.Query, schema: Schema, keys: list[str]) -> dict[str, Node]:
+    """Lineage de chaque colonne de sortie. Si sqlglot echoue sur une colonne (`Could not find X`
+    dans un UNION dont les branches ne la nomment pas pareil), les autres sont gardees."""
+    try:
+        return _column_lineage(None, query, schema, dialect="oracle")
+    except ValueError:
+        nodes = {}
+        for key in (k for k in keys if k != "*"):
+            with contextlib.suppress(ValueError):
+                nodes[key] = _column_lineage(key, query, schema, dialect="oracle")
+        return nodes
 
 
 def to_mermaid(edges: list[dict[str, str]], columns: bool = False) -> str:

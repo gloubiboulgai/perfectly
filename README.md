@@ -343,9 +343,13 @@ l'eau : `--resume` reprend apres un arret : il saute les operations reussies et 
 sans table cible est analysee si c'est un `INSERT`/`MERGE`, sinon marquee `sans_cible`. Les blocs
 PL/SQL (`BEGIN`/`DECLARE`, meme precedes d'un commentaire ou d'un label `<<x>>`) sont marques
 `non_analysable:plsql`. Un template qui nomme un schema ou une table du dictionnaire
-(`#DMDTRG#.#T#`) est lu comme ce nom, pour retrouver ses colonnes. Une table nommee sans schema est cherchee
-dans cet ordre : un `*TRG` qui la porte ; pour une source, la vue `V_<table>$C`, `$V` puis `$CV`
-d'un `*INT` ; sinon le premier schema qui la porte (ex. SDESTG et DMDSTG).
+(`#DMDTRG#.#T#`) est lu comme ce nom, pour retrouver ses colonnes. Une table nommee sans schema (ou derriere un
+`#SCH#` non resolu) est cherchee dans cet ordre : un `*TRG` qui la porte ; pour une source, la
+vue `V_<table>`, puis `V_<table>$C`, `$V`, `$CV` d'un `*INT` ; sinon le premier schema qui la
+porte (ex. SDESTG et DMDSTG). Une source qualifiee absente du dictionnaire (`SDETRG.T`) est
+cherchee dans les memes vues du `*INT` de sa zone (`SDEINT`). Une colonne que sqlglot ne sait
+pas suivre (`Could not find X` : branches d'un `UNION` qui ne la nomment pas pareil) reste sans
+source, sans faire echouer les autres colonnes de l'operation.
 
 Options : tables cibles en arguments, `-n` (nombre d'operations), `-j` (processus), `--resume`.
 Chaque operation est limitee a 60 s (Unix). Sorties dans `artifacts/lineage_coverage/` :

@@ -1,80 +1,85 @@
-# Rétro-doc : documenter les tables à partir de ce qui existe
+# Rétro-doc
 
-Cette page explique les concepts. Les commandes et options sont dans le
-[README](../README.md#retro-doc).
+## En bref
 
-## 1. Le problème
+- **Quoi** : générer la doc des tables SDA/SDE du DWH : description, grain, clé primaire, sens et règle de calcul de chaque colonne.
+- **Source principale** : le SQL des opérations ETL, ses commentaires et la description des opérations. Le dictionnaire Oracle est considéré comme vide.
+- **Méthode** : le LLM lit chaque opération, puis rédige la doc de la table. Il n'emploie que des colonnes et des termes métier vus dans les opérations.
+- **Glossaire** : appliqué à la fin par le code, sans LLM, aux noms techniques que le LLM n'a pas expliqués.
+- **Fiabilité** : chaque règle porte la liste des opérations d'où elle vient, ajoutée par le code, et une confiance (`basse`, `moyenne`, `haute`).
+- **Points ouverts** : nombre de passes LLM par opération, seuil des opérations trop longues (section 3).
 
-La plupart des tables du DWH n'ont pas de documentation, ou une documentation périmée. Or
-l'agent vivia, comme un nouvel arrivant, écrit du SQL juste seulement s'il sait :
-- ce que contient une table ;
-- ce que représente une ligne ;
-- comment chaque colonne est calculée.
+Commandes et options : [README](../README.md#retro-doc). Code : `src/vivia/retrodoc/`.
 
-Ces informations existent, mais éparpillées :
-- dans le dictionnaire Oracle (types, commentaires, clés) ;
-- dans les données (taux de nulls, valeurs) ;
-- dans le framework ETL (flux, sources) ;
-- surtout dans le SQL des opérations.
+## 1. Besoin
 
-La rétro-doc les rassemble et en tire une documentation lisible.
+**Sans grain, clé et règles de calcul, l'agent vivia écrit du SQL faux. Ces informations ne sont documentées nulle part, sauf dans le SQL de l'ETL.**
 
-## 2. Le principe : le code collecte, le LLM rédige
+- Le dictionnaire Oracle (commentaires de tables et de colonnes) est vide à 99 % : on ne compte pas dessus.
+- L'information utile est dans les opérations : expressions de calcul, commentaires du SQL, description de l'opération.
+- Les noms techniques (tables, colonnes) sont souvent abrégés : il faut les relier à un sens métier.
 
-Un LLM laissé libre invente : un acronyme développé au hasard, une règle de calcul plausible
-mais fausse. La rétro-doc sépare donc strictement deux rôles :
+## 2. Architecture
 
-| | Qui | Exemples |
-|---|---|---|
-| **Faits** | le code, de façon déterministe | colonnes, types, clé primaire, taux de nulls, flux producteurs et consommateurs, SQL des opérations |
-| **Rédaction** | le LLM, à partir des faits seulement | description de la table, grain, règle de calcul de chaque colonne en français |
-
-Le LLM reçoit des règles strictes (`prompts/system.j2`) :
-- **Aucune supposition** : une information absente s'écrit « non déterminé ».
-- **Acronymes** : il n'en développe un que si le glossaire ou un commentaire Oracle le
-  définit. Sinon il le liste dans `acronymes_non_resolus`.
-- **Règles de calcul** : il paraphrase le SQL, sans rien ajouter. Une expression ambiguë finit
-  par « (à confirmer) ».
-- **Preuve** : chaque règle cite le flux et la CTE où elle se lit.
-- **Confiance** : `haute` si lue directement dans le SQL, `moyenne` si déduite, `basse` si
-  supposée.
-
-Le LLM doit répondre en JSON conforme à un schéma (`doc.py`). Si la réponse est invalide,
-l'erreur lui est renvoyée pour qu'il la corrige, avec 3 essais au plus.
-
-## 3. Le cycle de vie d'une documentation
+**Cinq étapes : faits (code), lecture de chaque opération (LLM), rédaction de la table (LLM), expansion des noms par le glossaire (code), assemblage (code).**
 
 ```mermaid
-flowchart LR
-  S["select<br/>tables les plus lues"] --> F["facts/<br/>faits du code"]
-  F --> E{"empreinte<br/>changée ?"}
-  E -- oui --> L["draft/<br/>texte du LLM"]
-  E -- non --> K["draft/ existant<br/>réutilisé"]
-  L --> D["doc/<br/>JSON final"]
-  K --> D
-  O["overrides/<br/>corrections humaines"] --> D
+flowchart TD
+  SQL["SQL des opérations<br/>commentaires, descriptions"] --> F
+  ORA["Oracle<br/>colonnes, types, profil, 3 lignes"] --> F
+  F["1. Faits (code)<br/>flux, opérations, candidats PK"] --> OP
+  F -- "opération trop longue" --> MAN["Documentation à la main<br/>(seuil de taille)"]
+  OP["2. Lecture de chaque opération (LLM)<br/>nom technique → sens métier<br/>règles de calcul, indices de clé"] --> T
+  T["3. Rédaction de la table (LLM)<br/>description, grain, PK, colonnes"] --> G
+  GL["Glossaire"] --> G
+  G["4. Expansion des noms (code)<br/>préfixes, suffixes, glossaire"] --> D
+  MAN --> OV
+  OV["overrides/<br/>corrections manuelles"] --> D
+  D["5. Doc de la table<br/>doc/SCHEMA.TABLE.json"]
 ```
 
-1. **Sélection** (`select`) : les N tables SDA/SDE lues par le plus de flux, d'après
-   `V_M_TRAC_DATA`. On documente d'abord ce qui sert le plus.
-2. **Faits** (`facts/`) : tout ce que le code sait de la table, sans LLM :
-   - dictionnaire ;
-   - profil sur échantillon et 5 lignes d'exemple ;
-   - flux qui l'écrivent et qui la lisent, avec leur fréquence ;
-   - SQL de toutes les opérations de ces flux, tables intermédiaires comprises ;
-   - colonnes des tables sources ;
-   - termes du glossaire présents dans la table ou son SQL.
-3. **Empreinte** : un hash du SQL, du schéma, des sources et du glossaire, sans les
-   statistiques. Si elle n'a pas changé, le texte précédent est réutilisé et le LLM n'est pas
-   rappelé. Relancer souvent coûte donc presque rien.
-4. **Rédaction** (`draft/`) : le texte du LLM, avec le modèle et la date.
-5. **Assemblage** (`doc/`) : faits + rédaction, puis les **corrections humaines** par-dessus.
+### 1. Faits (code)
 
-## 4. Corriger une documentation
+- Table : colonnes, types, profil sur échantillon (taux de nulls, cardinalité, 3 lignes). Commentaires Oracle ignorés.
+- ETL : flux producteurs et consommateurs ; SQL et description de chaque opération, tables intermédiaires comprises.
+- Candidats à la clé : colonnes sans null dont toutes les valeurs sont distinctes.
+- Opération trop longue : sort du pipeline, documentation à la main dans `overrides/`.
 
-Un expert qui relit et trouve une erreur ne modifie pas `doc/`, qui est régénéré à chaque run.
-Il écrit `artifacts/retrodoc/overrides/SCHEMA.TABLE.json`, avec seulement les champs à
-corriger :
+### 2. Lecture de chaque opération (LLM, une passe par opération)
+
+Entrée : SQL et description d'une opération. Sortie :
+
+- nom technique → sens métier, seulement si un commentaire du SQL ou la description le donne ;
+- règle de calcul de chaque colonne produite, en paraphrase du SQL ;
+- indices de clé : `MERGE ON`, `GROUP BY`, `PARTITION BY` ;
+- pour chaque élément : confiance (`basse`, `moyenne`, `haute`).
+
+La preuve n'est pas demandée au LLM : le code sait quelle opération il a envoyée et l'attache à chaque élément (`flux`, `operation`).
+
+### 3. Rédaction de la table (LLM)
+
+Entrée : sorties de l'étape 2 et faits. Sortie : description, grain, clé primaire, colonnes.
+
+- Clé : choisie parmi les candidats, d'après les indices de clé des opérations qui écrivent dans la table, le nom de la table et des colonnes, et les lignes d'exemple.
+- Le LLM n'emploie que des colonnes et des termes vus dans les opérations ; sinon « non déterminé ».
+- Contrôle (code) : les doublons de la clé choisie sont comptés sur toute la table ; zéro doublon donne `pk_verifiee` = oui.
+- Preuve d'une colonne (code) : liste des opérations de l'étape 2 qui la décrivent. Chaque entrée donne les arguments de l'outil `get_operation`, pour relire le SQL source.
+
+### 4. Expansion des noms (code)
+
+Pour chaque nom que le LLM n'a pas expliqué : découpage des préfixes et suffixes (`V_F_`, `DL_`, `FK_`, `CD_`), recherche de chaque morceau dans le glossaire. Morceau introuvable : listé dans `termes_non_resolus`.
+
+### 5. Assemblage (code)
+
+Faits + rédaction + expansion, puis `overrides/` par-dessus. Le LLM n'est rappelé que si le SQL ou le schéma change ; un ajout au glossaire rejoue seulement l'étape 4.
+
+### Corrections manuelles
+
+Les corrections se font dans des fichiers séparés, appliqués en dernier (étape 5) et jamais écrasés.
+
+- Ne pas modifier `doc/` : il est régénéré à chaque exécution.
+- Relire en priorité les colonnes en `confiance: basse` et les tables avec `pk_verifiee` = non.
+- Corriger une table : écrire `artifacts/retrodoc/overrides/SCHEMA.TABLE.json`, avec uniquement les champs à corriger.
 
 ```json
 {
@@ -85,47 +90,69 @@ corriger :
 }
 ```
 
-Ce fichier est fusionné par-dessus le résultat et gagne toujours. Une régénération ne l'écrase
-jamais.
+- Corriger un terme dans toutes les tables : l'ajouter au glossaire `artifacts/retrodoc/glossaire.json` (`{"TERME": "définition"}`). Commencer par ceux listés dans `termes_non_resolus`.
 
-Le **glossaire** (`artifacts/retrodoc/glossaire.json`, `{"ACRONYME": "définition"}`) est le
-levier le plus efficace. Chaque acronyme ajouté sera développé dans toutes les tables qui
-l'emploient, et la liste `acronymes_non_resolus` dit lesquels ajouter en priorité.
+### Exemple de doc produite (table fictive)
 
-## 5. Le document produit
+```json
+{
+  "table": "SDETRG.F_ENCOURS",
+  "description": "Encours des contrats de crédit, un instantané par chargement.",
+  "grain": "une ligne = un contrat à la date de chargement",
+  "pk": ["ID_CONTRAT", "DT_CHARGEMENT"],
+  "pk_verifiee": true,
+  "colonnes": {
+    "MT_ENC_NET": {
+      "description": "Encours net du contrat.",
+      "regle_calcul": "MT_ENC_BRUT moins MT_PROV, 0 si négatif.",
+      "preuve": [
+        {"flux": "CH_RISQUE.F_P_ENCOURS", "operation": 2},
+        {"flux": "CH_RISQUE.F_ENCOURS", "operation": 3}
+      ],
+      "confiance": "haute"
+    },
+    "CD_RGPT": {
+      "description": "Code (CD_) de regroupement (RGPT, glossaire).",
+      "preuve": [],
+      "confiance": "basse"
+    }
+  },
+  "termes_non_resolus": ["XQT"]
+}
+```
 
-Un JSON par table (`doc/SCHEMA.TABLE.json`) :
+## 3. État
 
-| Champ | Contenu | Source |
-|---|---|---|
-| `description`, `grain` | à quoi sert la table, ce que représente une ligne | LLM |
-| `pk`, `flux_producteurs`, `flux_consommateurs`, `sources` | structure et place dans l'ETL | code |
-| `colonnes.<NOM>` | type, commentaire, taux de nulls, cardinalité | code |
-| | description, `regle_calcul`, `origine`, `preuve`, `confiance` | LLM |
-| `acronymes_non_resolus` | acronymes à ajouter au glossaire | LLM |
-| `meta` | empreinte, modèle, date, taille de l'échantillon | code |
+**La collecte des faits et une rédaction en une seule passe existent. La lecture par opération, la clé primaire et l'expansion par le glossaire restent à faire.**
 
-**Lire `confiance`** : à `basse`, le LLM a supposé. Ces colonnes sont à relire en priorité,
-ou à corriger par un fichier `overrides/`.
+### Existe
 
-## 6. Limites
+- Collecte des faits : colonnes, profil, flux, SQL des opérations.
+- Rédaction de la table en une seule passe LLM (JSON validé par un schéma, 3 essais).
+- Empreinte : pas de nouvel appel au LLM si les faits n'ont pas changé.
+- Assemblage et corrections `overrides/`.
 
-- **Les règles de calcul sont paraphrasées par le LLM.** Elles sont fidèles au SQL quand
-  `confiance` vaut `haute`, mais ne sont pas vérifiées automatiquement.
-- **L'`origine` des colonnes est déduite par le LLM** à partir du SQL. Le graphe de lineage
-  ([lineage.md](lineage.md)) la calcule maintenant de façon déterministe pour environ 90 % des
-  colonnes. Le brancher comme un fait est la prochaine amélioration.
-- **Profil sur échantillon** : les taux de nulls et les cardinalités sont des estimations.
-- **LLM local** (Ollama par défaut) : rien ne sort de la machine, mais la qualité dépend du
-  modèle. Le modèle utilisé est noté dans `meta.modele`.
+### Reste à faire
 
-## 7. Où est le code
+- **Faits** : 3 lignes d'exemple au lieu de 5, commentaires Oracle ignorés, description des opérations, candidats à la clé.
+- **Étape 2** : une passe LLM par opération, et la preuve structurée (`flux`, `operation`) attachée par le code. Aujourd'hui, tout le SQL de la table part dans un seul prompt.
+- **Étape 3** : choix et contrôle de la clé primaire.
+- **Étape 4** : expansion par le glossaire. Aujourd'hui, le glossaire est donné au LLM dans le prompt.
+- **Empreinte** : retirer le glossaire, qui ne passe plus par le LLM.
+- **Opérations trop longues** : mesurer la taille et écarter au-delà du seuil. Aujourd'hui, au-delà de 128k tokens, Ollama tronque le prompt sans erreur.
 
-| Fichier | Rôle |
-|---|---|
-| `src/vivia/retrodoc/collect.py` | faits : dictionnaire, profil, exemples, flux, SQL, glossaire |
-| `src/vivia/retrodoc/sql.py` | requêtes Oracle de la rétro-doc |
-| `src/vivia/retrodoc/llm.py` | appel au LLM (sortie JSON validée, nouvel essai en cas d'erreur) |
-| `src/vivia/retrodoc/prompts/` | consignes (`system.j2`) et présentation des faits (`table.j2`) |
-| `src/vivia/retrodoc/doc.py` | schéma de la rédaction et assemblage du document final |
-| `src/vivia/retrodoc/cli.py` | commandes `select` et `run`, empreinte, stockage |
+### Décisions
+
+- **Opérations trop longues** : option A retenue pour démarrer. Les écarter et les documenter à la main dans `overrides/`, éventuellement avec un LLM en chat, groupe d'opérations par groupe. Option B, plus tard si A coûte trop de travail manuel : découper le SQL en blocs `WITH`, une passe LLM par CTE.
+- **Seuil des opérations trop longues** : à fixer, sur la qualité des réponses du LLM (par exemple 150 000 caractères).
+- **Passes LLM par opération** : une seule passe, ou une par sujet. Proposition : une seule, et une passe dédiée à la clé seulement si la qualité ne suit pas.
+
+## 4. Limites
+
+**Les règles de calcul viennent du LLM et ne sont pas vérifiées automatiquement.**
+
+- **Règles de calcul** : paraphrasées par le LLM. La `confiance` est donnée par le LLM lui-même : elle sert à prioriser la relecture, pas à prouver la règle.
+- **`origine` des colonnes** : déduite par le LLM. Le graphe de lineage ([lineage.md](lineage.md)) la calcule de façon déterministe pour environ 90 % des colonnes. Prochaine étape : l'utiliser comme fait.
+- **Profil sur échantillon** : taux de nulls et cardinalités approximatifs, d'où le contrôle de la clé sur toute la table.
+- **Corrections obsolètes** : un fichier `overrides/` n'est pas invalidé quand le SQL change. Une correction peut devenir fausse sans alerte.
+- **LLM local** (Ollama) : aucune donnée ne sort de la machine, mais la qualité dépend du modèle (noté dans `meta.modele`).

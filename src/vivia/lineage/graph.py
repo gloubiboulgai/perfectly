@@ -4,10 +4,15 @@
 
 Un noeud `SCHEMA.TABLE.*` designe toute la table : cible d'un filtre (la colonne source choisit
 les lignes), ou extremite d'un lien `table` (un `*` sur une table hors dictionnaire, colonnes
-inconnues). Le parcours le developpe en toutes les colonnes de la table."""
+inconnues). Le parcours le developpe en toutes les colonnes de la table.
+
+Le texte des outils separe les valeurs (chemins de liens `valeur` et `table`) des lignes
+(liens `filtre` qui touchent ce chemin) : le LLM n'a pas a reconstituer pourquoi une colonne
+est touchee."""
 
 import csv
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -18,6 +23,18 @@ from vivia.oracle.format import MAX_CHARS
 
 GRAPH = Path("artifacts/lineage/edges.csv")
 VIEW = "VUE"  # `chain` d'une arete issue du texte d'une vue (`flow` = SCHEMA.VUE)
+DATA = frozenset({VALUE, TABLE})  # liens qui portent des valeurs
+FILTERS = frozenset({FILTER})  # liens qui choisissent des lignes
+ANY = DATA | FILTERS
+SHOWN = 30  # noms affiches au plus dans une liste
+FILTERS_UP = (
+    "Ces colonnes choisissent les lignes des tables du chemin (WHERE, jointure, GROUP BY) ; "
+    "get_operation montre la condition."
+)
+ROWS_DOWN = (
+    "La colonne filtre ou joint ces tables : elles peuvent gagner, perdre ou changer de lignes ; "
+    "get_operation montre la condition."
+)
 
 type Index = dict[str, list["Edge"]]
 
@@ -34,13 +51,7 @@ class Edge(NamedTuple):
         where = f"vue {self.flow}" if self.chain == VIEW else (
             f"flux {self.flow} op {self.operation_nr} (chaine {self.chain})"
         )  # fmt: skip
-        return where + KIND_LABELS.get(self.kind, "")
-
-
-KIND_LABELS = {
-    FILTER: " · filtre : choisit les lignes de la table",
-    TABLE: " · niveau table : `*` non developpe, colonnes inconnues",
-}
+        return where + (" · niveau table : `*` non developpe" if self.kind == TABLE else "")
 
 
 class Graph(NamedTuple):
@@ -106,24 +117,36 @@ def resolve(column: str, graph: Graph) -> str:
     )
 
 
-def _next(node: str, index: Index, graph: Graph) -> list[Edge]:
-    """Aretes qui partent de `node` : les siennes et celles de toute sa table (`T.*`) ; pour
-    `T.*`, celles de chaque colonne de la table."""
+def _next(node: str, index: Index, graph: Graph, kinds: frozenset[str]) -> list[Edge]:
+    """Aretes de nature `kinds` qui partent de `node` : les siennes et celles de toute sa table
+    (`T.*`) ; pour `T.*`, celles de chaque colonne de la table."""
     table = _table(node)
     if node.endswith(".*"):
-        return [e for n in sorted(graph.tables.get(table, ())) for e in index.get(n, ())]
-    return index.get(node, []) + index.get(f"{table}.*", [])
+        edges = [e for n in sorted(graph.tables.get(table, ())) for e in index.get(n, ())]
+    else:
+        edges = index.get(node, []) + index.get(f"{table}.*", [])
+    return [e for e in edges if e.kind in kinds]
 
 
-def walk(node: str, graph: Graph, upstream: bool) -> list[list[Edge]]:
-    """Aretes par niveau a partir de `node`, chaque noeud developpe une seule fois (les
+def _end(edge: Edge, upstream: bool) -> str:
+    return edge.source if upstream else edge.target
+
+
+def _index(graph: Graph, upstream: bool) -> Index:
+    return graph.up if upstream else graph.down
+
+
+def walk(
+    starts: Iterable[str], graph: Graph, upstream: bool, kinds: frozenset[str] = DATA
+) -> list[list[Edge]]:
+    """Aretes par niveau a partir de `starts`, chaque noeud developpe une seule fois (les
     chargements incrementaux bouclent : T lit T)."""
-    index = graph.up if upstream else graph.down
-    levels, seen, frontier = [], {node}, [node]
+    index = _index(graph, upstream)
+    frontier = list(dict.fromkeys(starts))
+    levels, seen = [], set(frontier)
     while frontier:
-        level = list(dict.fromkeys(e for n in frontier for e in _next(n, index, graph)))
-        nxt = [e.source if upstream else e.target for e in level]
-        frontier = list(dict.fromkeys(n for n in nxt if n not in seen))
+        level = list(dict.fromkeys(e for n in frontier for e in _next(n, index, graph, kinds)))
+        frontier = [n for n in dict.fromkeys(_end(e, upstream) for e in level) if n not in seen]
         seen.update(frontier)
         if level:
             levels.append(level)
@@ -131,48 +154,72 @@ def walk(node: str, graph: Graph, upstream: bool) -> list[list[Edge]]:
 
 
 def report(column: str, upstream: bool) -> str:
-    """Texte renvoye par trace_column (`upstream`) et find_impacts : les aretes par niveau, puis
-    les extremites (origines sans source connue, ou colonnes que rien ne lit)."""
+    """Texte renvoye par trace_column (`upstream`) et find_impacts : d'abord les valeurs (liens
+    par niveau, extremites), puis les lignes (filtres qui touchent ce chemin). La partie lignes,
+    courte, est toujours affichee ; la partie valeurs est coupee si elle depasse."""
     graph = load()
     node = resolve(column, graph)
-    index = graph.up if upstream else graph.down
-    levels = walk(node, graph, upstream)
+    levels = walk([node], graph, upstream)
+    index = _index(graph, upstream)
+    path = [node, *(_end(e, upstream) for level in levels for e in level)]
+    filters = list(dict.fromkeys(e for n in path for e in _next(n, index, graph, FILTERS)))
     date = datetime.fromtimestamp(GRAPH.stat().st_mtime).strftime("%d/%m/%Y %H:%M")
-    title = "Sources" if upstream else "Impacts"
-    head = f"{title} de `{node}` (graphe du {date}) :"
-    if not levels:
+    head = f"{'Sources' if upstream else 'Impacts'} de `{node}` (graphe du {date}) :"
+    if not levels and not filters:
         nothing = "aucune source : constante, ou table chargee hors des operations ELT."
         return f"{head} {nothing if upstream else 'aucune operation ni vue ne la lit.'}"
-    reached = {e.source if upstream else e.target for level in levels for e in level}
-    ends = sorted(n for n in reached if not _next(n, index, graph))
-    arrow = "<-" if upstream else "->"
+    rows = _rows(filters, graph, upstream)
+    values = _values(levels, graph, upstream, MAX_CHARS - len("\n".join(rows)))
+    return "\n".join([head, *values, *rows])
+
+
+def _values(levels: list[list[Edge]], graph: Graph, upstream: bool, budget: int) -> list[str]:
+    title = "Origines des valeurs" if upstream else "Valeurs touchees"
+    if not levels:
+        return ["", f"{title} : aucune."]
+    index = _index(graph, upstream)
+    reached = {_end(e, upstream) for level in levels for e in level}
+    ends = sorted(n for n in reached if not _next(n, index, graph, DATA))
     label = "Origines" if upstream else "Colonnes finales"
-    more = " …" if len(ends) > 30 else ""
-    lines = [head, "", f"{label} : " + ", ".join(f"`{n}`" for n in ends[:30]) + more]
-    kinds = {e.kind for level in levels for e in level}
-    if kinds - {VALUE}:
-        lines += [
-            "",
-            "`T.*` = toute la table T." + "".join(LEGEND[k] for k in sorted(kinds - {VALUE})),
-        ]
-    total = sum(map(len, levels))
-    shown = 0
+    lines = ["", f"## {title}", "", f"{label} : {_names(ends)}"]
+    if any(e.kind == TABLE for level in levels for e in level):
+        lines.append("`T.*` = toute la table T : un `SELECT *` sur une table hors dictionnaire, "
+                     "on sait quelle table alimente l'autre, pas quelles colonnes.")  # fmt: skip
+    arrow, total, shown = "<-" if upstream else "->", sum(map(len, levels)), 0
     for depth, level in enumerate(levels, 1):
         lines += ["", f"Niveau {depth}"]
         for e in level:
             a, b = (e.target, e.source) if upstream else (e.source, e.target)
             lines.append(f"- `{a}` {arrow} `{b}` — {e.via()}")
             shown += 1
-            if sum(map(len, lines)) > MAX_CHARS:
+            if sum(map(len, lines)) > budget:
                 lines.append(f"\n… {total - shown} liens de plus : partir d'une colonne du "
                              "dernier niveau affiche.")  # fmt: skip
-                return "\n".join(lines)
-    return "\n".join(lines)
+                return lines
+    return lines
 
 
-LEGEND = {
-    FILTER: " Filtre : la colonne source choisit les lignes de la table cible (WHERE, jointure, "
-    "GROUP BY) ; toute la table est donc touchee, get_operation montre la condition.",
-    TABLE: " Niveau table : un `SELECT *` sur une table hors dictionnaire ; on sait quelle table "
-    "alimente l'autre, pas quelles colonnes.",
-}
+def _rows(filters: list[Edge], graph: Graph, upstream: bool) -> list[str]:
+    """Vers l'aval : les tables filtrees par le chemin, puis tout ce qu'elles alimentent. Vers
+    l'amont : les colonnes qui filtrent les tables du chemin."""
+    if not filters:
+        return []
+    if upstream:
+        found = [f"- `{e.source}` filtre `{_table(e.target)}` — {e.via()}" for e in filters]
+        return ["", "## Filtres", "", FILTERS_UP, *_capped(found)]
+    found = [f"- `{_table(e.target)}` filtree par `{e.source}` — {e.via()}" for e in filters]
+    lines = ["", "## Lignes touchees", "", ROWS_DOWN, *_capped(found)]
+    filtered = {_table(e.target) for e in filters}
+    below = {_table(e.target) for level in walk({e.target for e in filters}, graph, False, ANY)
+             for e in level} - filtered  # fmt: skip
+    if below:
+        lines += ["", f"Tables alimentees par ces tables ({len(below)}) : {_names(sorted(below))}"]
+    return lines
+
+
+def _capped(lines: list[str]) -> list[str]:
+    return lines[:SHOWN] + ([f"- … {len(lines) - SHOWN} de plus"] if len(lines) > SHOWN else [])
+
+
+def _names(names: list[str]) -> str:
+    return ", ".join(f"`{n}`" for n in names[:SHOWN]) + (" …" if len(names) > SHOWN else "")

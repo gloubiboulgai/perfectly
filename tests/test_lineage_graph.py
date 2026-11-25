@@ -64,19 +64,30 @@ class GraphTests(unittest.TestCase):
         self.use(None)
         self.assertIn("vivia-lineage-coverage", trace_column("SDETRG.T.A"))
 
-    def test_a_filter_column_impacts_every_column_of_the_filtered_table(self) -> None:
+    def test_values_and_rows_touched_are_reported_apart(self) -> None:
         self.use([
+            ("SDESTG.CLIENT.STATUT", "SDETRG.P_TIERS.STATUT", "CH", "F_T", 1, "valeur"),
             ("SDESTG.CLIENT.STATUT", "SDETRG.P_TIERS.*", "CH", "F_T", 1, "filtre"),
             ("SDESTG.CLIENT.ID", "SDETRG.P_TIERS.ID", "CH", "F_T", 1, "valeur"),
             ("SDETRG.P_TIERS.ID", "DMDTRG.R.ID", "CH2", "F_R", 1, "valeur"),
         ])  # fmt: skip
         text = find_impacts("CLIENT.STATUT")
-        self.assertIn("`SDESTG.CLIENT.STATUT` -> `SDETRG.P_TIERS.*`", text)
-        self.assertIn("filtre : choisit les lignes de la table", text)
-        self.assertIn("- `SDETRG.P_TIERS.ID` -> `DMDTRG.R.ID`", text)  # suite via toute la table
-        self.assertIn("Colonnes finales : `DMDTRG.R.ID`", text)
-        # Vers l'amont, le filtre fait partie de ce qui determine la colonne.
-        self.assertIn("`SDETRG.P_TIERS.*` <- `SDESTG.CLIENT.STATUT`", trace_column("R.ID"))
+        values, rows = text.split("## Lignes touchees")
+        self.assertIn("Colonnes finales : `SDETRG.P_TIERS.STATUT`", values)
+        self.assertNotIn("DMDTRG.R.ID", values)  # touchee par ses lignes, pas par sa valeur
+        self.assertIn("- `SDETRG.P_TIERS` filtree par `SDESTG.CLIENT.STATUT` — flux F_T", rows)
+        self.assertIn("Tables alimentees par ces tables (1) : `DMDTRG.R`", rows)
+
+        text = trace_column("R.ID")
+        values, rows = text.split("## Filtres")
+        self.assertIn("Origines : `SDESTG.CLIENT.ID`", values)
+        self.assertIn("- `SDESTG.CLIENT.STATUT` filtre `SDETRG.P_TIERS` — flux F_T", rows)
+
+    def test_a_filter_only_column_has_no_value_impact_but_rows(self) -> None:
+        self.use([("SDESTG.CLIENT.STATUT", "SDETRG.P_TIERS.*", "CH", "F_T", 1, "filtre")])
+        text = find_impacts("SDESTG.CLIENT.STATUT")
+        self.assertIn("Valeurs touchees : aucune.", text)
+        self.assertIn("`SDETRG.P_TIERS` filtree par", text)
 
     def test_a_column_behind_an_unexpanded_star_falls_back_to_the_table_level(self) -> None:
         self.use([
@@ -87,7 +98,15 @@ class GraphTests(unittest.TestCase):
         self.assertIn("Impacts de `X.INCONNUE.K`", text)
         self.assertIn("niveau table : `*` non developpe", text)
         self.assertIn("Colonnes finales : `DMDTRG.R.M`", text)
+        self.assertNotIn("## Lignes touchees", text)
         self.assertIn("`SDETRG.T.*` <- `X.INCONNUE.*`", trace_column("SDETRG.T.A"))
+
+    def test_a_long_value_section_never_hides_the_rows(self) -> None:
+        wide = [("S.T.K", f"S.U{i}.C", "CH", "F", i, "valeur") for i in range(2000)]
+        self.use([*wide, ("S.T.K", "S.V.*", "CH", "F", 1, "filtre")])
+        text = find_impacts("S.T.K")
+        self.assertIn("liens de plus", text)
+        self.assertIn("`S.V` filtree par `S.T.K`", text)
 
     def test_a_wide_graph_is_cut_with_a_count(self) -> None:
         self.use([("S.T.K", f"S.U{i}.C", "CH", "F", i) for i in range(2000)])

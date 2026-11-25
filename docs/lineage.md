@@ -109,7 +109,15 @@ flowchart LR
 - Un noeud `TABLE.*` est développé en toutes les colonnes de la table. Un filtre sur
   `CLIENT.STATUT` touche donc `P_TIERS.*`, puis tout ce que les colonnes de `P_TIERS`
   alimentent. Une colonne d'une table connue seulement au niveau table passe par `TABLE.*`.
-  Les outils signalent ces liens (« filtre », « niveau table »).
+  La sortie des outils sépare les deux :
+  - **valeurs touchées** (ou, vers l'amont, **origines des valeurs**) : chemins faits de liens
+    de valeur et de niveau table, niveau par niveau ;
+  - **lignes touchées** : les tables que la colonne filtre ou joint, avec l'opération, puis les
+    tables qu'elles alimentent. Vers l'amont, la partie **filtres** liste les colonnes qui
+    choisissent les lignes des tables du chemin.
+
+  La partie lignes, courte, est toujours affichée ; c'est la partie valeurs qui est coupée si
+  la réponse est trop longue.
 
 Le graphe est une photo : il date du dernier run complet de `vivia-lineage-coverage`, et les
 outils affichent cette date. Il faut le relancer après des évolutions ETL, idéalement toutes

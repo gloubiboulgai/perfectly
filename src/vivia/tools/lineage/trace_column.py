@@ -20,8 +20,8 @@ def trace_column(
 ) -> str:
     """Trace where a column comes from, across every ETL operation and view, up to its origins.
 
-    Includes the filter columns that choose its rows, shown on the whole table `T.*`. Each hop
-    names its operation: get_operation(flow, operation_nr) shows the transformation.
+    The columns that filter its rows are listed apart. Each hop names its operation:
+    get_operation(flow, operation_nr) shows the transformation.
 
     Example: trace_column("SDETRG.F_AF_PMNT_DTL.MT_PMNT")
     """

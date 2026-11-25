@@ -9,8 +9,10 @@
   table cible, a travers CTE et sous-requetes. Le `WHERE` d'un `UPDATE` est pris en compte.
 - `table` : un `SELECT *` sur une table hors dictionnaire donne `SOURCE.* -> CIBLE.*` au lieu
   d'un lien vers une seule colonne. Une colonne nommee derriere ce `*` (`c.K`) devient `T.K`.
-- `trace_column` / `find_impacts` developpent `TABLE.*` en toutes ses colonnes, signalent les
-  liens filtre et niveau table, et acceptent une colonne connue seulement par sa table.
+- `trace_column` / `find_impacts` separent les valeurs (liens valeur et table, niveau par
+  niveau) des lignes (tables filtrees ou jointes, puis tables alimentees en aval ; vers l'amont,
+  colonnes qui filtrent). La partie lignes est toujours affichee. Une colonne connue seulement
+  par sa table est acceptee.
 - `vivia-lineage-coverage` : `etoile` compte les colonnes peut-etre derriere un `*` ; les tables
   lues seulement pour filtrer entrent dans `hors_trac` ; `--resume` refait les lignes sans nature.
   Un graphe ecrit avant ce changement reste lisible (liens `valeur`).

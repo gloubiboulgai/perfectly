@@ -2,123 +2,124 @@
 
 ## En bref
 
-- **Quoi** : un graphe qui relie chaque colonne du DWH à ses colonnes sources, calculé à partir du SQL exécuté (opérations ETL et vues).
-- **Deux questions** : qu'est-ce qui dépend de cette colonne (`find_impacts`) ? D'où vient-elle (`trace_column`) ?
-- **Méthode** : le code calcule le graphe en batch, sans LLM. Dans le chat, le LLM lit le SQL de chaque lien et aide à juger si l'impact est réel.
-- **Couverture** : environ 90 % des colonnes écrites ont une source identifiée (run du 24/11). La justesse des liens n'est pas encore vérifiée.
-- **Lien avec la rétro-doc** : le graphe fournit l'origine des colonnes comme un fait. Testé, pas encore intégré.
-- **Points ouverts** : fréquence de mise à jour du graphe, PL/SQL non analysé (section 3).
+- **Quoi** : répondre à « si ceci change ou casse dans le DWH, qu'est-ce qui est touché, et qui prévenir ? ».
+- **Cas prioritaires** : changement d'une source, modification d'une opération avant mise en production, décommissionnement d'une table ou d'une colonne.
+- **Cas à étudier** : flux en échec ou en retard, chiffre faux à remonter, rapports Tableau touchés.
+- **Méthode** : le code liste ce qui est touché à partir des dépendances, sans LLM. Le LLM lit le SQL concerné, aide à juger si l'impact est réel et rédige le rapport.
+- **Brique principale** : le graphe colonne, calculé à partir du SQL exécuté (environ 90 % des colonnes écrites ont une source). Sa justesse n'est pas encore vérifiée.
+- **Points ouverts** : accès aux classeurs Tableau, état d'exécution des flux, mise à jour du graphe (section 3).
 
-Code : `src/vivia/lineage/`. Concepts détaillés : [lineage.md](lineage.md).
+Code : `src/vivia/lineage/`. Lineage colonne en détail : [lineage.md](lineage.md).
 
 ## 1. Besoin
 
-**Savoir ce qu'un changement de source va casser prend aujourd'hui des jours et mobilise plusieurs personnes.**
+**Savoir ce qu'un changement va casser prend aujourd'hui des jours et mobilise plusieurs personnes.**
 
-Cas typique : une source change une colonne (nouvelles valeurs, nouveau format, colonne supprimée). Quels datamarts, quelles colonnes, quels projets sont touchés ?
-
-- **`V_M_TRAC_DATA`** déclare quelles tables une opération lit, pas quelles colonnes. Une table touchée ne dit pas quelles colonnes changent en aval.
-- **Saisie manuelle** : ces déclarations sont remplies par les développeurs. Elles peuvent être incomplètes ou fausses.
+- **`V_M_TRAC_DATA`** déclare quelles tables une opération lit, pas quelles colonnes. Elle est remplie à la main et peut être incomplète.
 - **Lecture du SQL** : sur une chaîne compliquée, un data engineer peut passer plusieurs jours à lire le SQL et à dessiner des schémas.
+- **Consommateurs hors DWH** : les rapports qui lisent les datamarts ne sont pas visibles depuis le DWH. Il faut demander aux analystes ce qui les concerne.
 - **Exemple réel** : lors d'un incident récent, plusieurs jours ont été nécessaires pour comprendre l'impact, en interrogeant plusieurs data analysts. [à compléter : date, flux, durée]
 
-Deux niveaux de lineage :
+Cas d'usage :
 
-| Niveau | Un lien veut dire | Exemple |
-| --- | --- | --- |
-| Table (existant, déclaré à la main) | l'opération lit `S` pour écrire `T` | `SDESTG.CLIENT → SDETRG.P_TIERS` |
-| Colonne (nouveau, calculé) | la valeur de `T.C` est calculée à partir de `S.X` | `SDESTG.CLIENT.NOM → SDETRG.P_TIERS.NOM` |
+| # | Déclencheur | Question | Priorité |
+| --- | --- | --- | --- |
+| 1 | Changement d'une source (colonne supprimée, type ou format changé, nouvelle valeur) | Quelles colonnes et quels datamarts en aval ? La nouvelle valeur est-elle bien traitée ? | prioritaire |
+| 2 | Modification d'une opération avant mise en production | Quelles colonnes en aval voient leur calcul changer ? | prioritaire |
+| 3 | Décommissionnement | Cette table ou cette colonne sert-elle encore ? | prioritaire |
+| 4 | Flux en échec ou en retard | Quelles tables et quels datamarts ne seront pas à jour ? | à étudier |
+| 5 | Chiffre faux détecté | D'où vient l'erreur, qu'a-t-elle touché d'autre, que recharger ? | à étudier |
+| 6 | Rapports Tableau | Quels classeurs lisent les colonnes touchées ? Qui prévenir ? | à étudier |
 
 Gains attendus :
 
-- **Avant une mise en production** : la liste des colonnes impactées en minutes, au lieu d'une enquête.
-- **Pendant un incident** : on remonte d'un chiffre faux jusqu'à la source et à l'opération en cause.
-- **Documentation** : un lineage calculé à partir du code exécuté, toujours aligné sur ce qui tourne.
+- **Avant une mise en production** : la liste des colonnes touchées en minutes, au lieu d'une enquête.
+- **Pendant un incident** : remonter d'un chiffre faux jusqu'à la source et à l'opération en cause.
+- **Ménage** : repérer les tables et colonnes que plus rien ne lit.
 - **Qualité des déclarations** : les écarts entre le SQL et `V_M_TRAC_DATA` montrent où la déclaration manuelle est fausse.
 
 ## 2. Architecture
 
-**Un batch calcule le graphe colonne à partir du SQL, sans LLM. Les outils du chat et la rétro-doc le lisent.**
+**Le code collecte les dépendances en batch et les combine en questions types, sans LLM. Le LLM lit le SQL des liens trouvés, aide à juger l'impact réel et rédige le rapport.**
 
 ```mermaid
 flowchart TD
-  S1["V_M_OPERATION<br/>SQL des opérations"] --> B
-  S2["ALL_VIEWS<br/>texte des vues"] --> B
-  S3["ALL_TAB_COLUMNS<br/>colonnes des tables"] --> B
-  B["1. Calcul du graphe (code, batch)<br/>préparation du SQL, sqlglot"] --> G["Graphe colonne<br/>source → cible, avec l'opération"]
-  B --> I["Indicateurs<br/>couverture, PL/SQL, raccordement"]
-  G --> U1["2. find_impacts<br/>aval : ce qui dépend de la colonne"]
-  G --> U2["2. trace_column<br/>amont : d'où vient la colonne"]
-  G --> RD["3. Rétro-doc<br/>origine des colonnes, comme fait"]
+  OP["V_M_OPERATION, ALL_VIEWS<br/>SQL des opérations et des vues"] --> GC
+  DIC["ALL_TAB_COLUMNS<br/>colonnes des tables"] --> GC
+  GC["Graphe colonne (code, batch)"] --> Q
+  TRAC["V_M_TRAC_DATA<br/>dépendances entre flux"] --> Q
+  EXE["État d'exécution des flux<br/>(à étudier)"] -.-> Q
+  TWB["Classeurs Tableau .twb<br/>(à étudier)"] -.-> Q
+  Q["Questions types (code)<br/>liste de ce qui est touché"] --> J
+  J["Jugement et rapport (LLM)<br/>lit le SQL, dit qui prévenir"] --> R["Rapport d'impact"]
 ```
 
-### 1. Calcul du graphe (code, batch, sans LLM)
+### Données de dépendances
 
-Entrée : SQL des opérations (`V_M_OPERATION`), texte des vues (`ALL_VIEWS`), colonnes des tables (`ALL_TAB_COLUMNS`).
+- **Graphe colonne** (existe) : le SQL des opérations et des vues est analysé par sqlglot (dialecte Oracle), après préparation (gabarits `#NOM#`, `(+)`, préfixes `C0$`/`CX$`, `SELECT *` développés, tables sans schéma résolues par convention). Sortie : une arête par lien colonne source → colonne cible, avec le flux et l'opération (`artifacts/lineage/edges.csv`). C'est une photo datée du dernier run.
+- **Dépendances entre flux** (existe) : `V_M_TRAC_DATA` donne, par chaîne, les tables lues et écrites. Niveau table, déclaré à la main.
+- **Valeurs des colonnes** (existe) : `list_distinct_values`, pour vérifier si une nouvelle valeur est déjà connue.
+- **État d'exécution des flux** (à étudier) : flux en échec, en retard, date du dernier chargement. Source à identifier dans le framework.
+- **Usages Tableau** (à étudier) : un classeur `.twb` est un fichier XML qui décrit ses connexions (schéma, tables) et son SQL personnalisé. Le code peut en extraire les tables et colonnes lues, avec le même parseur pour le SQL personnalisé. Un `.twbx` est une archive qui contient un `.twb`.
 
-- **Préparation du SQL** avant analyse (parseur sqlglot, dialecte Oracle) :
-  - gabarits `#NOM#` remplacés par la table ou le schéma qu'ils désignent, quand il est connu ;
-  - syntaxe propre à Oracle ou au framework retirée : `(+)` de jointure externe, préfixes `C0$`/`CX$` des tables de travail ;
-  - `SELECT *` et `INSERT` sans liste de colonnes développés avec les colonnes des tables ;
-  - tables sans schéma résolues par convention : schéma TRG, puis vue INT, puis premier schéma trouvé.
-- **Analyse** : pour chaque colonne écrite, le code suit son expression à travers les alias, sous-requêtes, `UNION`, `CASE` et jointures, jusqu'aux colonnes lues. Puis il relie les opérations entre elles.
-- **Sortie** : une arête par lien source → cible, avec la chaîne, le flux et l'opération (`artifacts/lineage/edges.csv`). Le graphe est une photo datée du run.
-- **Indicateurs** à chaque run :
-  - colonnes avec source : part des colonnes écrites dont on connaît au moins une origine ;
-  - opérations PL/SQL : ignorées, donc chaînes coupées ;
-  - raccordement : part des tables lues qu'une opération alimente ;
-  - sources hors `V_M_TRAC_DATA` : tables lues par le SQL mais non déclarées (déclaration incomplète ou erreur du parseur).
+### Questions types (code, sans LLM)
 
-### 2. Parcours du graphe (outils MCP)
+1. **Changement d'une source** : `find_impacts` depuis la colonne, toutes les colonnes en aval, niveau par niveau, avec l'opération de chaque lien.
+2. **Modification d'une opération** : le lineage de l'ancienne et de la nouvelle version est comparé. On obtient les colonnes ajoutées, supprimées, ou dont les sources changent, puis `find_impacts` sur ces colonnes. Un calcul peut changer sans changer le lineage : le LLM lit alors la différence de SQL.
+3. **Décommissionnement** : une table ou une colonne est candidate si aucune opération ni aucune vue ne la lit, et, une fois les usages Tableau connus, aucun classeur. Le résultat est une liste de candidats, jamais une suppression.
+4. **Flux en échec** : les flux qui lisent, directement ou en cascade, les tables écrites par le flux en échec (`V_M_TRAC_DATA`), et les datamarts qu'ils alimentent.
+5. **Chiffre faux** : `trace_column` jusqu'aux sources, puis `find_impacts` depuis la source suspecte, pour voir tout ce qu'elle alimente.
+6. **Rapports Tableau** : pour les colonnes touchées aux cas 1 à 5, les classeurs qui les lisent.
 
-- `find_impacts` : vers l'aval, toutes les colonnes touchées, niveau par niveau, avec l'opération de chaque lien.
-- `trace_column` : vers l'amont, d'une colonne de datamart jusqu'à ses sources.
-- Les outils affichent la date du graphe.
+### Jugement et rapport (LLM, dans le chat)
 
-### 3. Origine des colonnes pour la rétro-doc
+- Pour chaque lien, `get_operation` donne le SQL de la transformation.
+- Le LLM dit si la colonne est vraiment touchée. Exemple : une nouvelle valeur passe-t-elle un filtre, tombe-t-elle dans un `CASE` qui la remplace par une valeur par défaut ?
+- Il rédige le rapport : ce qui est touché, avec quel degré de certitude, les opérations à relire, qui prévenir.
+- Le code garantit qu'aucune dépendance connue n'est oubliée. Le LLM aide à trier ce qui compte.
 
-- L'origine de chaque colonne est donnée à la rétro-doc comme un fait calculé. Le LLM de la rétro-doc n'a plus qu'à décrire la règle de calcul.
+### Autres usages du graphe colonne
 
-### Usage : une analyse d'impact en 3 temps
-
-1. **Lister** (code) : `find_impacts` donne toutes les colonnes en aval de la colonne qui change.
-2. **Lire le calcul** : pour chaque lien, `get_operation` montre le SQL de la transformation.
-3. **Juger** (LLM, dans le chat) : le LLM lit ces SQL et dit si la colonne est vraiment touchée. Exemple : une nouvelle valeur passe-t-elle un filtre, tombe-t-elle dans un `CASE` qui la remplace par une valeur par défaut ?
-
-Le code garantit qu'aucune dépendance connue n'est oubliée ; le LLM aide à trier ce qui compte. Dans l'autre sens, `trace_column` sert à expliquer un chiffre ou à chercher l'origine d'un incident.
+- **Rétro-doc** : l'origine de chaque colonne, donnée comme un fait au lieu d'être déduite par le LLM.
+- **Optimisation de code** : vérifier qu'une réécriture garde le même lineage.
 
 ## 3. État
 
-**Le graphe et les outils existent et couvrent environ 90 % des colonnes. La vérification de la justesse et l'intégration à la rétro-doc restent à faire.**
+**Le graphe colonne et ses outils existent : le cas 1 est utilisable, les cas 2 et 3 en découlent avec peu de code. Les cas 4 à 6 demandent des données pas encore collectées.**
 
 ### Existe
 
 - Calcul du graphe en batch (`vivia-lineage-coverage`), sur les opérations et les vues.
-- Outils `find_impacts`, `trace_column` et `get_lineage`, utilisables dans le chat.
+- Outils `find_impacts`, `trace_column`, `get_lineage`, `get_operation` et `list_distinct_values`, utilisables dans le chat.
 - Indicateurs au 24/11 : colonnes avec source, environ 90 % ; opérations PL/SQL ignorées, environ 18 %.
 - Origine des colonnes pour la rétro-doc : testée.
 
 ### Reste à faire
 
-- **Justesse** : relire un échantillon d'opérations avec un data engineer.
+- **Cas 2** : comparer le lineage de deux versions d'une opération.
+- **Cas 3** : lister les tables et colonnes que rien ne lit.
+- **Justesse du graphe** : relire un échantillon d'opérations avec un data engineer.
 - **Rétro-doc** : intégrer l'origine des colonnes comme fait.
 - **Indicateurs** : mesurer le raccordement et les sources hors `V_M_TRAC_DATA`. [à compléter]
-- **Usages hors DWH** : étudier comment repérer les requêtes des analystes et les rapports qui lisent les datamarts.
 - **Section 1** : compléter l'exemple réel.
 
 ### Décisions
 
+- **Rapports Tableau (cas 6)** : comment accéder aux fichiers `.twb` (export du serveur Tableau ou dossier partagé). Commencer par un échantillon de classeurs.
+- **Flux en échec (cas 4)** : on part du principe que la supervision actuelle ne répond pas à cette question. Source de l'état d'exécution à identifier.
+- **Chiffre faux (cas 5)** : savoir depuis quand l'erreur existe demande l'historique des chargements. À étudier.
 - **Mise à jour du graphe** : relancer tout chaque nuit, ou recalculer seulement les opérations dont le SQL a changé.
-- **PL/SQL** : le laisser hors périmètre, ou l'analyser. Aucun contournement aujourd'hui.
+- **PL/SQL** : le laisser hors périmètre, ou l'analyser.
 
 ## 4. Limites
 
-**Le graphe dit « cette colonne vient de celle-là ». Il ne garantit pas encore que chaque lien est juste, et il ne voit pas tout.**
+**Le code liste les dépendances qu'il connaît. Il ne garantit pas encore que chaque lien est juste, et il ne voit pas tout.**
 
-- **Justesse non vérifiée** : 90 % mesure la couverture, pas la justesse. Un lien peut exister et être faux, par exemple une table résolue vers le mauvais schéma.
+- **Justesse non vérifiée** : 90 % mesure la couverture du graphe, pas sa justesse. Un lien peut exister et être faux, par exemple une table résolue vers le mauvais schéma.
 - **PL/SQL non analysé** (environ 18 % des opérations) : les chaînes qui passent par du PL/SQL sont coupées.
-- **Colonnes de filtre ou de jointure** : une colonne qui sert seulement à filtrer (`WHERE`, jointure) n'est pas un lien. Une nouvelle valeur peut pourtant changer les lignes en aval. Le LLM le voit en lisant le SQL (`get_operation`).
+- **Colonnes de filtre ou de jointure** : une colonne qui sert seulement à filtrer (`WHERE`, jointure) n'est pas un lien du graphe. Une nouvelle valeur peut pourtant changer les lignes en aval. Le LLM le voit en lisant le SQL (`get_operation`).
 - **Nature du calcul** : le graphe dit « vient de », pas « copie », « somme » ou « règle ». Le détail est dans `get_operation`.
-- **Usages hors DWH** : les requêtes des analystes, rapports et outils qui lisent les datamarts ne sont pas dans le graphe. C'est la limite de l'incident cité en section 1.
+- **Décommissionnement** : « rien ne la lit » ne vaut que pour ce qui est connu (SQL du framework, vues, Tableau une fois intégré). Les requêtes d'analystes, autres outils et exports restent invisibles : la liste est à confirmer avant toute suppression.
+- **Dépendances entre flux déclarées à la main** : le cas 4 hérite des erreurs de `V_M_TRAC_DATA`.
 - **SQL dynamique, chargements hors framework** : invisibles.
-- **Photo datée** : une évolution ETL récente n'est vue qu'au run suivant.
+- **Photo datée** : une évolution ETL récente n'est vue qu'au run suivant du graphe.

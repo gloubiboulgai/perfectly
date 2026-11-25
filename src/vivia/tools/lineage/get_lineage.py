@@ -11,7 +11,11 @@ from vivia.tools import tool
 def _report(edges: list[dict[str, str]], columns: bool) -> str:
     if not edges:
         return "Aucune arete : ni INSERT, MERGE, UPDATE ou CREATE AS, ni SELECT avec `target`."
-    lines = [f"- `{e['source']}` -> `{e['target']}`" for e in edges]
+    lines = [
+        f"- `{e['source']}` -> `{e['target']}`"
+        + (f" ({e['kind']})" if e["kind"] != "valeur" else "")
+        for e in edges
+    ]
     return lineage.to_mermaid(edges, columns) + "\n".join(lines)
 
 

@@ -1,5 +1,20 @@
 # Journal des changements
 
+## 25/11/2026 — graphe colonne : filtres et repli au niveau table
+
+- Chaque lien du graphe a une nature (`kind`, nouvelle colonne de `edges.csv`) : `valeur`,
+  `filtre` ou `table`.
+- `filtre` : une colonne lue dans un `WHERE`, une jointure (`ON`, `MERGE ... ON`), un
+  `GROUP BY`, un `HAVING` ou une sous-requete `EXISTS`/`IN` est reliee a `TABLE.*`, toute la
+  table cible, a travers CTE et sous-requetes. Le `WHERE` d'un `UPDATE` est pris en compte.
+- `table` : un `SELECT *` sur une table hors dictionnaire donne `SOURCE.* -> CIBLE.*` au lieu
+  d'un lien vers une seule colonne. Une colonne nommee derriere ce `*` (`c.K`) devient `T.K`.
+- `trace_column` / `find_impacts` developpent `TABLE.*` en toutes ses colonnes, signalent les
+  liens filtre et niveau table, et acceptent une colonne connue seulement par sa table.
+- `vivia-lineage-coverage` : `etoile` compte les colonnes peut-etre derriere un `*` ; les tables
+  lues seulement pour filtrer entrent dans `hors_trac` ; `--resume` refait les lignes sans nature.
+  Un graphe ecrit avant ce changement reste lisible (liens `valeur`).
+
 ## 24/11/2026 — graphe colonne : trace_column et find_impacts
 
 - `vivia-lineage-coverage` analyse aussi les vues (`ALL_VIEWS.TEXT`, comme des operations), garde

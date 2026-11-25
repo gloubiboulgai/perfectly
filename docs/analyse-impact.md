@@ -56,7 +56,7 @@ flowchart TD
 
 ### Données de dépendances
 
-- **Graphe colonne** (existe) : le SQL des opérations et des vues est analysé par sqlglot (dialecte Oracle), après préparation (gabarits `#NOM#`, `(+)`, préfixes `C0$`/`CX$`, `SELECT *` développés, tables sans schéma résolues par convention). Sortie : une arête par lien colonne source → colonne cible, avec le flux et l'opération (`artifacts/lineage/edges.csv`). C'est une photo datée du dernier run.
+- **Graphe colonne** (existe) : le SQL des opérations et des vues est analysé par sqlglot (dialecte Oracle), après préparation (gabarits `#NOM#`, `(+)`, préfixes `C0$`/`CX$`, `SELECT *` développés, tables sans schéma résolues par convention). Sortie : une arête par lien colonne source → colonne cible, avec le flux, l'opération et la nature du lien (`artifacts/lineage/edges.csv`). Nature : **valeur** (la cible est calculée à partir de la source), **filtre** (la source choisit les lignes de toute la table cible : `WHERE`, jointure, `GROUP BY`, `EXISTS`) ou **niveau table** (un `SELECT *` sur une table hors dictionnaire : on sait quelle table alimente l'autre, pas quelles colonnes). C'est une photo datée du dernier run.
 - **Dépendances entre flux** (existe) : `V_M_TRAC_DATA` donne, par chaîne, les tables lues et écrites. Niveau table, déclaré à la main.
 - **Valeurs des colonnes** (existe) : `list_distinct_values`, pour vérifier si une nouvelle valeur est déjà connue.
 - **État d'exécution des flux** (à étudier) : flux en échec, en retard, date du dernier chargement. Source à identifier dans le framework.
@@ -117,7 +117,8 @@ flowchart TD
 
 - **Justesse non vérifiée** : 90 % mesure la couverture du graphe, pas sa justesse. Un lien peut exister et être faux, par exemple une table résolue vers le mauvais schéma.
 - **PL/SQL non analysé** (environ 18 % des opérations) : les chaînes qui passent par du PL/SQL sont coupées.
-- **Colonnes de filtre ou de jointure** : une colonne qui sert seulement à filtrer (`WHERE`, jointure) n'est pas un lien du graphe. Une nouvelle valeur peut pourtant changer les lignes en aval. Le LLM le voit en lisant le SQL (`get_operation`).
+- **Filtres au niveau table** : une colonne de filtre ou de jointure touche toute la table cible. Le graphe ne dit pas quelle condition ni quelles lignes : le LLM le lit dans le SQL (`get_operation`).
+- **`*` non développé** : sur une table hors dictionnaire, le lien reste au niveau table, sans le détail des colonnes.
 - **Nature du calcul** : le graphe dit « vient de », pas « copie », « somme » ou « règle ». Le détail est dans `get_operation`.
 - **Décommissionnement** : « rien ne la lit » ne vaut que pour ce qui est connu (SQL du framework, vues, Tableau une fois intégré). Les requêtes d'analystes, autres outils et exports restent invisibles : la liste est à confirmer avant toute suppression.
 - **Dépendances entre flux déclarées à la main** : le cas 4 hérite des erreurs de `V_M_TRAC_DATA`.

@@ -49,7 +49,8 @@ CREATE TABLE tmp_x AS SELECT a.id, b.amount mt FROM dwh.client a, #SCH#.FACT_SAL
 
 
 def test_lineage_columns() -> None:
-    assert {(e["source"], e["target"]) for e in lineage(COLUMNS_SQL, columns=True)} == {
+    edges = lineage(COLUMNS_SQL, columns=True)
+    assert {(e["source"], e["target"]) for e in edges if e["kind"] == "valeur"} == {
         ("#SCH#_STG.ORDERS.ID", "#SCH#.FACT_SALES.ID"),
         ("HIST.SALES.ID", "#SCH#.FACT_SALES.ID"),
         ("#SCH#_STG.ORDERS.AMOUNT", "#SCH#.FACT_SALES.AMOUNT"),
@@ -61,15 +62,53 @@ def test_lineage_columns() -> None:
         ("DWH.CLIENT.ID", "TMP_X.ID"),
         ("#SCH#.FACT_SALES.AMOUNT", "TMP_X.MT"),
     }
+    # Jointures, MERGE ON et sous-requete correlee : ces colonnes choisissent les lignes.
+    assert {(e["source"], e["target"]) for e in edges if e["kind"] == "filtre"} == {
+        ("#SCH#_STG.ORDERS.CID", "#SCH#.FACT_SALES.*"),
+        ("REF.CUST.ID", "#SCH#.FACT_SALES.*"),
+        ("STG_#ENV#.CLIENT.ID", "DWH.CLIENT.*"),
+        ("#SCH#.FACT_SALES.ID", "DWH.CLIENT.*"),
+    }
 
 
 def test_star_with_and_without_schema() -> None:
     sql = "INSERT INTO t SELECT * FROM #S#.src"
     schema = {"TPL#S#": {"SRC": {"A": "INT", "B": "INT"}}}
-    assert lineage(sql, columns=True) == [{"source": "#S#.SRC.*", "target": "T.*"}]
+    assert lineage(sql, columns=True) == [{"source": "#S#.SRC.*", "target": "T.*", "kind": "table"}]
     assert lineage(sql, columns=True, schema=schema) == [
-        {"source": "#S#.SRC.A", "target": "T.A"},
-        {"source": "#S#.SRC.B", "target": "T.B"},
+        {"source": "#S#.SRC.A", "target": "T.A", "kind": "valeur"},
+        {"source": "#S#.SRC.B", "target": "T.B", "kind": "valeur"},
+    ]
+
+
+def test_filter_columns_point_at_the_whole_target_table() -> None:
+    schema = {"S": {"T": {"X": "N"}, "SRC": {"A": "N", "F": "N"}, "REF": {"K": "N"}}}
+    sql = (
+        "INSERT INTO S.T (X) WITH c AS (SELECT A, F FROM S.SRC) SELECT c.A FROM c "
+        "WHERE c.F > 0 AND EXISTS (SELECT 1 FROM S.REF r WHERE r.K = c.A)"
+    )
+    edges = {(e["source"], e["target"], e["kind"]) for e in lineage(sql, True, schema)}
+    assert edges == {
+        ("S.SRC.A", "S.T.X", "valeur"),
+        ("S.SRC.F", "S.T.*", "filtre"),  # a travers la CTE
+        ("S.SRC.A", "S.T.*", "filtre"),  # colonne correlee de l'EXISTS
+        ("S.REF.K", "S.T.*", "filtre"),
+    }
+    update = "UPDATE S.T t SET X = 1 WHERE t.X IN (SELECT K FROM S.REF)"
+    assert lineage(update, True, schema) == [
+        {"source": "S.REF.K", "target": "S.T.*", "kind": "filtre"}  # pas T -> T
+    ]
+
+
+def test_an_unexpanded_star_is_a_table_level_edge_unless_the_column_is_named() -> None:
+    schema = {"S": {"T": {"X": "N", "Y": "N"}, "SRC": {"A": "N"}}}
+    star = "INSERT INTO S.T SELECT u.*, s.A FROM S.SRC s, X.INCONNUE u"
+    assert lineage(star, True, schema) == [
+        {"source": "X.INCONNUE.*", "target": "S.T.*", "kind": "table"}
+    ]
+    named = "INSERT INTO S.T (X) WITH c AS (SELECT * FROM X.INCONNUE) SELECT c.k FROM c"
+    assert lineage(named, True, schema) == [
+        {"source": "X.INCONNUE.K", "target": "S.T.X", "kind": "valeur"}
     ]
 
 
@@ -86,18 +125,20 @@ def test_template_as_value() -> None:
         " WHERE dt = #pndate#"
     )
     assert lineage(sql, columns=True) == [
-        {"source": "SRC.A", "target": "T.X"},
-        {"source": "SRC.B_#X#", "target": "T.C_#X#"},
+        {"source": "SRC.A", "target": "T.X", "kind": "valeur"},
+        {"source": "SRC.B_#X#", "target": "T.C_#X#", "kind": "valeur"},
     ]
 
 
 def test_select_only_script_with_target() -> None:
     sql = "WITH a AS (SELECT id, mt FROM #SCH#.src) SELECT sysdate d, #pndate# j, a.id, a.mt FROM a"
     assert lineage(sql) == []
-    assert lineage(sql, target="#SCH#.dst") == [{"source": "#SCH#.SRC", "target": "#SCH#.DST"}]
+    assert lineage(sql, target="#SCH#.dst") == [
+        {"source": "#SCH#.SRC", "target": "#SCH#.DST", "kind": "valeur"}
+    ]
     assert lineage(sql, columns=True, target="#SCH#.dst") == [
-        {"source": "#SCH#.SRC.ID", "target": "#SCH#.DST.ID"},
-        {"source": "#SCH#.SRC.MT", "target": "#SCH#.DST.MT"},
+        {"source": "#SCH#.SRC.ID", "target": "#SCH#.DST.ID", "kind": "valeur"},
+        {"source": "#SCH#.SRC.MT", "target": "#SCH#.DST.MT", "kind": "valeur"},
     ]
 
 
@@ -105,8 +146,8 @@ def test_insert_without_column_list_uses_the_dictionary_order() -> None:
     schema = {"S": {"V": {"ID": "N", "NOM": "V"}}, "T": {"X": {"A": "N", "B": "V"}}}
     edges = lineage("INSERT INTO T.X SELECT v.ID, v.NOM FROM S.V v", columns=True, schema=schema)
     assert edges == [
-        {"source": "S.V.ID", "target": "T.X.A"},
-        {"source": "S.V.NOM", "target": "T.X.B"},
+        {"source": "S.V.ID", "target": "T.X.A", "kind": "valeur"},
+        {"source": "S.V.NOM", "target": "T.X.B", "kind": "valeur"},
     ]
 
 
@@ -225,7 +266,12 @@ def test_join_mark_inside_a_select_expression_does_not_warn(
     sql = "INSERT INTO T (P,Q) SELECT a.X, NVL(b.Y(+), 'n') FROM S.A a, S.B b WHERE a.ID = b.ID(+)"
     with caplog.at_level("WARNING", logger="sqlglot"):
         edges = lineage(sql, columns=True, schema=schema)
-    assert {(e["source"], e["target"]) for e in edges} == {("S.A.X", "T.P"), ("S.B.Y", "T.Q")}
+    assert {(e["source"], e["target"], e["kind"]) for e in edges} == {
+        ("S.A.X", "T.P", "valeur"),
+        ("S.B.Y", "T.Q", "valeur"),
+        ("S.A.ID", "T.*", "filtre"),  # cle de la jointure externe
+        ("S.B.ID", "T.*", "filtre"),
+    }
     assert "(+)" not in caplog.text
 
 
@@ -236,8 +282,11 @@ def test_templated_table_name_is_the_table() -> None:
         "WHERE a.D <= TO_DATE('#PNDATE#','YYYYMMDD')"
     )
     edges = lineage(sql, columns=True, schema=schema)
-    assert edges == [{"source": "S.V_A.X", "target": "S.T.P"}]
-    assert lineage(sql) == [{"source": "S.V_A", "target": "S.T"}]
+    assert edges == [
+        {"source": "S.V_A.X", "target": "S.T.P", "kind": "valeur"},
+        {"source": "S.V_A.D", "target": "S.T.*", "kind": "filtre"},
+    ]
+    assert lineage(sql) == [{"source": "S.V_A", "target": "S.T", "kind": "valeur"}]
 
 
 # Formes de `#` et de `&` rencontrees dans M_OPERATION : ce que le masquage accepte, et ce
@@ -264,7 +313,7 @@ TEMPLATE_FORMS_REJECTED = (
 def test_every_template_form_resolves_to_a_table_name() -> None:
     for form, expected in TEMPLATE_FORMS.items():
         edges = lineage(f"SELECT a.id FROM {form} a", target="X.Y")
-        assert edges == [{"source": expected, "target": "X.Y"}], form
+        assert edges == [{"source": expected, "target": "X.Y", "kind": "valeur"}], form
 
 
 def test_unsupported_forms_fail_loudly_and_are_reported() -> None:
@@ -283,7 +332,9 @@ def test_templated_names_found_in_the_dictionary_resolve_their_columns() -> None
     schema = {"DMDTRG": {"T_SIMLEY": {"CD_CALENDRIER": "V"}, "T_OUT": {"A": "V"}}}
     sql = "INSERT INTO #DMDTRG#.#T_OUT# (A) SELECT cd_calendrier FROM #DMDTRG#.#T_SIMLEY#"
     edges = lineage(sql, columns=True, schema=schema)
-    assert edges == [{"source": "DMDTRG.T_SIMLEY.CD_CALENDRIER", "target": "DMDTRG.T_OUT.A"}]
+    assert edges == [
+        {"source": "DMDTRG.T_SIMLEY.CD_CALENDRIER", "target": "DMDTRG.T_OUT.A", "kind": "valeur"}
+    ]
 
 
 def test_table_behind_an_unknown_template_schema_is_found_by_name() -> None:
@@ -291,7 +342,9 @@ def test_table_behind_an_unknown_template_schema_is_found_by_name() -> None:
     sql = "INSERT INTO #SCH#.T_OUT (A) SELECT s.CD_CALENDRIER FROM #SCH#.T_SIMLEY s"
     edges = lineage(sql, columns=True, schema=schema)
     # La table lue est retrouvee par son nom ; la cible, absente du dictionnaire, reste masquee.
-    assert edges == [{"source": "DMDTRG.T_SIMLEY.CD_CALENDRIER", "target": "#SCH#.T_OUT.A"}]
+    assert edges == [
+        {"source": "DMDTRG.T_SIMLEY.CD_CALENDRIER", "target": "#SCH#.T_OUT.A", "kind": "valeur"}
+    ]
 
 
 def test_sql_lineage_tool_returns_mermaid_then_edges() -> None:

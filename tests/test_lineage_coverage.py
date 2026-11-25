@@ -39,7 +39,9 @@ class AnalyzeTests(unittest.TestCase):
 
     def test_star_on_an_unknown_table_is_reported_not_guessed(self) -> None:
         row = cov.analyze(op("SELECT * FROM SDESTG.TMP"))
-        self.assertEqual((row["colonnes"], row["etoile"], row["sans_source"]), (3, 1, 2))
+        # Le `*` peut couvrir toutes les colonnes : aucune n'est comptee sans source.
+        self.assertEqual((row["colonnes"], row["etoile"], row["sans_source"]), (3, 3, 0))
+        self.assertEqual(row["aretes"], [["SDESTG.TMP.*", "SDETRG.T.*", "table"]])
         self.assertEqual(row["inconnues"], ["SDESTG.TMP"])
         self.assertEqual(row["hors_trac"], [])  # un schema STG n'est pas declare dans TRAC
 
@@ -49,7 +51,7 @@ class AnalyzeTests(unittest.TestCase):
 
     def test_edges_are_kept_with_fully_qualified_names(self) -> None:
         row = cov.analyze(op("INSERT INTO T (A, B) SELECT ID_TIERS, 'x' FROM V_P_TIERS"))
-        self.assertEqual(row["aretes"], [["SDEINT.V_P_TIERS.ID_TIERS", "SDETRG.T.A"]])
+        self.assertEqual(row["aretes"], [["SDEINT.V_P_TIERS.ID_TIERS", "SDETRG.T.A", "valeur"]])
         self.assertEqual(cov.analyze(op("BEGIN NULL; END;"))["aretes"], [])
 
     def test_a_view_is_analyzed_as_the_operation_that_fills_it(self) -> None:
@@ -63,7 +65,16 @@ class AnalyzeTests(unittest.TestCase):
         )
         row = cov.analyze(view)
         self.assertEqual(row["statut"], "ok")
-        self.assertIn(["SDEINT.V_P_TIERS.NOM", "SDETRG.T.B"], row["aretes"])
+        self.assertIn(["SDEINT.V_P_TIERS.NOM", "SDETRG.T.B", "valeur"], row["aretes"])
+
+    def test_a_table_read_only_in_a_filter_is_a_source_of_the_operation(self) -> None:
+        sql = (
+            "INSERT INTO T (A) SELECT ID_TIERS FROM V_P_TIERS t "
+            "WHERE EXISTS (SELECT 1 FROM SDEINT.V_P_FLUX f WHERE f.ID = t.ID_TIERS)"
+        )
+        row = cov.analyze(op(sql))
+        self.assertIn(["SDEINT.V_P_FLUX.ID", "SDETRG.T.*", "filtre"], row["aretes"])
+        self.assertEqual(row["hors_trac"], ["P_FLUX"])  # lue, meme seulement pour filtrer
 
     def test_statement_kind_skips_comments_and_parentheses(self) -> None:
         cases = {
@@ -226,7 +237,9 @@ class MainTests(unittest.TestCase):
         partial = self.run_main([("CH", "F1", 2, None, "T", sql)], "T")
         self.assertFalse((partial / "edges.csv").exists())
         lines = (self.run_main([("CH", "F1", 2, None, "T", sql)]) / "edges.csv").read_text()
-        self.assertEqual(lines.splitlines()[1], "SDEINT.V_P_TIERS.ID_TIERS,SDETRG.T.A,CH,F1,2")
+        self.assertEqual(
+            lines.splitlines()[1], "SDEINT.V_P_TIERS.ID_TIERS,SDETRG.T.A,CH,F1,2,valeur"
+        )
 
     def test_resume_redoes_the_rows_written_before_the_graph(self) -> None:
         good = ("CH", "F2", 1, None, "T", "SELECT t.* FROM SDEINT.V_P_TIERS t")

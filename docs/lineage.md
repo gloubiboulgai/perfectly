@@ -41,12 +41,21 @@ FROM SDEINT.V_CLIENT c LEFT JOIN seg s ON s.CD_SEG = c.CD_SEG
 donne :
 
 ```
-SDEINT.V_CLIENT.ID       -> SDETRG.P_TIERS.ID_TIERS
-SDESTG.SEGMENT.LIBELLE   -> SDETRG.P_TIERS.LIB_SEGMENT
+SDEINT.V_CLIENT.ID       -> SDETRG.P_TIERS.ID_TIERS       valeur
+SDESTG.SEGMENT.LIBELLE   -> SDETRG.P_TIERS.LIB_SEGMENT    valeur
+SDEINT.V_CLIENT.CD_SEG   -> SDETRG.P_TIERS.*              filtre
+SDESTG.SEGMENT.CD_SEG    -> SDETRG.P_TIERS.*              filtre
 ```
 
-`'Inconnu'` est une constante, elle ne crée pas de lien. `c.CD_SEG` ne sert qu'à la jointure.
-Le lineage suit les valeurs, pas les conditions (voir les limites).
+`'Inconnu'` est une constante, elle ne crée pas de lien. Chaque lien a une **nature** :
+
+- **valeur** : la valeur de la colonne cible est calculée à partir de la colonne source ;
+- **filtre** : la colonne source choisit les lignes de la table cible. Elle est lue dans un
+  `WHERE`, une jointure (`ON`, `MERGE ... ON`), un `GROUP BY`, un `HAVING`, ou une sous-requête
+  `EXISTS` / `IN`. Le lien va vers `TABLE.*`, toute la table : si `CD_SEG` change de format, la
+  jointure ne trouve plus rien et toutes les lignes sont touchées ;
+- **table** : un `SELECT *` sur une table hors dictionnaire (voir § 3). On sait quelle table
+  alimente l'autre, pas quelles colonnes : le lien va de `SOURCE.*` vers `CIBLE.*`.
 
 ## 3. Comment c'est calculé
 
@@ -63,6 +72,10 @@ l'analyse, le SQL du framework est préparé :
   colonne par colonne : un alias qui nomme une colonne de la cible va dans cette colonne ; les
   autres expressions prennent la colonne de leur position si aucun alias ne l'a prise. Après un
   `*` non développé (table inconnue), la position ne dit plus rien : seuls les alias comptent.
+- **`*` non développé** : la table lue n'est pas dans le dictionnaire (schéma hors
+  `SDA/SDE/DMD × STG/TRG/INT`, droits du compte, gabarit non résolu, db link, table créée puis
+  supprimée par le flux). Si une colonne est nommée plus loin (`c.K` sur une CTE
+  `SELECT * FROM T`), le lien va vers `T.K`. Sinon, repli au niveau table : `T.*` → `CIBLE.*`.
 - **Tables sans schéma**, ou derrière un `#SCH#` inconnu, dans cet ordre :
   1. un `*TRG` qui porte la table ;
   2. pour une table lue, la vue `V_<table>`, puis `V_<table>$C`, `$V`, `$CV` d'un `*INT` ;
@@ -93,6 +106,10 @@ flowchart LR
 - `trace_column` et `find_impacts` parcourent le graphe niveau par niveau. Les boucles des
   chargements incrémentaux (T lit T) ne sont développées qu'une fois. Chaque saut nomme son
   opération : `get_operation(flux, n°)` montre le SQL de la transformation.
+- Un noeud `TABLE.*` est développé en toutes les colonnes de la table. Un filtre sur
+  `CLIENT.STATUT` touche donc `P_TIERS.*`, puis tout ce que les colonnes de `P_TIERS`
+  alimentent. Une colonne d'une table connue seulement au niveau table passe par `TABLE.*`.
+  Les outils signalent ces liens (« filtre », « niveau table »).
 
 Le graphe est une photo : il date du dernier run complet de `vivia-lineage-coverage`, et les
 outils affichent cette date. Il faut le relancer après des évolutions ETL, idéalement toutes
@@ -104,8 +121,10 @@ les nuits.
 |---|---|
 | `ok` / `vide` / `sans_cible` / `erreur` | ce que donne chaque opération : des liens, aucun lien (`DELETE`, constantes), pas de table cible connue, échec du parseur |
 | `non_analysable:plsql` | blocs `BEGIN…END`, ignorés exprès (voir les limites) |
-| colonnes **avec source** | part des colonnes écrites dont on a trouvé au moins une colonne d'origine. C'est le chiffre principal (≈ 90 % au 24/11) |
-| **sans source** | constantes, `SYSDATE`, `#PNDATE#`… (normal) ou échec partiel (à surveiller) |
+| colonnes **avec source** | part des colonnes écrites dont on a trouvé au moins une colonne d'origine par un lien de valeur. C'est le chiffre principal (≈ 90 % au 24/11) |
+| **derrière un `*`** | colonnes sans source précise dans une opération qui a un lien de niveau table : elles viennent peut-être du `*` non développé |
+| **sans source** | constantes, `SYSDATE`, `#PNDATE#`… (normal), colonnes que l'opération n'écrit pas (`UPDATE` partiel), ou échec partiel (à surveiller) |
+| liens **filtre** / **niveau table** | nombre de liens de chaque nature dans le graphe |
 | colonnes `DL_` | colonnes techniques de chargement, comptées à part |
 | **raccordement** | part des tables lues qu'une opération ou une vue alimente. Une table lue que rien n'écrit est soit une vraie source (STG chargée de l'extérieur), soit une **chaîne coupée** |
 | sources hors `V_M_TRAC_DATA` | tables que le SQL lit mais que TRAC_DATA ne déclare pas : erreur du parseur ou déclaration incomplète |
@@ -119,7 +138,8 @@ relecture par échantillon (`sample/`) mesure la justesse, et elle n'a pas été
 | Limite | Effet | Contournement |
 |---|---|---|
 | PL/SQL (`BEGIN…END`, `EXECUTE IMMEDIATE`) | ≈ 18 % des opérations ignorées, les chaînes qui y passent sont coupées | aucun pour l'instant |
-| Conditions (`WHERE`, `EXISTS`, clés de jointure) | une colonne qui filtre n'est pas une source. `CASE WHEN EXISTS (...)` n'a pas de source | `get_operation` pour lire la condition |
+| Filtres au niveau table | un lien `filtre` touche toute la table cible, sans dire quelle condition. Un filtre dans une sous-requête scalaire du `SELECT` compte aussi pour toute la table (sur-approximation) | `get_operation` pour lire la condition |
+| `*` non développé | lien de niveau table : on ne sait pas quelles colonnes | ajouter la table au dictionnaire (schéma, droits) |
 | Nature de la transformation | le graphe dit « vient de », pas « copie », « somme » ou « règle » | `get_operation` sur le saut |
 | Table présente dans plusieurs schémas | résolue par convention (TRG, puis vue INT, puis premier trouvé) et peut tomber à côté | qualifier la table dans le SQL |
 | Gabarit de requête (`#WHERE_CLAUSE#`) | non analysable | aucun |

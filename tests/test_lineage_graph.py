@@ -64,6 +64,31 @@ class GraphTests(unittest.TestCase):
         self.use(None)
         self.assertIn("vivia-lineage-coverage", trace_column("SDETRG.T.A"))
 
+    def test_a_filter_column_impacts_every_column_of_the_filtered_table(self) -> None:
+        self.use([
+            ("SDESTG.CLIENT.STATUT", "SDETRG.P_TIERS.*", "CH", "F_T", 1, "filtre"),
+            ("SDESTG.CLIENT.ID", "SDETRG.P_TIERS.ID", "CH", "F_T", 1, "valeur"),
+            ("SDETRG.P_TIERS.ID", "DMDTRG.R.ID", "CH2", "F_R", 1, "valeur"),
+        ])  # fmt: skip
+        text = find_impacts("CLIENT.STATUT")
+        self.assertIn("`SDESTG.CLIENT.STATUT` -> `SDETRG.P_TIERS.*`", text)
+        self.assertIn("filtre : choisit les lignes de la table", text)
+        self.assertIn("- `SDETRG.P_TIERS.ID` -> `DMDTRG.R.ID`", text)  # suite via toute la table
+        self.assertIn("Colonnes finales : `DMDTRG.R.ID`", text)
+        # Vers l'amont, le filtre fait partie de ce qui determine la colonne.
+        self.assertIn("`SDETRG.P_TIERS.*` <- `SDESTG.CLIENT.STATUT`", trace_column("R.ID"))
+
+    def test_a_column_behind_an_unexpanded_star_falls_back_to_the_table_level(self) -> None:
+        self.use([
+            ("X.INCONNUE.*", "SDETRG.T.*", "CH", "F_T", 2, "table"),
+            ("SDETRG.T.A", "DMDTRG.R.M", "CH2", "F_R", 1),  # graphe d'avant les filtres
+        ])  # fmt: skip
+        text = find_impacts("INCONNUE.K")  # colonne jamais nommee : sa table est connue
+        self.assertIn("Impacts de `X.INCONNUE.K`", text)
+        self.assertIn("niveau table : `*` non developpe", text)
+        self.assertIn("Colonnes finales : `DMDTRG.R.M`", text)
+        self.assertIn("`SDETRG.T.*` <- `X.INCONNUE.*`", trace_column("SDETRG.T.A"))
+
     def test_a_wide_graph_is_cut_with_a_count(self) -> None:
         self.use([("S.T.K", f"S.U{i}.C", "CH", "F", i) for i in range(2000)])
         text = find_impacts("S.T.K")

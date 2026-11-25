@@ -18,9 +18,10 @@ def find_impacts(
         ),
     ],
 ) -> str:
-    """List every column fed by a column, across every ETL operation and view, down to the end.
+    """List every column fed or filtered by a column, across every ETL operation and view.
 
-    Use it before changing or dropping a column. get_operation(flow, operation_nr) shows a hop.
+    Use it before changing or dropping a column. A filter hop (WHERE, join, GROUP BY) touches the
+    whole target table, `T.*`. get_operation(flow, operation_nr) shows a hop.
 
     Example: find_impacts("SDESTG.T_CLIENT.CD_TIERS")
     """

@@ -51,13 +51,14 @@ Détail complet : `docs/lineage.md`. Code : `src/vivia/lineage/`, `src/vivia/lin
   - `(+)` et les préfixes `C0$`/`CX$` sont retirés ;
   - les `SELECT *` sont développés avec `ALL_TAB_COLUMNS`, et un `INSERT` sans liste de colonnes est rangé par position.
 - **Et les tables sans schéma ?** Résolues par convention : d'abord le schéma `*TRG`, puis la vue INT (`V_<table>`, `$C`, `$V`, `$CV`), sinon le premier schéma trouvé. C'est la principale source d'erreur possible.
-- **Comment on passe d'une requête à une chaîne complète ?** Un batch (`vivia-lineage-coverage`) analyse toutes les opérations et toutes les vues. Il écrit une arête par lien `SCHEMA.TABLE.COLONNE → SCHEMA.TABLE.COLONNE`, avec la chaîne, le flux et l'opération (`artifacts/lineage/edges.csv`). Les vues relient les tables entre elles, donc une chaîne SDA → SDE → INT → DMD se suit sans trou.
+- **Comment on passe d'une requête à une chaîne complète ?** Un batch (`vivia-lineage-coverage`) analyse toutes les opérations et toutes les vues. Il écrit une arête par lien `SCHEMA.TABLE.COLONNE → SCHEMA.TABLE.COLONNE`, avec la chaîne, le flux, l'opération et la nature du lien : valeur, filtre ou niveau table (`artifacts/lineage/edges.csv`). Les vues relient les tables entre elles, donc une chaîne SDA → SDE → INT → DMD se suit sans trou.
 - **Comment on l'interroge ?** Outils `trace_column` (vers l'amont) et `find_impacts` (vers l'aval), niveau par niveau. Les boucles des chargements incrémentaux (T lit T) ne sont suivies qu'une fois. Chaque lien nomme son opération, et `get_operation` montre le SQL.
 - **Quels chiffres ?** Au 24/11 : environ 90 % des colonnes écrites ont au moins une source ; environ 18 % des opérations sont du PL/SQL, ignoré.
 - **C'est juste ?** Pas encore vérifié. 90 % mesure la couverture, pas la justesse. Prochaine étape : relire un échantillon d'opérations avec un data engineer.
 - **Qu'est-ce qu'il ne voit pas ?**
   - le PL/SQL (`BEGIN…END`, `EXECUTE IMMEDIATE`), le SQL dynamique et les chargements hors framework ;
-  - les colonnes qui servent seulement à filtrer ou à joindre : elles ne sont pas des sources, alors qu'elles peuvent changer les lignes en aval ;
+  - le détail des filtres : une colonne de filtre ou de jointure est reliée à toute la table qu'elle filtre (lien « filtre »), sans dire quelle condition ;
+  - les colonnes derrière un `SELECT *` sur une table hors dictionnaire : repli au niveau table (lien « niveau table ») ;
   - la nature du calcul : le graphe dit « vient de », pas « copie » ou « somme ». Le détail est dans `get_operation`.
 - **Il est à jour ?** C'est une photo datée du dernier run complet. Les outils affichent la date. Fréquence de relance à décider : chaque nuit, ou seulement les opérations modifiées.
 - **À quoi ça sert, concrètement ?**

@@ -25,7 +25,16 @@ from typing import Never
 from sqlglot import exp
 from sqlglot.schema import ensure_schema
 
-from vivia.lineage import default_table, lineage, mask_templates, prepare, strip_noise
+from vivia.lineage import (
+    FILTER,
+    TABLE,
+    VALUE,
+    default_table,
+    lineage,
+    mask_templates,
+    prepare,
+    strip_noise,
+)
 from vivia.lineage.graph import GRAPH, VIEW, Edge
 from vivia.oracle import client, framework
 from vivia.oracle.framework import trac_name
@@ -254,25 +263,33 @@ def _analyze(op: tuple) -> dict:
 
     # Par nom de colonne : l'INSERT peut nommer sa table sans schema alors que la cible est
     # resolue avec (INSERT INTO T vs SDETRG.T), les noms de table ne se comparent donc pas.
+    # Seuls les liens de valeur donnent une source a une colonne ; un lien `table` (un `*` sur
+    # une table hors dictionnaire) couvre des colonnes inconnues de la cible.
     sources: dict[str, set[str]] = {}
     for e in edges:
-        sources.setdefault(e["target"].rsplit(".", 1)[-1], set()).add(e["source"])
+        if e["kind"] == VALUE:
+            sources.setdefault(e["target"].rsplit(".", 1)[-1], set()).add(e["source"])
+    behind_star = any(e["kind"] == TABLE for e in edges)
     names = []
     if target:
         names = _state["schema"].column_names(
             exp.to_table(prepare(target, _state["schema"]), dialect="oracle")
         )
     wanted = names or list(sources)
+    missing = [c for c in wanted if c not in sources]
     star = [c for c in wanted if any(s.endswith(".*") for s in sources.get(c, ()))]
-    none = [c for c in wanted if c not in sources]
+    star += missing if behind_star else []  # peut-etre derriere le `*` : pas une absence
+    none = [] if behind_star else missing
     dl = [c for c in wanted if c.startswith("DL_")]
-    tables = {s.rsplit(".", 1)[0] for srcs in sources.values() for s in srcs}
+    tables = {e["source"].rsplit(".", 1)[0] for e in edges}  # filtres compris
     unknown = sorted(
         t for t in tables if t.rsplit(".", 1)[-1] not in _state["owners"] and t.upper() not in NOISE
     )
     declared = _state["trac"].get(trac_name(cible), set()) if cible else set()
     used = {trac_name(t) for t in tables if not t.split(".")[0].endswith("STG")}
-    aretes = {(qualify_node(e["source"]), qualify_node(e["target"])): None for e in edges}
+    aretes = {
+        (qualify_node(e["source"]), qualify_node(e["target"]), e["kind"]): None for e in edges
+    }
     return out | {
         "aretes": [list(a) for a in aretes],
         "statut": "ok" if edges else ("vide" if target else "sans_cible"),
@@ -324,10 +341,13 @@ def summarize(rows: list[dict]) -> str:
     # Le graphe se raccorde-t-il ? Une table lue que rien n'ecrit est une source primaire (STG
     # chargee de l'exterieur) ou une chaine coupee (PL/SQL, echec, hors perimetre).
     links = [a for r in rows for a in r.get("aretes", ())]
-    written = {t.rsplit(".", 1)[0] for _, t in links}
-    read = Counter(s.rsplit(".", 1)[0] for s, _ in links)
+    written = {t.rsplit(".", 1)[0] for _, t, *_ in links}
+    read = Counter(s.rsplit(".", 1)[0] for s, *_ in links)
+    kinds = Counter(a[2] if len(a) > 2 else VALUE for a in links)
     lines += ["", f"Graphe : {len(links)} liens colonne ; tables lues alimentees par une "
-              f"operation ou une vue : {len(read.keys() & written)}/{len(read)}"]  # fmt: skip
+              f"operation ou une vue : {len(read.keys() & written)}/{len(read)}",
+              f"  dont filtres (WHERE, ON, GROUP BY...) : {kinds[FILTER]} ; "
+              f"niveau table (* non developpe) : {kinds[TABLE]}"]  # fmt: skip
     cut = [(t, n) for t, n in read.most_common() if t not in written and "STG." not in t + "."]
     lines.append("  tables hors STG lues mais jamais ecrites (sources ou chaines coupees) :")
     lines += [f"  {n:6} x {t}" for t, n in cut[:10]] or ["  aucune"]
@@ -397,7 +417,7 @@ def write_graph(rows: list[dict], ops: list[tuple]) -> int:
         out.writerow(Edge._fields)
         for row in rows:
             if op := by_id.get(row["op"]):
-                out.writerows([*a, op[0], op[1], op[2]] for a in row.get("aretes", ()))
+                out.writerows([*a[:2], op[0], op[1], op[2], *a[2:]] for a in row.get("aretes", ()))
                 count += len(row.get("aretes", ()))
     tmp.replace(GRAPH)
     return count
@@ -486,8 +506,13 @@ def main() -> None:
         if args.resume and report.exists()
         else []
     )
-    # Les erreurs sont refaites (le code change), et les lignes d'avant le graphe (sans `aretes`).
-    rows = [r for r in kept if r["statut"] != "erreur" and "aretes" in r]
+    # Les erreurs sont refaites (le code change), et les lignes d'avant le graphe (sans `aretes`)
+    # ou d'avant les filtres (aretes sans leur nature).
+    rows = [
+        r
+        for r in kept
+        if r["statut"] != "erreur" and "aretes" in r and all(len(a) == 3 for a in r["aretes"])
+    ]
     done = {r["op"] for r in rows}
     jobs = [op for op in ops if op_id(op) not in done]
     print(f"{len(jobs)} a analyser, {len(done)} deja faites", file=sys.stderr)

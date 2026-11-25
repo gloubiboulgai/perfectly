@@ -8,17 +8,26 @@ import argparse
 import contextlib
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.dialects.oracle import Oracle
-from sqlglot.lineage import Node
+from sqlglot.errors import SqlglotError
+from sqlglot.lineage import Node, to_node
 from sqlglot.lineage import lineage as _column_lineage
 from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.scope import Scope, traverse_scope
 from sqlglot.schema import MappingSchema, Schema, ensure_schema
+
+# Nature d'une arete colonne. `valeur` : la valeur de la cible est calculee a partir de la
+# source. `filtre` : la source decide des lignes de la table cible (WHERE, ON, GROUP BY...),
+# la cible est alors `TABLE.*`. `table` : un `*` sur une table hors dictionnaire alimente des
+# colonnes inconnues de la cible, d'ou `SOURCE.*` -> `CIBLE.*`.
+VALUE, FILTER, TABLE = "valeur", "filtre", "table"
+_FILTER_CLAUSES = exp.Where | exp.Having | exp.Qualify | exp.Group
 
 # `$` est un caractere d'identifiant Oracle valide : il apparait dans des noms reels (T$, P_X$1).
 _TPL = re.compile(r"#([\w$]+)#")
@@ -110,6 +119,8 @@ def _query(stmt: exp.Expr) -> tuple[exp.Query | None, list[str] | None]:
     if isinstance(stmt, exp.Update):
         sets = stmt.expressions
         query = exp.select(*(e.expression for e in sets)).from_(stmt.this)
+        if where := stmt.args.get("where"):  # les lignes mises a jour : des filtres
+            query = query.where(where.this)
         return query, [e.this.name for e in sets]
     if isinstance(stmt, exp.Merge):
         pairs = []
@@ -133,15 +144,16 @@ def lineage(
     schema: dict | Schema | None = None,
     target: str | None = None,
 ) -> list[dict[str, str]]:
-    """Aretes source -> cible, au format du tool MCP `graph`.
+    """Aretes source -> cible, avec leur nature (`kind` : `valeur`, `filtre` ou `table`).
 
-    `columns=True` donne des noeuds `TABLE.COLONNE`. `schema` (dict sqlglot ou `MappingSchema`
-    deja construit, noms masques) permet de developper les `SELECT *` et de nommer les colonnes
-    d'un `INSERT` sans liste de colonnes ; sans lui, les `*` restent des colonnes `*`.
+    `columns=True` donne des noeuds `TABLE.COLONNE`, plus `TABLE.*` pour toute la table : cible
+    d'un filtre, ou source et cible d'un `*` sur une table hors dictionnaire. `schema` (dict
+    sqlglot ou `MappingSchema` deja construit, noms masques) permet de developper les `SELECT *`
+    et de nommer les colonnes d'un `INSERT` sans liste de colonnes.
     `target` : table alimentee par les `SELECT` seuls, quand c'est l'outil ETL qui les ecrit
     (lus comme `CREATE TABLE <target> AS SELECT ...`) ; sans lui, ils sont ignores.
     """
-    edges = {}
+    edges: dict[tuple[str, str], str] = {}
     mapping = ensure_schema(schema, dialect="oracle")  # construit une seule fois
     for stmt in sqlglot.parse(prepare(sql, mapping), read="oracle"):
         if target and isinstance(stmt, exp.Query):
@@ -162,7 +174,9 @@ def lineage(
         out = _name(stmt.this.find(exp.Table))
         if not columns:
             skip = {out} | {c.alias_or_name.upper() for c in stmt.find_all(exp.CTE)}
-            edges |= {(s, out): None for s in map(_name, stmt.find_all(exp.Table)) if s not in skip}
+            edges |= {
+                (s, out): VALUE for s in map(_name, stmt.find_all(exp.Table)) if s not in skip
+            }
             continue
         query, cols = _query(stmt.copy())
         if query is None:
@@ -195,14 +209,70 @@ def lineage(
             keys = keys[: keys.index("*") + 1]  # colonnes : la suite ne se range plus
         nodes = _nodes(query, mapping, keys)
         for key, col in zip(keys, cols, strict=False):
-            if col is None:
+            if key not in nodes:
                 continue
-            dst = f"{out}.{_unmask(col)}"
-            for leaf in nodes[key].walk() if key in nodes else ():
-                if not leaf.downstream and isinstance(leaf.expression, exp.Table):
-                    name = _unmask(leaf.name.rsplit(".", 1)[-1].strip('"'))
-                    edges[f"{_name(leaf.expression)}.{name}", dst] = None
-    return [{"source": s, "target": t} for s, t in edges]
+            # Un `*` non developpe alimente des colonnes inconnues de la cible : lien de table.
+            if key == "*":
+                dst, kind = f"{out}.*", TABLE
+            elif col is not None:
+                dst, kind = f"{out}.{_unmask(col)}", VALUE
+            else:
+                continue
+            for src in _leaves(nodes[key], root=True):
+                edges.setdefault((src, dst), kind)
+        for src in _filter_sources(query, mapping):
+            if src.rsplit(".", 1)[0] != out:  # MERGE ON / UPDATE WHERE sur la cible elle-meme
+                edges.setdefault((src, f"{out}.*"), FILTER)
+    return [{"source": s, "target": t, "kind": k} for (s, t), k in edges.items()]
+
+
+def _leaves(node: Node, column: str = "", root: bool = False) -> Iterator[str]:
+    """`TABLE.COLONNE` des feuilles de `node`. Une feuille `*` (table hors dictionnaire) prend le
+    nom de la colonne qui la lit quand il est connu (`c.K` sur `SELECT * FROM T` -> `T.K`) ;
+    `root` : le nom du noeud de depart est un alias de sortie (`C0`), pas une colonne lue."""
+    name = node.name.rsplit(".", 1)[-1].strip('"')
+    column = column if root or name == "*" else name
+    if not node.downstream:
+        if isinstance(node.expression, exp.Table):
+            yield f"{_name(node.expression)}.{_unmask(column or '*')}"
+        return
+    for child in node.downstream:
+        yield from _leaves(child, column)
+
+
+def _filter_sources(query: exp.Query, schema: Schema) -> set[str]:
+    """Colonnes lues pour choisir les lignes (WHERE, ON, GROUP BY, HAVING, QUALIFY, sous-requete
+    d'un EXISTS ou d'un IN), suivies jusqu'aux tables. Un echec ne coute que les filtres."""
+    found: set[str] = set()
+    with contextlib.suppress(SqlglotError, ValueError, KeyError):
+        for scope in traverse_scope(query):
+            for col in scope.columns:
+                if col.table and _in_filter(col):
+                    found.update(_column_sources(col, scope, schema))
+    return found
+
+
+def _in_filter(node: exp.Expr) -> bool:
+    child, parent = node, node.parent
+    while parent:
+        on = isinstance(parent, exp.Join) and child.arg_key in ("on", "using")
+        if on or isinstance(parent, _FILTER_CLAUSES):
+            return True
+        child, parent = parent, parent.parent
+    return False
+
+
+def _column_sources(col: exp.Column, scope: Scope, schema: Schema) -> Iterator[str]:
+    """Colonnes physiques derriere `col`, a travers CTE et sous-requetes ; une colonne correlee
+    est cherchee dans les portees englobantes."""
+    owner: Scope | None = scope
+    while owner and col.table not in owner.sources:
+        owner = owner.parent
+    source = owner.sources[col.table] if owner else None
+    if isinstance(source, exp.Table):
+        yield f"{_name(source)}.{_unmask(col.name)}"
+    elif isinstance(source, Scope):
+        yield from _leaves(to_node(col.name, source, "oracle", schema), col.name)
 
 
 def _by_name(selected: list[str], names: Sequence[str]) -> list[str | None]:
@@ -251,7 +321,11 @@ def to_mermaid(edges: list[dict[str, str]], columns: bool = False) -> str:
             lines.append("  end")
         else:
             lines.append(f"  {ids[table]}[{label(table)}]")
-    lines += [f"  {ids[e['source']]} --> {ids[e['target']]}" for e in edges]
+    arrow = {FILTER: "-. filtre .->", TABLE: "-. table .->"}
+    lines += [
+        f"  {ids[e['source']]} {arrow.get(e.get('kind', VALUE), '-->')} {ids[e['target']]}"
+        for e in edges
+    ]
     return "\n".join([*lines, "```", ""])
 
 

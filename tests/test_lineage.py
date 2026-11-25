@@ -231,25 +231,25 @@ def test_a_column_sqlglot_cannot_follow_does_not_lose_the_others() -> None:
 
 
 def test_a_bare_select_is_matched_to_its_target_by_alias_not_by_position() -> None:
-    cols = {"MT_F": "N", "MT_BLCG": "N", "MT_PJ": "N"}
+    cols = {"MT_TAXE": "N", "MT_BRUT": "N", "MT_NET": "N"}
     schema = {"S": {"T": cols, "SRC": {"A": "N", "B": "N", "C": "N"}}}
-    sql = "SELECT s.A AS MT_BLCG, s.B AS MT_PJ, s.C AS MT_F FROM S.SRC s"
+    sql = "SELECT s.A AS MT_BRUT, s.B AS MT_NET, s.C AS MT_TAXE FROM S.SRC s"
     edges = lineage(sql, columns=True, schema=schema, target="S.T")
     assert {(e["source"], e["target"]) for e in edges} == {
-        ("S.SRC.A", "S.T.MT_BLCG"),
-        ("S.SRC.B", "S.T.MT_PJ"),
-        ("S.SRC.C", "S.T.MT_F"),
+        ("S.SRC.A", "S.T.MT_BRUT"),
+        ("S.SRC.B", "S.T.MT_NET"),
+        ("S.SRC.C", "S.T.MT_TAXE"),
     }
     # Un alias absent de la cible, ou une expression sans alias, ne decale pas les autres.
-    sql2 = "SELECT s.A + 1, s.B AS MT_PJ, s.A AS AUTRE, s.C AS MT_F FROM S.SRC s"
+    sql2 = "SELECT s.A + 1, s.B AS MT_NET, s.A AS AUTRE, s.C AS MT_TAXE FROM S.SRC s"
     edges = lineage(sql2, columns=True, schema=schema, target="S.T")
     assert {(e["source"], e["target"]) for e in edges} == {
-        ("S.SRC.B", "S.T.MT_PJ"),
-        ("S.SRC.C", "S.T.MT_F"),
+        ("S.SRC.B", "S.T.MT_NET"),
+        ("S.SRC.C", "S.T.MT_TAXE"),
     }
     # INSERT sans liste : Oracle range par position, quels que soient les alias.
     edges = lineage("INSERT INTO S.T " + sql, columns=True, schema=schema)
-    assert ("S.SRC.A", "S.T.MT_F") in {(e["source"], e["target"]) for e in edges}
+    assert ("S.SRC.A", "S.T.MT_TAXE") in {(e["source"], e["target"]) for e in edges}
 
 
 def test_columns_after_an_unexpanded_star_are_not_matched_by_position() -> None:
@@ -327,23 +327,23 @@ def test_unsupported_forms_fail_loudly_and_are_reported() -> None:
 
 
 def test_templated_names_found_in_the_dictionary_resolve_their_columns() -> None:
-    # #DMDTRG#.#T_SIMLEY# : sans le dictionnaire, la table est inconnue et la colonne non prefixee
-    # `cd_calendrier` ne peut etre rattachee a aucune source.
-    schema = {"DMDTRG": {"T_SIMLEY": {"CD_CALENDRIER": "V"}, "T_OUT": {"A": "V"}}}
-    sql = "INSERT INTO #DMDTRG#.#T_OUT# (A) SELECT cd_calendrier FROM #DMDTRG#.#T_SIMLEY#"
+    # #DMDTRG#.#T_REF# : sans le dictionnaire, la table est inconnue et la colonne non prefixee
+    # `cd_periode` ne peut etre rattachee a aucune source.
+    schema = {"DMDTRG": {"T_REF": {"CD_PERIODE": "V"}, "T_OUT": {"A": "V"}}}
+    sql = "INSERT INTO #DMDTRG#.#T_OUT# (A) SELECT cd_periode FROM #DMDTRG#.#T_REF#"
     edges = lineage(sql, columns=True, schema=schema)
     assert edges == [
-        {"source": "DMDTRG.T_SIMLEY.CD_CALENDRIER", "target": "DMDTRG.T_OUT.A", "kind": "valeur"}
+        {"source": "DMDTRG.T_REF.CD_PERIODE", "target": "DMDTRG.T_OUT.A", "kind": "valeur"}
     ]
 
 
 def test_table_behind_an_unknown_template_schema_is_found_by_name() -> None:
-    schema = {"DMDTRG": {"T_SIMLEY": {"CD_CALENDRIER": "V"}}}
-    sql = "INSERT INTO #SCH#.T_OUT (A) SELECT s.CD_CALENDRIER FROM #SCH#.T_SIMLEY s"
+    schema = {"DMDTRG": {"T_REF": {"CD_PERIODE": "V"}}}
+    sql = "INSERT INTO #SCH#.T_OUT (A) SELECT s.CD_PERIODE FROM #SCH#.T_REF s"
     edges = lineage(sql, columns=True, schema=schema)
     # La table lue est retrouvee par son nom ; la cible, absente du dictionnaire, reste masquee.
     assert edges == [
-        {"source": "DMDTRG.T_SIMLEY.CD_CALENDRIER", "target": "#SCH#.T_OUT.A", "kind": "valeur"}
+        {"source": "DMDTRG.T_REF.CD_PERIODE", "target": "#SCH#.T_OUT.A", "kind": "valeur"}
     ]
 
 

@@ -14,7 +14,7 @@ def find_impacts(
         str,
         Field(
             description="Column whose downstream uses are listed, 'SCHEMA.TABLE.COLUMN' or "
-            "'TABLE.COLUMN' (e.g. 'SDESTG.T_CLIENT.CD_TIERS')."
+            "'TABLE.COLUMN' (e.g. 'SDATRG.MOUVEMENT.TYPE_MOUVEMENT')."
         ),
     ],
 ) -> str:
@@ -23,6 +23,6 @@ def find_impacts(
     Use it before changing or dropping a column. Values touched and rows touched (the column
     filters or joins a table) are listed apart. get_operation(flow, operation_nr) shows a hop.
 
-    Example: find_impacts("SDESTG.T_CLIENT.CD_TIERS")
+    Example: find_impacts("SDATRG.MOUVEMENT.TYPE_MOUVEMENT")
     """
     return graph.report(column, upstream=False)

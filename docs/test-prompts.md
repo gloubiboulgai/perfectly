@@ -64,10 +64,10 @@ A coller dans le chat Open WebUI (modele `qwen3:8b`), contre les donnees de
 ## trace_column
 
 - D'où vient la colonne NOM de SDETRG.P_TIERS ?
-- Comment est calculé MT_PMNT dans F_AF_PMNT_DTL ? (doit enchaîner trace_column puis get_operation sur le saut voulu)
-- D'où vient CD_TIERS ? (nom sans table : doit demander laquelle ou chercher avec search_objects)
+- Comment est calculé MONTANT_TOTAL dans W_CLIENT_360 ? (doit enchaîner trace_column puis get_operation sur le saut voulu)
+- D'où vient SEGMENT ? (nom sans table : doit demander laquelle ou chercher avec search_objects)
 
 ## find_impacts
 
 - Si on supprime la colonne CD_SEG de SDEINT.V_P_TIERS, qu'est-ce qui est impacté ?
-- Quelles tables du DMD dépendent de SDESTG.T_CLIENT.CD_TIERS ?
+- Quelles tables du DMD dépendent de SDATRG.MOUVEMENT.TYPE_MOUVEMENT ?

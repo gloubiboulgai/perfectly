@@ -4,7 +4,7 @@ import re
 from collections import Counter
 
 from vivia.oracle.client import fetch
-from vivia.oracle.framework import trac_name, union
+from vivia.oracle.framework import select, trac_name
 from vivia.oracle.profile import profile_of_the_day
 from vivia.retrodoc import sql
 
@@ -16,8 +16,8 @@ def framework() -> dict:
     """TRAC_DATA (noms du framework, sans schema), tables connues et frequence par flux,
     charges une fois."""
     _, tables = fetch(sql.TABLES, max_rows=ALL)
-    _, trac = fetch(sql.TRAC_CURRENT.format(source=union(*sql.TRAC)), max_rows=ALL)
-    _, flows = fetch(union(*sql.FLOWS), max_rows=ALL)
+    _, trac = fetch(sql.TRAC_CURRENT.format(source=select(*sql.TRAC)), max_rows=ALL)
+    _, flows = fetch(select(*sql.FLOWS), max_rows=ALL)
     return {
         "tables": dict(reversed(tables)),  # en cas de doublon, le premier schema (tri par owner)
         "trac": [(ch, trac_name(cible), trac_name(src)) for ch, cible, src in trac],
@@ -38,7 +38,7 @@ def facts(table: str, fw: dict, glossary: dict[str, str]) -> dict:
     cols = columns(table)
     _, pk = fetch(sql.PK, {"owner": owner, "name": name})
     _, comment = fetch(sql.TABLE_COMMENT, {"owner": owner, "name": name})
-    _, ops = fetch(sql.OPERATIONS.format(source=union(*sql.OPS)), {"t": name}, max_rows=ALL)
+    _, ops = fetch(sql.OPERATIONS.format(source=select(*sql.OPS)), {"t": name}, max_rows=ALL)
     sample, profiled = profile(table, cols)
     producers = sorted({(ch, fl) for ch, fl, _, cible, _ in ops if trac_name(cible) == name})
     read = {src for _, cible, src in fw["trac"] if cible == name}

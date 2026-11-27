@@ -36,18 +36,15 @@ class OperationToolsTests(unittest.TestCase):
         ) -> tuple[list, list]:
             params = params or {}
             self.calls.append((sql, params))
-            if sql == framework.VIEW_OWNERS:
-                return [], [("SQMINT",), ("SDEINT",)]
             if sql == framework.VIEW_COLUMNS:
-                return [], [(o, c) for o in ("SQMINT", "SDEINT") for c in REAL_COLUMNS]
+                return [], [(c,) for c in REAL_COLUMNS]
             if "target_name = :target" in sql:
                 return [], TRAC.get(params["target"], [])
             last = 3 if "REGEXP_COUNT" in sql else SQL
             return [], [(*OP, last)]
 
-        for cached in (framework.schemas, framework.columns_of):
-            cached.cache_clear()
-            self.addCleanup(cached.cache_clear)  # ne pas laisser les schemas simules
+        framework.columns_of.cache_clear()
+        self.addCleanup(framework.columns_of.cache_clear)  # ne pas garder les colonnes simulees
         patcher = mock.patch.object(client, "fetch", fetch)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -104,11 +101,9 @@ class OperationToolsTests(unittest.TestCase):
             get_dependencies("RACINE"), "Aucune source declaree dans V_M_TRAC_DATA pour RACINE."
         )
 
-    def test_dependencies_are_read_from_the_view_of_all_schemas_only(self) -> None:
+    def test_dependencies_are_read_from_the_view_of_all_schemas(self) -> None:
         get_dependencies("F_OPE")
-        sql = self.calls[-1][0]
-        self.assertIn("FROM SQMINT.V_M_TRAC_DATA_ALL)", sql)
-        self.assertNotIn("UNION ALL", sql)  # SDEINT expose aussi la vue : ignore
+        self.assertIn("FROM SQMINT.V_M_TRAC_DATA_ALL)", self.calls[-1][0])
 
 
 class OperationSizeTests(unittest.TestCase):
@@ -261,44 +256,24 @@ class BindNamesTests(unittest.TestCase):
 
 class FrameworkColumnsTests(unittest.TestCase):
     def setUp(self) -> None:
-        columns = {"SDEINT": ["FLOW_NAME", "OPERATION_NR", "OPERATION"]}
-        self.patches = [
-            mock.patch.object(framework, "schemas", lambda view: ("SDEINT",)),
-            mock.patch.object(framework, "columns_of", lambda view: columns),
-        ]
-        for patch in self.patches:
-            patch.start()
-            self.addCleanup(patch.stop)
+        framework.columns_of.cache_clear()
+        self.addCleanup(framework.columns_of.cache_clear)
 
     def test_a_missing_column_is_named_with_the_real_columns(self) -> None:
-        with self.assertRaises(LookupError) as ctx:
-            framework.union("V_X", "chain_name, operation_nr")
+        rows = [("FLOW_NAME",), ("OPERATION_NR",), ("OPERATION",)]
+        with (
+            mock.patch.object(client, "fetch", lambda sql, params=None: ([], rows)),
+            self.assertRaises(LookupError) as ctx,
+        ):
+            framework.select("SQMINT.V_X", "chain_name, operation_nr")
         message = str(ctx.exception)
-        self.assertIn("SDEINT.V_X : colonne(s) chain_name absente(s)", message)
+        self.assertIn("SQMINT.V_X : colonne(s) chain_name absente(s)", message)
         self.assertIn("Colonnes reelles : FLOW_NAME, OPERATION_NR, OPERATION", message)
 
-
-class FrameworkSchemasTests(unittest.TestCase):
-    def test_a_qualified_view_is_read_from_its_schema_only(self) -> None:
-        rows = [("SDEINT",), ("SQMINT",)]
-        framework.schemas.cache_clear()
-        self.addCleanup(framework.schemas.cache_clear)
-        with mock.patch.object(client, "fetch", lambda sql, params=None: ([], rows)):
-            self.assertEqual(framework.schemas("SQMINT.V_M_OPERATION_ALL"), ("SQMINT",))
-        framework.schemas.cache_clear()
-        none = lambda sql, params=None: ([], [("SDEINT",)])  # noqa: E731
-        with mock.patch.object(client, "fetch", none), self.assertRaises(LookupError) as ctx:
-            framework.schemas("SQMINT.V_M_OPERATION_ALL")
-        self.assertIn("V_M_OPERATION_ALL introuvable dans SQMINT", str(ctx.exception))
-
-    def test_only_sdeint_and_dmdint_are_read(self) -> None:
-        rows = [("AUTREINT",), ("DMDINT",), ("SDAINT",), ("SDEINT",)]
-        framework.schemas.cache_clear()
-        self.addCleanup(framework.schemas.cache_clear)
-        with mock.patch.object(client, "fetch", lambda sql, params=None: ([], rows)):
-            self.assertEqual(framework.schemas("V_M_FLOWDATA"), ("DMDINT", "SDEINT"))
-        framework.schemas.cache_clear()
-        only_sda = lambda sql, params=None: ([], [("SDAINT",)])  # noqa: E731
-        with mock.patch.object(client, "fetch", only_sda), self.assertRaises(LookupError) as ctx:
-            framework.schemas("V_M_FLOWDATA")
-        self.assertIn("SDEINT, DMDINT", str(ctx.exception))
+    def test_an_unknown_view_says_so(self) -> None:
+        with (
+            mock.patch.object(client, "fetch", lambda sql, params=None: ([], [])),
+            self.assertRaises(LookupError) as ctx,
+        ):
+            framework.select("SQMINT.V_X", "chain_name")
+        self.assertIn("vue SQMINT.V_X introuvable", str(ctx.exception))

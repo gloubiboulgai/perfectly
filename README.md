@@ -216,14 +216,13 @@ Le glossaire (`src/vivia/oracle/glossary.json`) est un dict plat
 `lookup_glossary(terms)` prend une liste dont chaque element est decoupe en segments : un terme, un
 nom de table ou de colonne, ou un SQL entier passent par le meme chemin.
 
-Vues du framework : operations et dependances declarees de tous les schemas dans
-`SQMINT.V_M_OPERATION_ALL` et `SQMINT.V_M_TRAC_DATA_ALL` ; `V_M_FLOWDATA` (retro-doc) dans
-`SDEINT` et `DMDINT` (`SCHEMAS` de `oracle/framework.py`, verifies dans `ALL_VIEWS`). Zones de
-donnees : `ZONES` (SDA, SDE, DMD, SIN, SIG) x STG/TRG/INT. Avec
+Vues du framework, tous schemas confondus, dans SQMINT : `V_M_OPERATION_ALL`,
+`V_M_TRAC_DATA_ALL`, `V_M_FLOW_DATA_ALL` (`oracle/framework.py`, lues par `framework.select`).
+Zones de donnees : `ZONES` (SDA, SDE, DMD, SIN, SIG) x STG/TRG/INT. Avec
 les vrais noms de colonnes de la prod (`chain_name`, `flow_name`, `operation` pour le SQL,
 `target_table`, `validity_end_date`...) et seulement les versions en cours de validite. Si une
 colonne manque, l'erreur liste les colonnes reelles. Chaque outil porte son SQL dans son fichier ;
-seule la source `V_M_OPERATION` est partagee (`framework.operations()`, aussi lue par
+seule la source `V_M_OPERATION_ALL` est partagee (`framework.operations()`, aussi lue par
 `lineage_coverage.py`). La retro-doc porte son propre SQL (`retrodoc/sql.py`).
 `get_operation(flow, operation_nr, chain)` (SQL d'un flux ou d'une operation, 200 000
 caracteres au plus), `search_operations(text)` (nom de flux, description et SQL, avec les lignes

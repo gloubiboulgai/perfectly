@@ -69,7 +69,7 @@ class RealToolsTests(unittest.TestCase):
 
         with (
             mock.patch.object(client, "fetch", fetch),
-            mock.patch("vivia.oracle.framework.union", return_value="V"),
+            mock.patch("vivia.oracle.framework.select", return_value="V"),
         ):
             text = get_dependencies("P_FLUX")
         self.assertIn("Erreur Oracle ORA-00904", text)

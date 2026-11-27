@@ -1,4 +1,5 @@
-"""Vues du framework ETL : schemas decouverts dans le dictionnaire, colonnes verifiees."""
+"""Vues du framework ETL (operations, dependances declarees, flux) : une vue par sujet dans
+SQMINT, tous schemas confondus, colonnes verifiees."""
 
 import re
 from functools import cache
@@ -6,64 +7,44 @@ from functools import cache
 from vivia.lineage import strip_noise
 from vivia.oracle import client
 
-VIEW_OWNERS = "SELECT owner FROM all_views WHERE view_name = :name ORDER BY owner"
-VIEW_COLUMNS = "SELECT owner, column_name FROM all_tab_columns WHERE table_name = :name"
+VIEW_COLUMNS = "SELECT column_name FROM all_tab_columns WHERE owner = :owner AND table_name = :name"
 
 # Zones de donnees : un schema de donnees est une zone suivie d'un type (STG, TRG, INT).
 ZONES = ("SDA", "SDE", "DMD", "SIN", "SIG")
 DATA_SCHEMAS = f"^({'|'.join(ZONES)})(STG|TRG|INT)$"  # pour REGEXP_LIKE(owner, ...)
 
-# Toutes les operations et toutes les dependances declarees, tous schemas confondus.
 OPERATIONS = "SQMINT.V_M_OPERATION_ALL"
 TRAC_DATA = "SQMINT.V_M_TRAC_DATA_ALL"
+FLOW_DATA = "SQMINT.V_M_FLOW_DATA_ALL"
 
-# Colonnes de V_M_OPERATION que lisent les outils et la couverture du lignage.
+# Colonnes de V_M_OPERATION_ALL que lisent les outils et la couverture du lignage.
 OPERATION_COLUMNS = (
     "chain_name, flow_name, operation_nr, operation_description, target_table, "
     "operation, validity_end_date"
 )
 
-# Schemas lus pour une vue du framework nommee sans schema (V_M_FLOWDATA). Les autres schemas
-# qui exposent la meme vue sont ignores.
-SCHEMAS = ("SDEINT", "DMDINT")
-
 
 @cache
-def schemas(view: str) -> tuple[str, ...]:
-    """Schemas qui exposent `view`, verifies une fois dans ALL_VIEWS : le sien si `view` est
-    qualifiee (`SQMINT.V_M_OPERATION_ALL`), sinon ceux de `SCHEMAS`."""
-    owner, _, name = view.rpartition(".")
-    allowed = (owner,) if owner else SCHEMAS
-    _, rows = client.fetch(VIEW_OWNERS, {"name": name})
-    owners = tuple(o for (o,) in rows if o in allowed)
-    if not owners:
-        raise LookupError(f"vue {name} introuvable dans {', '.join(allowed)} (nom ou droits ?)")
-    return owners
+def columns_of(view: str) -> tuple[str, ...]:
+    """Colonnes reelles de `view` (SCHEMA.VUE), lues une fois dans ALL_TAB_COLUMNS."""
+    owner, _, name = view.partition(".")
+    _, rows = client.fetch(VIEW_COLUMNS, {"owner": owner, "name": name})
+    if not rows:
+        raise LookupError(f"vue {view} introuvable (nom ou droits ?)")
+    return tuple(c for (c,) in rows)
 
 
-@cache
-def columns_of(view: str) -> dict[str, tuple[str, ...]]:
-    """{schema: colonnes reelles} de `view`, lues une fois dans ALL_TAB_COLUMNS."""
-    _, rows = client.fetch(VIEW_COLUMNS, {"name": view.rpartition(".")[2]})
-    return {s: tuple(c for o, c in rows if o == s) for s in schemas(view)}
-
-
-def union(view: str, columns: str) -> str:
-    """`view` de tous les schemas qui l'exposent (`schemas`), comme une seule source SQL.
-
-    Une colonne absente d'un schema donne une erreur qui liste les colonnes reelles, au lieu
-    d'un ORA-00904 sans contexte.
-    """
-    name = view.rpartition(".")[2]
-    wanted = [c.strip() for c in columns.split(",")]
-    for schema, available in columns_of(view).items():
-        missing = [c for c in wanted if c.upper() not in available]
-        if missing:
-            raise LookupError(
-                f"{schema}.{name} : colonne(s) {', '.join(missing)} absente(s). "
-                f"Colonnes reelles : {', '.join(available)}."
-            )
-    return " UNION ALL ".join(f"SELECT {columns} FROM {s}.{name}" for s in schemas(view))
+def select(view: str, columns: str) -> str:
+    """`SELECT columns FROM view`. Une colonne absente donne une erreur qui liste les colonnes
+    reelles, au lieu d'un ORA-00904 sans contexte."""
+    available = columns_of(view)
+    missing = [c.strip() for c in columns.split(",") if c.strip().upper() not in available]
+    if missing:
+        raise LookupError(
+            f"{view} : colonne(s) {', '.join(missing)} absente(s). "
+            f"Colonnes reelles : {', '.join(available)}."
+        )
+    return f"SELECT {columns} FROM {view}"
 
 
 def trac_name(table: str) -> str:
@@ -75,4 +56,4 @@ def trac_name(table: str) -> str:
 
 def operations() -> str:
     """Toutes les operations (`OPERATIONS`), avec `OPERATION_COLUMNS`."""
-    return union(OPERATIONS, OPERATION_COLUMNS)
+    return select(OPERATIONS, OPERATION_COLUMNS)

@@ -38,5 +38,5 @@ def get_dependencies(
     Example: get_dependencies("F_OPERATION")
     """
     table = table.strip().upper()
-    sql = SOURCES.format(source=framework.union(framework.TRAC_DATA, COLUMNS))
+    sql = SOURCES.format(source=framework.select(framework.TRAC_DATA, COLUMNS))
     return _report(table, client.fetch(sql, {"target": table})[1])

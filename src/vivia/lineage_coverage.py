@@ -576,7 +576,7 @@ def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict, dict]
     )
     ops += [(VIEW, f"{o}.{v}", 0, None, f"{o}.{v}", text) for o, v, text in views]
     sql = TRAC_DATA_ALL.format(
-        source=framework.union(framework.TRAC_DATA, "source_name, target_name, validity_end_date")
+        source=framework.select(framework.TRAC_DATA, "source_name, target_name, validity_end_date")
     )
     trac: dict[str, set[str]] = {}
     for target, source in client.fetch(sql, max_rows=ALL, max_seconds=LOAD_SECONDS)[1]:

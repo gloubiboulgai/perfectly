@@ -21,7 +21,7 @@ ANSWERS = {
         ("DMD_LOAD", "D_TIERS", "P_TIERS"),
         ("DMD_LOAD", "F_OPE", "P_TIERS"),
     ],
-    "V_M_FLOWDATA": [("SDE_LOAD", "P_TIERS", "DAILY")],
+    sql.FLOWS[0]: [("SDE_LOAD", "P_TIERS", "DAILY")],
     sql.PK: [("ID_TIERS",)],
     sql.TABLE_COMMENT: [("Tiers historises",)],
     sql.OPERATIONS.format(source=sql.OPS[0]): OPS,
@@ -67,7 +67,7 @@ class RetrodocTests(unittest.TestCase):
         }
         for name, fake in (
             ("fetch", fake_fetch),
-            ("union", lambda view, cols: view),
+            ("select", lambda view, cols: view),
             ("profile_of_the_day", lambda owner, table, columns: profile),
         ):
             patcher = mock.patch.object(collect, name, fake)

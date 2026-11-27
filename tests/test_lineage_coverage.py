@@ -289,7 +289,7 @@ class LoadTests(unittest.TestCase):
             return [], []
 
         with (
-            mock.patch.object(cov.framework, "union", lambda view, columns: f"<{view}>"),
+            mock.patch.object(cov.framework, "select", lambda view, columns: f"<{view}>"),
             mock.patch.object(cov.client, "fetch", fetch),
         ):
             cov.load([], None)

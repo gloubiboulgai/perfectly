@@ -1,5 +1,5 @@
-"""Requetes propres a la retro-doc. Vues du framework en (vue, colonnes) : leurs schemas sont
-decouverts par `vivia.oracle.framework.union`.
+"""Requetes propres a la retro-doc. Vues du framework en (vue, colonnes), lues par
+`vivia.oracle.framework.select`.
 """
 
 from vivia.oracle import framework
@@ -11,7 +11,7 @@ TRAC_CURRENT = (
 )
 
 # Frequence de chargement par flux.
-FLOWS = ("V_M_FLOWDATA", "chain_name, flow_name, load_frequency")
+FLOWS = (framework.FLOW_DATA, "chain_name, flow_name, load_frequency")
 
 OPS = (
     framework.OPERATIONS,

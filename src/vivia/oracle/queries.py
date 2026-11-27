@@ -11,9 +11,10 @@ DATA_OBJECTS = rf"""
     WHERE object_type IN ('TABLE', 'VIEW') AND REGEXP_LIKE(owner, '{DATA_SCHEMAS}')
 """
 
-# L'objet demande (tout schema), et ceux de meme nom commun pour l'erreur s'il est introuvable.
+# L'objet demande (tout schema), et ceux de meme nom commun pour l'erreur s'il est introuvable
+# (`:name` aussi : une table V_X hors *INT a pour nom commun V_X).
 RESOLVE = f"""
-    SELECT owner, object_name FROM ({DATA_OBJECTS}) WHERE base = :base
+    SELECT owner, object_name FROM ({DATA_OBJECTS}) WHERE base IN (:base, :name)
     UNION
     SELECT owner, object_name FROM all_objects
     WHERE object_name = :name AND object_type IN ('TABLE', 'VIEW')

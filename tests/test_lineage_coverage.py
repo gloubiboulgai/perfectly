@@ -155,6 +155,7 @@ class AnalyzeTests(unittest.TestCase):
         row = cov.analyze(op(sql, cible="T_DL"))
         self.assertEqual((row["colonnes"], row["exactes"], row["sans_source"]), (2, 1, 1))
         self.assertEqual((row["dl"], row["dl_avec_source"]), (1, 0))
+        self.assertEqual(row["colonnes_sans_source"], ["DL_DATE"])
 
     def test_analyze_never_raises(self) -> None:
         with mock.patch.object(cov, "_analyze", side_effect=AttributeError("boom")):
@@ -199,6 +200,7 @@ class MainTests(unittest.TestCase):
             mock.patch.object(cov, "GRAPH", Path(folder.name) / "edges.csv"),
             mock.patch.object(cov, "load", lambda cibles, limit: (ops, COLUMNS, TRAC)),
             mock.patch.object(cov, "ProcessPoolExecutor", Inline),
+            mock.patch.object(cov, "view_dependencies", lambda: set()),
             mock.patch.object(sys, "argv", ["vivia-lineage-coverage", *flags]),
         ]
         for patch in patches:
@@ -241,6 +243,19 @@ class MainTests(unittest.TestCase):
             lines.splitlines()[1], "SDEINT.V_P_TIERS.ID_TIERS,SDETRG.T.A,CH,F1,2,valeur"
         )
 
+    def test_columns_without_source_are_listed_once_per_table(self) -> None:
+        # Deux operations ecrivent T : A par la premiere, B par la seconde ; C par aucune.
+        ops = [
+            ("CH", "F1", 1, None, "T", "INSERT INTO T (A) SELECT ID_TIERS FROM V_P_TIERS"),
+            ("CH", "F1", 2, None, "T", "UPDATE T SET B = (SELECT MAX(NOM) FROM V_P_TIERS)"),
+        ]
+        out = self.run_main(ops)
+        self.assertEqual((out / "sans_source.csv").read_text().splitlines(), ["table,colonne",
+                         "SDETRG.T,C"])  # fmt: skip
+        summary = (out / "summary.txt").read_text()
+        self.assertIn("chacune comptee une fois : 3 (1 tables)", summary)
+        self.assertIn("1 x SDETRG.T : C", summary)
+
     def test_resume_redoes_the_rows_written_before_the_graph(self) -> None:
         good = ("CH", "F2", 1, None, "T", "SELECT t.* FROM SDEINT.V_P_TIERS t")
         out = self.run_main([good])
@@ -258,6 +273,7 @@ class MainTests(unittest.TestCase):
             mock.patch.object(cov, "GRAPH", out / "edges.csv"),
             mock.patch.object(cov, "load", lambda cibles, limit: (ops, COLUMNS, TRAC)),
             mock.patch.object(cov, "ProcessPoolExecutor", Inline),
+            mock.patch.object(cov, "view_dependencies", lambda: set()),
             mock.patch.object(sys, "argv", ["vivia-lineage-coverage", "--resume"]),
         ):
             cov.main()
@@ -302,6 +318,51 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("hors DL_ : 3/4 avec source (75%)", text)
         self.assertIn("SDESTG.TMP", text)
         self.assertIn("C.F.1 : X", text)
+
+
+class TableCoverageTests(unittest.TestCase):
+    def test_a_column_is_fed_behind_a_star_or_without_source(self) -> None:
+        rows = [
+            {"op": "C.F.1", "aretes": [["SDEINT.V_P_TIERS.NOM", "SDETRG.T.A", "valeur"],
+                                       ["SDEINT.V_P_TIERS.CD_SEG", "SDETRG.T.*", "filtre"]]},
+            {"op": "C.F.2", "aretes": [["SDESTG.TMP.*", "SDETRG.T_DL.*", "table"]]},
+            {"op": "C.F.3", "statut": "erreur"},
+        ]  # fmt: skip
+        self.assertEqual(
+            cov.column_states(rows, COLUMNS),
+            {
+                "SDETRG.T": {"A": "source", "B": "sans_source", "C": "sans_source"},
+                "SDETRG.T_DL": {"ID": "etoile", "DL_DATE": "etoile"},
+            },
+        )
+
+
+class DependenciesTests(unittest.TestCase):
+    def test_views_are_compared_to_all_dependencies_at_table_level(self) -> None:
+        view = {"op": "VUE.SDETRG.V.0", "cible": "SDETRG.V", "statut": "ok",
+                "aretes": [["SDEINT.V_P_TIERS.NOM", "SDETRG.V.A", "valeur"],
+                           ["SDETRG.T.A", "SDETRG.V.*", "filtre"]]}  # fmt: skip
+        operation = {"op": "C.F.1", "cible": "SDETRG.T", "statut": "ok",
+                     "aretes": [["SDEINT.X.A", "SDETRG.T.A", "valeur"]]}  # fmt: skip
+        deps = {
+            ("SDETRG.V", "SDEINT.V_P_TIERS"),
+            ("SDETRG.V", "SDESTG.OUBLIEE"),
+            ("SDETRG.V", "SYS.DUAL"),  # bruit, jamais compte
+            ("SDETRG.AUTRE", "SDEINT.X"),  # vue non analysee : ignoree
+        }
+        text = cov.compare_dependencies([view, operation], deps)
+        self.assertIn("ALL_DEPENDENCIES (tables lues) : 1, dont 0 en accord complet", text)
+        self.assertIn("dictionnaire seul : SDETRG.V <- SDESTG.OUBLIEE", text)
+        self.assertIn("lignage seul : SDETRG.V <- SDETRG.T", text)
+        self.assertNotIn("DUAL", text)
+
+    def test_summary_gives_the_share_of_links_that_come_from_views(self) -> None:
+        cov.init(COLUMNS, TRAC)
+        sql = "SELECT ID_TIERS, NOM FROM V_P_TIERS"
+        rows = [cov.analyze((cov.VIEW, "SDETRG.T", 0, None, "SDETRG.T", sql)),
+                cov.analyze(op("INSERT INTO T (A) SELECT ID_TIERS FROM V_P_TIERS"))]  # fmt: skip
+        self.assertIn("issus des vues, seuls visibles par ALL_DEPENDENCIES (niveau table) : "
+                      "2/3 (67%)", cov.summarize(rows))  # fmt: skip
 
 
 class DatabaseTests(unittest.TestCase):

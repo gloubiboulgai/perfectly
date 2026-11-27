@@ -334,10 +334,15 @@ uv run vivia-retrodoc run -j 2            # documente la selection (ou : run SDE
 `CREATE VIEW <vue> AS ...`) avec le dictionnaire `ALL_TAB_COLUMNS` (qui developpe les `*` et nomme les
 colonnes d'un `INSERT` sans liste), puis resume : operations analysees, en erreur, en timeout ou
 non analysables (PL/SQL, `INSERT ALL`, `WITH FUNCTION`) ; part des colonnes cibles avec une
-source, derriere un `*` non developpe, ou sans source (constante, `COUNT(*)` ou echec) ; temps
-par operation ; raccordement du graphe (tables lues qu'une operation ou une vue alimente, et
-les plus lues que rien n'ecrit : sources primaires ou chaines coupees) ; tables lues absentes du
-dictionnaire ; sources lues absentes de `V_M_TRAC_DATA`. Un run complet (sans cible ni `-n`)
+source, derriere un `*` non developpe, ou sans source (constante, `COUNT(*)` ou echec), d'abord
+par operation (une table ecrite par n operations compte n fois, et une colonne qu'une autre
+operation ecrit y est sans source), puis par table sur tout le graphe (chaque colonne une fois) ;
+temps par operation ; raccordement du graphe (tables lues qu'une operation ou une vue alimente,
+les plus lues que rien n'ecrit : sources primaires ou chaines coupees, et part des liens issus
+des vues, les seuls qu'`ALL_DEPENDENCIES` puisse voir) ; tables lues absentes du
+dictionnaire ; sources lues absentes de `V_M_TRAC_DATA` ; tables lues par chaque vue selon le
+lignage et selon `ALL_DEPENDENCIES` (synonymes resolus) : celles du dictionnaire seul sont
+ratees par le parseur. Un run complet (sans cible ni `-n`)
 ecrit le graphe colonne `artifacts/lineage/edges.csv` (`source,target,chain,flow,operation_nr`,
 noms qualifies `SCHEMA.TABLE.COLONNE` par le dictionnaire) lu par `trace_column` et
 `find_impacts`.
@@ -358,7 +363,8 @@ source, sans faire echouer les autres colonnes de l'operation.
 Options : tables cibles en arguments, `-n` (nombre d'operations), `-j` (processus), `--resume`.
 Chaque operation est limitee a 60 s (Unix). Sorties dans `artifacts/lineage_coverage/` :
 `preflight.txt` (forme des cibles, types d'instruction, formes non reconnues, ecrit avant
-l'analyse), `report.jsonl`, `summary.txt` (un extrait du SQL par erreur frequente, colonnes
+l'analyse), `report.jsonl` (dont `colonnes_sans_source` par operation), `sans_source.csv`
+(`table,colonne` : colonnes qu'aucune operation ni vue n'alimente), `summary.txt` (un extrait du SQL par erreur frequente, colonnes
 techniques `DL_` a part), `failures/` (un `.sql` par mode d'echec) et `sample/` (10 operations a
 relire, aretes calculees face aux sources de `V_M_TRAC_DATA`).
 

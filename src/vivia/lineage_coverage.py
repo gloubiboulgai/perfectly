@@ -62,6 +62,15 @@ VIEWS = (
     "SELECT owner, view_name, text FROM all_views "
     "WHERE REGEXP_LIKE(owner, '^(SDA|SDE|DMD)(STG|TRG|INT)$') AND {where}"
 )
+# Tables lues par les vues selon Oracle (niveau table), synonymes resolus vers leur table.
+VIEW_DEPENDENCIES = (
+    "SELECT d.owner || '.' || d.name, "
+    "NVL(s.table_owner, d.referenced_owner) || '.' || NVL(s.table_name, d.referenced_name) "
+    "FROM all_dependencies d LEFT JOIN all_synonyms s ON d.referenced_type = 'SYNONYM' "
+    "AND s.owner = d.referenced_owner AND s.synonym_name = d.referenced_name "
+    "WHERE d.type = 'VIEW' AND REGEXP_LIKE(d.owner, '^(SDA|SDE|DMD)(STG|TRG|INT)$') "
+    "AND d.referenced_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW', 'SYNONYM')"
+)
 # Toutes les sources declarees, par cible.
 TRAC_DATA_ALL = (
     "SELECT DISTINCT target_name, source_name FROM ({source}) WHERE validity_end_date > SYSDATE"
@@ -298,6 +307,7 @@ def _analyze(op: tuple) -> dict:
         "exactes": len(wanted) - len(star) - len(none),
         "etoile": len(star),
         "sans_source": len(none),
+        "colonnes_sans_source": none,
         "dl": len(dl),  # colonnes techniques de chargement (DL_), souvent des constantes
         "dl_avec_source": len([c for c in dl if c not in none and c not in star]),
         "inconnues": unknown,
@@ -318,7 +328,8 @@ def summarize(rows: list[dict]) -> str:
 
     ok = [r for r in rows if r["statut"] in ("ok", "vide")]
     total = sum(r["colonnes"] for r in ok) or 1
-    lines += ["", f"Colonnes cibles des operations analysees : {total}"]
+    lines += ["", f"Colonnes cibles, par operation (une table ecrite par n operations compte "
+              f"n fois) : {total}"]  # fmt: skip
     for key, label in (("exactes", "avec source"), ("etoile", "derriere un * non developpe"),
                        ("sans_source", "sans source (constante ou echec)")):  # fmt: skip
         part = sum(r[key] for r in ok)
@@ -348,6 +359,10 @@ def summarize(rows: list[dict]) -> str:
               f"operation ou une vue : {len(read.keys() & written)}/{len(read)}",
               f"  dont filtres (WHERE, ON, GROUP BY...) : {kinds[FILTER]} ; "
               f"niveau table (* non developpe) : {kinds[TABLE]}"]  # fmt: skip
+    # ALL_DEPENDENCIES ne connait que les objets compiles : les vues, pas les operations.
+    views = sum(len(r.get("aretes", ())) for r in rows if r["op"].startswith(f"{VIEW}."))
+    lines.append(f"  issus des vues, seuls visibles par ALL_DEPENDENCIES (niveau table) : "
+                 f"{views}/{len(links)} ({views / max(len(links), 1):.0%})")  # fmt: skip
     cut = [(t, n) for t, n in read.most_common() if t not in written and "STG." not in t + "."]
     lines.append("  tables hors STG lues mais jamais ecrites (sources ou chaines coupees) :")
     lines += [f"  {n:6} x {t}" for t, n in cut[:10]] or ["  aucune"]
@@ -380,6 +395,93 @@ def summarize(rows: list[dict]) -> str:
         :10
     ]
     return "\n".join(lines)
+
+
+def column_states(rows: list[dict], columns: dict) -> dict[str, dict[str, str]]:
+    """{SCHEMA.TABLE: {colonne: etat}} des tables ecrites par une operation ou une vue, sur tout
+    le graphe : chaque colonne comptee une fois, quel que soit le nombre d'operations qui ecrivent
+    sa table. Etat : `source` (un lien de valeur), `etoile` (peut-etre derriere un `*` non
+    developpe) ou `sans_source`."""
+    fed: dict[str, set[str]] = {}  # table ecrite -> colonnes qui ont une source
+    star: set[str] = set()  # noeuds derriere un `*` : `T.COL`, ou `T.*` pour toute la table
+    for source, target, kind in (a for r in rows for a in r.get("aretes", ())):
+        table, column = target.rsplit(".", 1)
+        known = fed.setdefault(table, set())
+        if kind == TABLE or source.endswith(".*"):
+            star.add(target)
+        elif kind == VALUE:
+            known.add(column)
+    states: dict[str, dict[str, str]] = {}
+    for table, known in fed.items():
+        owner, _, name = table.partition(".")
+        for column in columns.get(owner, {}).get(name, ()):
+            behind = {f"{table}.{column}", f"{table}.*"} & star
+            state = "source" if column in known else "etoile" if behind else "sans_source"
+            states.setdefault(table, {})[column] = state
+    return states
+
+
+def table_summary(states: dict[str, dict[str, str]]) -> str:
+    count = Counter(s for cols in states.values() for s in cols.values())
+    total = sum(count.values())
+    lines = [f"Colonnes des tables ecrites, chacune comptee une fois : {total} "
+             f"({len(states)} tables)"]  # fmt: skip
+    for key, label in (("source", "avec source"), ("etoile", "derriere un * non developpe"),
+                       ("sans_source", "sans source (constante, DEFAULT, echec)")):  # fmt: skip
+        lines.append(f"  {label:39} {count[key]:7}  {count[key] / max(total, 1):4.0%}")
+    missing = {t: [c for c, s in cols.items() if s == "sans_source"] for t, cols in states.items()}
+    dl = sum(c.startswith("DL_") for cols in missing.values() for c in cols)
+    lines.append(f"  dont colonnes DL_ (chargement) : {dl}")
+    lines.append("  tables avec le plus de colonnes sans source (toutes : sans_source.csv) :")
+    worst = sorted(((len(c), t, c) for t, c in missing.items() if c), reverse=True)[:10]
+    lines += [
+        f"  {n:6} x {t} : {', '.join(c[:6])}{' ...' if n > 6 else ''}" for n, t, c in worst
+    ] or ["  aucune"]
+    return "\n".join(lines)
+
+
+def write_unfed(states: dict[str, dict[str, str]]) -> None:
+    """sans_source.csv : une ligne par colonne qu'aucune operation ni vue n'alimente."""
+    with (OUT / "sans_source.csv").open("w", newline="") as f:
+        out = csv.writer(f)
+        out.writerow(("table", "colonne"))
+        for table, cols in sorted(states.items()):
+            out.writerows((table, c) for c, s in cols.items() if s == "sans_source")
+
+
+def compare_dependencies(rows: list[dict], dependencies: set[tuple[str, str]]) -> str:
+    """Tables lues par chaque vue analysee, selon le lignage et selon ALL_DEPENDENCIES : ce que
+    le dictionnaire voit et que le parseur rate, et l'inverse."""
+    ours = {
+        r["cible"]: {s.rsplit(".", 1)[0] for s, *_ in r["aretes"]}
+        for r in rows
+        if r["op"].startswith(f"{VIEW}.") and r["statut"] in ("ok", "vide")
+    }
+    oracle: dict[str, set[str]] = {view: set() for view in ours}
+    for view, table in dependencies:
+        if view in oracle and table.rsplit(".", 1)[-1] not in NOISE:
+            oracle[view].add(table)
+    both = sum(len(ours[v] & oracle[v]) for v in ours)
+    only_oracle = sorted(f"{v} <- {t}" for v in ours for t in oracle[v] - ours[v])
+    only_ours = sorted(f"{v} <- {t}" for v in ours for t in ours[v] - oracle[v])
+    agree = sum(ours[v] == oracle[v] for v in ours)
+    lines = [
+        f"Vues comparees a ALL_DEPENDENCIES (tables lues) : {len(ours)}, "
+        f"dont {agree} en accord complet",
+        f"  tables lues selon les deux               {both:7}",
+        f"  selon ALL_DEPENDENCIES seulement         {len(only_oracle):7}  (ratees par le lignage)",
+        f"  selon le lignage seulement               {len(only_ours):7}  "
+        "(db link, schema mal resolu, ou dictionnaire incomplet)",
+    ]
+    lines += [f"    dictionnaire seul : {x}" for x in only_oracle[:10]]
+    lines += [f"    lignage seul : {x}" for x in only_ours[:10]]
+    return "\n".join(lines)
+
+
+def view_dependencies() -> set[tuple[str, str]]:
+    """(SCHEMA.VUE, SCHEMA.TABLE lue) selon ALL_DEPENDENCIES."""
+    _, rows = client.fetch(VIEW_DEPENDENCIES, max_rows=ALL, max_seconds=LOAD_SECONDS)
+    return {(view, table) for view, table in rows}
 
 
 def dump_failures(rows: list[dict], ops: list[tuple]) -> int:
@@ -526,7 +628,11 @@ def main() -> None:
             out.flush()  # rien n'est perdu si le script s'arrete : --resume reprend
             if i % 100 == 0:
                 print(f"  {i}/{len(jobs)}", file=sys.stderr)
-    summary = summarize(rows)
+    states = column_states(rows, columns)
+    write_unfed(states)
+    summary = "\n\n".join(
+        [summarize(rows), table_summary(states), compare_dependencies(rows, view_dependencies())]
+    )
     modes = dump_failures(rows, ops)
     init(columns, trac)  # meme etat que les process, pour l'echantillon ci-dessous
     sampled = write_sample(ops, rows, trac)

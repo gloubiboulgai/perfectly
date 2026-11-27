@@ -180,7 +180,7 @@ class MainTests(unittest.TestCase):
         run_build(self.out, [good])
         row = self.report()[0]
         (self.out / "report.jsonl").write_text(
-            json.dumps({k: v for k, v in row.items() if k != "ecrites_sans_source"}) + "\n"
+            json.dumps({k: v for k, v in row.items() if k != "suppositions"}) + "\n"
         )
         with mock.patch.object(build, "analyze", wraps=build.analyze) as analyze:
             run_build(self.out, [good], "--resume")

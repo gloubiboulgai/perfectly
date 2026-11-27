@@ -1,5 +1,6 @@
 """Couverture du lignage colonne : mesure d'une operation analysee et resumes, sans base."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -116,11 +117,17 @@ class MainTests(unittest.TestCase):
             mock.patch.object(cov, "view_dependencies", lambda: set()),
         ):
             cov.main()
-        self.assertEqual((out / "sans_source.csv").read_text().splitlines(), [
-            "table,colonne,raison,detail",
-            "SDETRG.T,C,non_ecrite,",
-            "SDETRG.T_DL,ID,constante,1",
-            "SDETRG.T_DL,DL_DATE,constante,SYSDATE",
+        self.assertEqual((out / "colonnes.csv").read_text().splitlines(), [
+            "table,colonne,etat,detail,chaine,rupture,suppose,candidats",
+            # V_P_TIERS, vue non analysee ici : rien ne l'ecrit, hors STG/SDA -> chaine coupee.
+            "SDETRG.T,A,source,,coupee,\"SDEINT.V_P_TIERS.ID_TIERS (lue, jamais ecrite : "
+            "ecrivain hors corpus)\",seul_candidat,SDETRG.T (seul candidat)",
+            "SDETRG.T,B,source,,coupee,\"SDEINT.V_P_TIERS.NOM (lue, jamais ecrite : "
+            "ecrivain hors corpus)\",seul_candidat,SDETRG.T (seul candidat)",
+            "SDETRG.T,C,non_ecrite,,coupee,SDETRG.T.C (non_ecrite),non,",
+            "SDETRG.T_DL,ID,constante,1,complete,,seul_candidat,SDETRG.T_DL (seul candidat)",
+            "SDETRG.T_DL,DL_DATE,constante,SYSDATE,complete,,seul_candidat,"
+            "SDETRG.T_DL (seul candidat)",
         ])  # fmt: skip
         self.assertEqual((out / "trac_ecarts.csv").read_text().splitlines(), [
             "cible,ecart,table,detail",
@@ -131,6 +138,11 @@ class MainTests(unittest.TestCase):
         self.assertIn("chacune comptee une fois : 5 (2 tables)", summary)
         self.assertIn("2 x SDETRG.T_DL : ID, DL_DATE", summary)
         self.assertIn("T <- P_FLUX", summary)
+        self.assertIn("  SDE           5        40%", summary)
+        self.assertIn("premier run", summary)
+        self.assertEqual(
+            json.loads((out / "metrics.json").read_text())["chaines_completes_pct"], 40
+        )
         self.assertTrue((out / "preflight.txt").exists())
 
     def test_declared_sources_read_only_the_versions_still_valid(self) -> None:
@@ -199,6 +211,55 @@ class TableCoverageTests(unittest.TestCase):
                 },
             },
         )
+
+
+def edge_row(op: str, *aretes: list[str], suppositions: dict | None = None) -> dict:
+    return {"op": op, "cible": None, "statut": "ok", "aretes": list(aretes),
+            "ecrites_sans_source": [], "suppositions": suppositions or {}}  # fmt: skip
+
+
+class ChainTests(unittest.TestCase):
+    def test_a_chain_is_complete_down_to_a_primary_source_and_carries_its_guesses(self) -> None:
+        rows = [
+            edge_row("VUE.V", ["SDESTG.SRC.X", "SDEINT.V.X", "valeur"]),
+            edge_row("C.F.1", ["SDEINT.V.X", "DMDTRG.F.A", "valeur"],
+                     ["SDETRG.ORPHELINE.Y", "DMDTRG.F.B", "valeur"],
+                     suppositions={"SDEINT.V": ["SDEINT.V", "DMDINT.V"]}),
+        ]  # fmt: skip
+        states = {
+            "SDEINT.V": {"X": ("source", "")},
+            "DMDTRG.F": {"A": ("source", ""), "B": ("source", "")},
+        }
+        chain = cov.chains(rows, states)
+        guess = frozenset({("SDEINT.V", ("SDEINT.V", "DMDINT.V"))})
+        self.assertEqual(chain["SDEINT.V.X"], ("", frozenset()))  # SDESTG : source primaire
+        self.assertEqual(chain["DMDTRG.F.A"], ("", guess))
+        rupture = "SDETRG.ORPHELINE.Y (lue, jamais ecrite : ecrivain hors corpus)"
+        self.assertEqual(chain["DMDTRG.F.B"], (rupture, frozenset()))
+        self.assertEqual((cov.doubt(guess), cov.describe(guess)),
+                         ("oui", "SDEINT.V parmi SDEINT.V, DMDINT.V"))  # fmt: skip
+
+    def test_the_first_break_upstream_is_reported_and_a_cycle_ends(self) -> None:
+        rows = [
+            edge_row("C.F.1", ["SDETRG.A.X", "SDETRG.B.X", "valeur"]),
+            edge_row("C.F.2", ["SDETRG.B.X", "SDETRG.A.X", "valeur"],
+                     ["SDETRG.C.X", "SDETRG.A.X", "valeur"]),
+        ]  # fmt: skip
+        states = {
+            "SDETRG.A": {"X": ("source", "")},
+            "SDETRG.B": {"X": ("source", "")},
+            "SDETRG.C": {"X": ("echec", "C.F.9 (erreur)")},
+        }
+        chain = cov.chains(rows, states)
+        self.assertEqual(chain["SDETRG.B.X"][0], "SDETRG.C.X (echec : C.F.9 (erreur))")
+
+    def test_metrics_are_compared_to_the_previous_run(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        with mock.patch.object(cov, "OUT", Path(folder.name)):
+            self.assertIn("premier run", cov.write_metrics({"colonnes": 3, "ecarts_trac": 1}))
+            text = cov.write_metrics({"colonnes": 4, "ecarts_trac": 1})
+        self.assertEqual(text, "Evolution depuis le run precedent :\n  colonnes : 3 -> 4")
 
 
 class DependenciesTests(unittest.TestCase):

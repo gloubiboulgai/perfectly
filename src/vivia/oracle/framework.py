@@ -41,7 +41,7 @@ FLOW_DATA = "SQMINT.V_M_FLOW_DATA_ALL"
 
 # Colonnes de V_M_OPERATION_ALL que lisent les outils et la couverture du lignage.
 OPERATION_COLUMNS = (
-    "chain_name, flow_name, operation_nr, operation_description, target_table, "
+    "chain_name, flow_name, operation_nr, operation_description, target_schema, target_table, "
     "operation, validity_end_date"
 )
 

@@ -200,8 +200,7 @@ def summarize(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-# Etat d'une colonne ecrite, de la mieux a la moins bien connue ; tous sauf `source` sont dans
-# sans_source.csv, avec leur detail.
+# Etat d'une colonne ecrite, de la mieux a la moins bien connue (colonnes.csv, avec son detail).
 STATES = {
     "source": "avec source",
     "derriere_etoile": "derriere un * non developpe (table hors dictionnaire)",
@@ -273,7 +272,7 @@ def table_summary(states: dict[str, dict[str, tuple[str, str]]]) -> str:
     dl = sum(c.startswith("DL_") for cols in missing.values() for c in cols)
     lines.append(f"  dont colonnes DL_ (chargement) sans source : {dl}")
     lines.append("  tables avec le plus de colonnes sans source (toutes, et pourquoi : "
-                 "sans_source.csv) :")  # fmt: skip
+                 "colonnes.csv) :")  # fmt: skip
     worst = sorted(((len(c), t, c) for t, c in missing.items() if c), reverse=True)[:10]
     lines += [
         f"  {n:6} x {t} : {', '.join(c[:6])}{' ...' if n > 6 else ''}" for n, t, c in worst
@@ -281,14 +280,155 @@ def table_summary(states: dict[str, dict[str, tuple[str, str]]]) -> str:
     return "\n".join(lines)
 
 
-def write_unfed(states: dict[str, dict[str, tuple[str, str]]]) -> None:
-    """sans_source.csv : une ligne par colonne ecrite sans source, avec sa raison et son
-    detail."""
-    with (OUT / "sans_source.csv").open("w", newline="") as f:
+# Une table que rien n'ecrit est une source primaire si elle est chargee de l'exterieur : en
+# STG, ou en zone SDA (copie des applications sources). Ailleurs, son ecrivain est hors corpus.
+SOURCE_SCHEMAS = re.compile(r"^SDA|STG$")
+
+type Guess = tuple[str, tuple[str, ...]]  # table supposee, candidats (la retenue en premier)
+type Chain = tuple[str, frozenset[Guess]]  # rupture ("" : complete), suppositions de la chaine
+
+
+def _guesses(row: dict, *nodes: str) -> frozenset[Guess]:
+    """Suppositions sur lesquelles reposent les tables de ces noeuds, dans cette operation."""
+    found = row.get("suppositions", {})
+    tables = {node.rsplit(".", 1)[0] for node in nodes}
+    return frozenset((t, tuple(found[t])) for t in tables if t in found)
+
+
+def chains(rows: list[dict], states: dict[str, dict[str, tuple[str, str]]]) -> dict[str, Chain]:
+    """{`T.COL`: (rupture, suppositions)} de chaque colonne des tables ecrites, en remontant les
+    liens de valeur jusqu'au bout. Complete (rupture vide) si chaque branche finit sur une
+    constante ou une source primaire (`SOURCE_SCHEMAS`) ; sinon, la premiere colonne qui casse
+    la chaine et pourquoi."""
+    up: dict[str, list[tuple[str, frozenset[Guess]]]] = {}  # noeud -> (source, "" : constante)
+    written = set(states)
+    for r in rows:
+        for source, target, kind in r.get("aretes", ()):
+            written.add(target.rsplit(".", 1)[0])
+            if kind == VALUE and not source.endswith(".*"):
+                up.setdefault(target, []).append((source, _guesses(r, source, target)))
+        for target, kind, _ in r.get("ecrites_sans_source", ()):
+            if kind == CONSTANT:
+                up.setdefault(target, []).append(("", _guesses(r, target)))
+    memo: dict[str, Chain] = {}
+    active: set[str] = set()  # noeuds en cours : un cycle s'y arrete
+
+    def walk(node: str) -> tuple[str, frozenset[Guess], bool]:
+        """(rupture, suppositions, vu un noeud en cours) : un resultat pris dans un cycle n'est
+        pas memorise, il serait incomplet."""
+        if node in memo:
+            return *memo[node], False
+        if node in active:
+            return "", frozenset(), True
+        active.add(node)
+        table, column = node.rsplit(".", 1)
+        state, detail = states.get(table, {}).get(column, ("", ""))
+        rupture, found, cyclic = "", frozenset[Guess](), False
+        if state in ("", "source", CONSTANT) and node in up:
+            for source, guesses in up[node]:
+                found |= guesses
+                if source:
+                    broken, more, loop = walk(source)
+                    rupture, found, cyclic = rupture or broken, found | more, cyclic or loop
+        elif state:
+            rupture = f"{node} ({state}{' : ' + detail if detail else ''})"
+        elif table in written:
+            rupture = f"{node} (sans source connue)"
+        elif not SOURCE_SCHEMAS.search(table.split(".")[0] if "." in table else ""):
+            rupture = f"{node} (lue, jamais ecrite : ecrivain hors corpus)"
+        active.discard(node)
+        if not cyclic:
+            memo[node] = (rupture, found)
+        return rupture, found, cyclic
+
+    return {f"{t}.{c}": walk(f"{t}.{c}")[:2] for t, cols in states.items() for c in cols}
+
+
+def doubt(guesses: frozenset[Guess]) -> str:
+    """`oui` : une table choisie parmi plusieurs ; `seul_candidat` : nom absent du schema
+    d'execution, une seule table le porte ; `non` : aucune supposition."""
+    if not guesses:
+        return "non"
+    return "oui" if any(len(c) > 1 for _, c in guesses) else "seul_candidat"
+
+
+def describe(guesses: frozenset[Guess]) -> str:
+    texts = sorted(
+        (len(c) == 1, f"{t} parmi {', '.join(c)}" if len(c) > 1 else f"{t} (seul candidat)")
+        for t, c in guesses
+    )
+    return " ; ".join(t for _, t in texts[:5]) + (" ..." if len(texts) > 5 else "")
+
+
+def write_columns(states: dict[str, dict[str, tuple[str, str]]], chain: dict[str, Chain]) -> None:
+    """colonnes.csv : chaque colonne des tables ecrites, son etat, sa chaine et ses
+    suppositions."""
+    with (OUT / "colonnes.csv").open("w", newline="") as f:
         out = csv.writer(f)
-        out.writerow(("table", "colonne", "raison", "detail"))
+        out.writerow(("table", "colonne", "etat", "detail", "chaine", "rupture", "suppose",
+                      "candidats"))  # fmt: skip
         for table, cols in sorted(states.items()):
-            out.writerows((table, c, s, d) for c, (s, d) in cols.items() if s != "source")
+            for column, (state, detail) in cols.items():
+                rupture, guesses = chain[f"{table}.{column}"]
+                out.writerow((table, column, state, detail,
+                              "coupee" if rupture else "complete", rupture,
+                              doubt(guesses), describe(guesses)))  # fmt: skip
+
+
+def chain_summary(chain: dict[str, Chain]) -> str:
+    zones: dict[str, list[Chain]] = {}
+    for node, value in chain.items():
+        zones.setdefault(node.split(".")[0][:3], []).append(value)
+    lines = ["Chaines completes, jusqu'aux sources STG/SDA ou a une constante (toutes : "
+             "colonnes.csv) :", f"  {'zone':6}{'colonnes':>9}{'completes':>11}"
+             f"{'+ sans supposition':>20}{'+ aucune a plusieurs candidats':>32}"]  # fmt: skip
+    for zone, values in sorted(zones.items(), key=lambda z: (z[0] != "DMD", z[0])):
+        n = len(values)
+        full = [g for rupture, g in values if not rupture]
+        sure = sum(1 for g in full if not g)
+        single = sum(1 for g in full if doubt(g) != "oui")
+        lines.append(f"  {zone:6}{n:9}{len(full) / n:11.0%}{sure / n:20.0%}{single / n:32.0%}")
+    ruptures = Counter(rupture for rupture, _ in chain.values() if rupture)
+    lines.append("  ruptures qui coupent le plus de chaines (colonnes concernees) :")
+    lines += [f"  {n:6} x {r}" for r, n in ruptures.most_common(10)] or ["  aucune"]
+    multiple = Counter(g for _, gs in chain.values() for g in gs if len(g[1]) > 1)
+    lines.append("  suppositions a plusieurs candidats (colonnes concernees) :")
+    lines += [f"  {n:6} x {t} parmi {', '.join(c)}" for (t, c), n in multiple.most_common(10)] or [
+        "  aucune"
+    ]
+    return "\n".join(lines)
+
+
+def metrics(rows: list[dict], chain: dict[str, Chain], gaps: list) -> dict[str, float]:
+    """Chiffres de tete d'un run, compares au run precedent."""
+    dmd = [v for node, v in chain.items() if node.startswith("DMD")]
+
+    def share(values: list[Chain], sure: bool = False) -> float:
+        done = sum(1 for rupture, g in values if not rupture and not (sure and g))
+        return round(100 * done / max(len(values), 1), 1)
+
+    status = Counter(r["statut"].split(":")[0] for r in rows)
+    return {
+        "operations": len(rows),
+        **{f"statut_{k}": v for k, v in sorted(status.items())},
+        "colonnes": len(chain),
+        "chaines_completes_pct": share(list(chain.values())),
+        "chaines_completes_dmd_pct": share(dmd),
+        "chaines_completes_sans_supposition_dmd_pct": share(dmd, sure=True),
+        "ecarts_trac": len(gaps),
+    }
+
+
+def write_metrics(values: dict[str, float]) -> str:
+    """metrics.json, et l'evolution depuis le run precedent."""
+    path = OUT / "metrics.json"
+    before = json.loads(path.read_text()) if path.exists() else None
+    path.write_text(json.dumps(values, indent=1) + "\n")
+    if before is None:
+        return "Evolution : premier run (metrics.json ecrit)."
+    changed = [f"  {k} : {before.get(k, '-')} -> {v}" for k, v in values.items()
+               if before.get(k) != v] or ["  aucune"]  # fmt: skip
+    return "\n".join(["Evolution depuis le run precedent :", *changed])
 
 
 def trac_gaps(rows: list[dict], trac: dict[str, set[str]]) -> list[tuple[str, str, str, str]]:
@@ -432,6 +572,7 @@ def write_sample(ops: list[tuple], rows: list[dict], trac: dict[str, set[str]]) 
             f"# {row['op']} -> {target}",
             "",
             f"Sources declarees (V_M_TRAC_DATA) : {', '.join(declared) or 'aucune'}",
+            f"Suppositions : {describe(_guesses(row, *row['suppositions'])) or 'aucune'}",
             f"Couverture : {row['exactes']}/{row['colonnes']} colonnes avec source",
             "",
             "## Aretes colonne calculees",
@@ -458,14 +599,17 @@ def main() -> None:
     trac = declared_sources()
     rows = [measure(json.loads(x)) for x in REPORT.read_text().splitlines()]
     states = column_states(rows, columns)
-    write_unfed(states)
+    chain = chains(rows, states)
+    write_columns(states, chain)
     gaps = trac_gaps(rows, trac)
     write_trac_gaps(gaps)
     summary = "\n\n".join([
         summarize(rows),
         table_summary(states),
+        chain_summary(chain),
         trac_summary(gaps, trac),
         compare_dependencies(rows, view_dependencies()),
+        write_metrics(metrics(rows, chain, gaps)),
     ])  # fmt: skip
     modes = dump_failures(rows, ops)
     sampled = write_sample(ops, rows, trac)

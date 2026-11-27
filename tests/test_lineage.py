@@ -71,6 +71,31 @@ def test_lineage_columns() -> None:
     }
 
 
+def test_bare_names_are_read_in_the_schema_where_the_sql_runs() -> None:
+    schema = {
+        "DMDSTG": {"T_CLIENT": {"CD": "N"}},
+        "SDESTG": {"T_CLIENT": {"CD": "N"}},
+        "SDEINT": {"V_X": {"CD": "N"}},
+        "SDETRG": {"P": {"CD": "N", "K": "N"}},
+    }
+    sql = "INSERT INTO P (CD, K) SELECT c.CD, x.CD FROM T_CLIENT c, V_X x"
+    edges = lineage(sql, columns=True, schema=schema, target="SDETRG.P", home="SDEINT")
+    assert edges == [
+        # T_CLIENT n'est pas dans SDEINT : supposee, la zone SDE d'abord, avec ses candidats.
+        {"source": "SDESTG.T_CLIENT.CD", "target": "SDETRG.P.CD", "kind": "valeur",
+         "suppose": {"SDESTG.T_CLIENT": ["SDESTG.T_CLIENT", "DMDSTG.T_CLIENT"]}},
+        # V_X est dans SDEINT : sure ; P est la cible declaree : sure.
+        {"source": "SDEINT.V_X.CD", "target": "SDETRG.P.K", "kind": "valeur"},
+    ]  # fmt: skip
+    # Sans `home` (SQL hors operation) : tout nom sans schema est suppose, l'ordre alphabetique
+    # decide, et les candidats le disent.
+    blind = lineage(sql, columns=True, schema=schema, target="SDETRG.P")
+    assert [e["suppose"] for e in blind] == [
+        {"DMDSTG.T_CLIENT": ["DMDSTG.T_CLIENT", "SDESTG.T_CLIENT"]},
+        {"SDEINT.V_X": ["SDEINT.V_X"]},
+    ]
+
+
 def test_star_with_and_without_schema() -> None:
     sql = "INSERT INTO t SELECT * FROM #S#.src"
     schema = {"TPL#S#": {"SRC": {"A": "INT", "B": "INT"}}}
@@ -356,7 +381,12 @@ def test_table_behind_an_unknown_template_schema_is_found_by_name() -> None:
     edges = lineage(sql, columns=True, schema=schema)
     # La table lue est retrouvee par son nom ; la cible, absente du dictionnaire, reste masquee.
     assert edges == [
-        {"source": "DMDTRG.T_SIMLEY.CD_CALENDRIER", "target": "#SCH#.T_OUT.A", "kind": "valeur"}
+        {
+            "source": "DMDTRG.T_SIMLEY.CD_CALENDRIER",
+            "target": "#SCH#.T_OUT.A",
+            "kind": "valeur",
+            "suppose": {"DMDTRG.T_SIMLEY": ["DMDTRG.T_SIMLEY"]},  # seul candidat, mais suppose
+        }
     ]
 
 

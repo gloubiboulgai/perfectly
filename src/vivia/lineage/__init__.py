@@ -54,28 +54,34 @@ def resolve_known_templates(sql: str, schema: Schema) -> str:
 
 
 def default_table(
-    table: str, schema: Schema, source: bool = True, db: str = ""
-) -> tuple[str, str] | None:
-    """(schema, nom) de la table `db.table` absente du dictionnaire, ou nommee sans schema
-    (`db` vide ou gabarit non resolu), dans cet ordre :
+    table: str, schema: Schema, source: bool = True, db: str = "", home: str = ""
+) -> tuple[tuple[str, str] | None, list[str]]:
+    """(schema, nom) de la table `db.table` telle qu'Oracle la lit, et les candidats si c'est une
+    supposition (vide si c'est sur). None : deja au dictionnaire, ou introuvable.
+
+    Sans schema (ou derriere un gabarit non resolu), Oracle lit la table du schema ou s'execute
+    le SQL (`home`) : c'est sur. Sinon, supposition, la zone de `home` d'abord, puis :
     1. sans schema : un `*TRG` qui la porte ;
     2. pour une source : la vue `V_<table>`, puis `V_<table>$C`, `$V`, `$CV` d'un `*INT`
-       (de la zone de `db` : SDETRG.T -> SDEINT.V_T) ;
-    3. sans schema : le premier schema qui la porte (une meme table existe souvent en SDESTG et
-       DMDSTG ; sqlglot refuserait l'ambiguite).
-    None si la table est deja au dictionnaire, ou introuvable."""
+       (de la zone de `db` : SDETRG.T, invisible du dictionnaire -> SDEINT.V_T) ;
+    3. sans schema : tout schema qui la porte (une meme table existe souvent en SDESTG et
+       DMDSTG ; sqlglot refuserait l'ambiguite)."""
     if not isinstance(schema, MappingSchema):
-        return None
+        return None, []
     mapping = cast("Mapping[str, Mapping[str, object]]", schema.mapping)
-    name, db = table.upper(), "" if db.upper().startswith("TPL#") else db.upper()
+    name, db = table.upper(), db.upper()
     if db and name in mapping.get(db, ()):
-        return None
+        return None, []
+    db = "" if db.startswith("TPL#") else db
+    if not db and name in mapping.get(home, ()):
+        return (home, name), []
     found = [] if db else [(o, name) for o in mapping if o.endswith("TRG") and name in mapping[o]]
     views = [f"V_{name}{suffix}" for suffix in ("", *VIEW_VARIANTS)] if source else []
     zone = [o for o in mapping if o.endswith("INT") and o.startswith(db[:3])]
     found += [(o, v) for v in views for o in zone if v in mapping[o]]
     found += [] if db else [(o, name) for o in mapping if name in mapping[o]]
-    return found[0] if found else None
+    found = sorted(dict.fromkeys(found), key=lambda f: f[0][:3] != home[:3])  # tri stable
+    return (found[0], [".".join(f) for f in found]) if found else (None, [])
 
 
 def prepare(sql: str, schema: Schema) -> str:
@@ -121,7 +127,8 @@ def lineage(
     columns: bool = False,
     schema: dict | Schema | None = None,
     target: str | None = None,
-) -> list[dict[str, str]]:
+    home: str = "",
+) -> list[dict]:
     """Aretes source -> cible, avec leur nature (`kind` : `valeur`, `filtre` ou `table`).
 
     `columns=True` donne des noeuds `TABLE.COLONNE`, plus `TABLE.*` pour toute la table : cible
@@ -129,26 +136,39 @@ def lineage(
     sqlglot ou `MappingSchema` deja construit, noms masques) permet de developper les `SELECT *`
     et de nommer les colonnes d'un `INSERT` sans liste de colonnes.
     `target` : table alimentee par les `SELECT` seuls, quand c'est l'outil ETL qui les ecrit
-    (lus comme `CREATE TABLE <target> AS SELECT ...`) ; sans lui, ils sont ignores.
+    (lus comme `CREATE TABLE <target> AS SELECT ...`) ; sans lui, ils sont ignores. La table
+    ecrite qui porte son nom, sans schema, est `target`.
+    `home` : schema ou s'execute le SQL, ou Oracle cherche les tables nommees sans schema.
+    Une arete dont une table a ete supposee (`default_table`) porte `suppose` : {table: candidats,
+    la retenue en premier}.
     """
     edges: dict[tuple[str, str], str] = {}
+    guesses: dict[str, list[str]] = {}  # table supposee -> candidats
     mapping = ensure_schema(schema, dialect="oracle")  # construit une seule fois
+    goal = exp.to_table(prepare(target, mapping), dialect="oracle") if target else None
     for stmt in sqlglot.parse(prepare(sql, mapping), read="oracle"):
-        if target and isinstance(stmt, exp.Query):
-            table = exp.to_table(prepare(target, mapping), dialect="oracle")
-            stmt = exp.Create(this=table, kind="TABLE", expression=stmt)
+        if goal and isinstance(stmt, exp.Query):
+            stmt = exp.Create(this=goal.copy(), kind="TABLE", expression=stmt)
         if not isinstance(stmt, _WRITES):
             continue
         ctes = {c.alias_or_name.upper() for c in stmt.find_all(exp.CTE)}
         written = stmt.this.find(exp.Table)
         for table in stmt.find_all(exp.Table):
-            named = table.name and table.name.upper() not in ctes
-            source = table is not written
-            if named and (found := default_table(table.name, mapping, source, table.db)):
+            if not table.name or table.name.upper() in ctes:
+                continue
+            bare = not table.db or table.db.upper().startswith("TPL#")
+            if goal and goal.db and table is written and bare and table.name == goal.name:
+                found, candidates = (goal.db, goal.name), []
+            else:
+                source = table is not written
+                found, candidates = default_table(table.name, mapping, source, table.db, home)
+            if found:
                 if not table.alias:  # `T.COL` doit encore designer la table renommee
                     table.set("alias", exp.TableAlias(this=exp.to_identifier(table.name)))
                 table.set("db", exp.to_identifier(found[0]))
                 table.set("this", exp.to_identifier(found[1]))
+                if candidates:
+                    guesses[_unmask(".".join(found))] = [_unmask(c) for c in candidates]
         out = _name(stmt.this.find(exp.Table))
         if not columns:
             skip = {out} | {c.alias_or_name.upper() for c in stmt.find_all(exp.CTE)}
@@ -203,7 +223,14 @@ def lineage(
         for src in _filter_sources(query, mapping):
             if src.rsplit(".", 1)[0] != out:  # MERGE ON / UPDATE WHERE sur la cible elle-meme
                 edges.setdefault((src, f"{out}.*"), FILTER)
-    return [{"source": s, "target": t, "kind": k} for (s, t), k in edges.items()]
+    result = []
+    for (s, t), k in edges.items():
+        tables = (s, t) if not columns else (s.rsplit(".", 1)[0], t.rsplit(".", 1)[0])
+        edge: dict = {"source": s, "target": t, "kind": k}
+        if found := {x: guesses[x] for x in tables if x in guesses}:
+            edge["suppose"] = found
+        result.append(edge)
+    return result
 
 
 def _unsourced(expr: exp.Expr) -> tuple[str, str]:

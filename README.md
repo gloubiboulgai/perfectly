@@ -337,14 +337,23 @@ Deux commandes, en lecture seule :
 
 ```sh
 uv run vivia-lineage-build -j 8      # analyse tout, ecrit report.jsonl et edges.csv (le long)
-uv run vivia-lineage-coverage        # lit report.jsonl : resume, sans_source.csv, trac_ecarts.csv...
+uv run vivia-lineage-coverage        # lit report.jsonl : resume, colonnes.csv, trac_ecarts.csv...
 ```
 
 `vivia-lineage-build` (`lineage/build.py`) analyse **toutes** les operations de
 `V_M_OPERATION_ALL` et **toutes les vues** des schemas zone + type (`ALL_VIEWS.TEXT`, lu comme
 `CREATE VIEW <vue> AS ...`) avec le dictionnaire `ALL_TAB_COLUMNS` (qui developpe les `*` et nomme
 les colonnes d'un `INSERT` sans liste). Une ligne JSON par operation (statut, aretes du graphe,
-colonnes ecrites sans source avec leur expression) dans `artifacts/lineage/report.jsonl`.
+colonnes ecrites sans source avec leur expression, tables supposees avec leurs candidats) dans
+`artifacts/lineage/report.jsonl`.
+
+Les noms sans schema sont resolus comme Oracle : dans le schema ou s'execute le SQL (celui de la
+vue ; pour une operation, le `*INT` de la zone de sa cible, une operation de
+`DMDINT.V_M_OPERATION` s'executant dans DMDINT). La cible est `TARGET_SCHEMA.TARGET_TABLE` quand
+`TARGET_SCHEMA` est un vrai schema (pas un gabarit), et la table ecrite qui porte son nom est
+elle. Sinon, la table est **supposee** : candidats de la zone de l'operation d'abord, puis l'ordre
+de recherche ci-dessous ; la table retenue et ses candidats sont gardes, jusque dans
+`colonnes.csv`.
 
 `vivia-lineage-coverage` (`lineage/coverage.py`) mesure ce rapport et le resume : operations analysees, en erreur, en timeout ou
 non analysables (PL/SQL, `INSERT ALL`, `WITH FUNCTION`) ; part des colonnes cibles avec une
@@ -367,9 +376,9 @@ sans table cible est analysee si c'est un `INSERT`/`MERGE`, sinon marquee `sans_
 PL/SQL (`BEGIN`/`DECLARE`, meme precedes d'un commentaire ou d'un label `<<x>>`) sont marques
 `non_analysable:plsql`. Un template qui nomme un schema ou une table du dictionnaire
 (`#DMDTRG#.#T#`) est lu comme ce nom, pour retrouver ses colonnes. Une table nommee sans schema (ou derriere un
-`#SCH#` non resolu) est cherchee dans cet ordre : un `*TRG` qui la porte ; pour une source, la
-vue `V_<table>`, puis `V_<table>$C`, `$V`, `$CV` d'un `*INT` ; sinon le premier schema qui la
-porte (ex. SDESTG et DMDSTG). Une source qualifiee absente du dictionnaire (`SDETRG.T`) est
+`#SCH#` non resolu), absente du schema d'execution, est supposee dans cet ordre, la zone de
+l'operation d'abord : un `*TRG` qui la porte ; pour une source, la vue `V_<table>`, puis
+`V_<table>$C`, `$V`, `$CV` d'un `*INT` ; sinon tout schema qui la porte (ex. SDESTG et DMDSTG). Une source qualifiee absente du dictionnaire (`SDETRG.T`) est
 cherchee dans les memes vues du `*INT` de sa zone (`SDEINT`). Une colonne que sqlglot ne sait
 pas suivre (`Could not find X` : branches d'un `UNION` qui ne la nomment pas pareil) est
 `non_resolue`, sans faire echouer les autres colonnes de l'operation.
@@ -377,17 +386,24 @@ pas suivre (`Could not find X` : branches d'un `UNION` qui ne la nomment pas par
 Options de `vivia-lineage-build` : tables cibles en arguments, `-n` (nombre d'operations), `-j`
 (processus), `--resume`. Chaque operation est limitee a 60 s (Unix). Sorties de
 `vivia-lineage-coverage` dans `artifacts/lineage_coverage/` : `preflight.txt` (forme des cibles,
-types d'instruction, formes non reconnues, ecrit avant de lire le rapport), `sans_source.csv`
-(`table,colonne,raison,detail` : chaque colonne ecrite sans source, une fois, avec la premiere
-raison qui s'applique : `derriere_etoile` (detail : la table du `*` hors dictionnaire),
-`constante` (l'expression), `non_resolue` (l'expression et l'operation), `echec` (les operations
-de la table non analysees et leur statut), `non_ecrite` (aucune operation analysee ne l'ecrit :
-DEFAULT ou NULL)), `trac_ecarts.csv` (`cible,ecart,table,detail` : `lue_non_declaree`,
+types d'instruction, formes non reconnues, ecrit avant de lire le rapport), `colonnes.csv`
+(`table,colonne,etat,detail,chaine,rupture,suppose,candidats` : chaque colonne des tables ecrites,
+une fois. `etat` : `source`, ou la premiere raison sans source qui s'applique : `derriere_etoile`
+(detail : la table du `*` hors dictionnaire), `constante` (l'expression), `non_resolue`
+(l'expression et l'operation), `echec` (les operations de la table non analysees et leur statut),
+`non_ecrite` (aucune operation analysee ne l'ecrit : DEFAULT ou NULL). `chaine` : `complete` si,
+en remontant les liens de valeur, chaque branche finit sur une constante ou une source primaire
+(table que rien n'ecrit, en STG ou en zone SDA), sinon `coupee` et `rupture` dit ou et pourquoi.
+`suppose` : `non`, `seul_candidat` (un nom absent du schema d'execution, porte par une seule
+table) ou `oui` (une table choisie parmi plusieurs) sur toute la chaine ; `candidats` les liste),
+`trac_ecarts.csv` (`cible,ecart,table,detail` : `lue_non_declaree`,
 `declaree_non_lue` (detail : operations de la cible non analysees, qui la lisent peut-etre),
 `cible_absente_de_trac`, `cible_sans_operation` ; les vues n'y sont pas, une table STG lue n'a
 pas a etre declaree), `summary.txt` (un extrait du SQL par erreur frequente, colonnes
-techniques `DL_` a part), `failures/` (un `.sql` par mode d'echec) et `sample/` (10 operations a
-relire, aretes calculees face aux sources de `V_M_TRAC_DATA`).
+techniques `DL_` a part, chaines completes par zone, DMD d'abord, ruptures et suppositions qui
+touchent le plus de colonnes, evolution depuis le run precedent), `metrics.json` (chiffres de tete,
+compares au run suivant), `failures/` (un `.sql` par mode d'echec) et `sample/` (10 operations a
+relire, aretes calculees face aux sources de `V_M_TRAC_DATA`, suppositions).
 
 ## Tests
 

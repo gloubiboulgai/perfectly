@@ -135,7 +135,10 @@ les nuits.
 | colonnes **avec source** | part des colonnes écrites dont on a trouvé au moins une colonne d'origine par un lien de valeur. C'est le chiffre principal (≈ 90 % au 24/11) |
 | **derrière un `*`** | colonnes sans source précise dans une opération qui a un lien de niveau table : elles viennent peut-être du `*` non développé |
 | **sans source** | par opération : constantes, colonnes que l'opération n'écrit pas (`UPDATE` partiel), ou échec partiel |
-| raison par colonne (`sans_source.csv`) | sur tout le graphe, chaque colonne sans source avec sa raison : `derriere_etoile` (table du `*` hors dictionnaire), `constante` (`SYSDATE`, `#PNDATE#`… : normal), `non_resolue` (expression non suivie, à surveiller), `echec` (une opération de la table n'a pas été analysée), `non_ecrite` (aucune opération ne l'écrit : DEFAULT ou NULL) |
+| état par colonne (`colonnes.csv`) | sur tout le graphe, chaque colonne avec sa raison si elle n'a pas de source : `derriere_etoile` (table du `*` hors dictionnaire), `constante` (`SYSDATE`, `#PNDATE#`… : normal), `non_resolue` (expression non suivie, à surveiller), `echec` (une opération de la table n'a pas été analysée), `non_ecrite` (aucune opération ne l'écrit : DEFAULT ou NULL) |
+| **chaînes complètes** | par zone, DMD d'abord : part des colonnes dont chaque branche, en remontant, finit sur une constante ou une source primaire (table que rien n'écrit, en STG ou en zone SDA). Sinon, la `rupture` dit où la chaîne casse et pourquoi ; les ruptures qui coupent le plus de chaînes sont à corriger d'abord |
+| **suppositions** | une table nommée sans schéma, absente du schéma où s'exécute l'opération : choisie parmi des candidats (zone de l'opération d'abord). `seul_candidat` : un seul possible ; `oui` : plusieurs, le lien peut être faux. Chaque colonne dit si sa chaîne en contient, et lesquelles |
+| évolution | `metrics.json` garde les chiffres de tête ; le résumé donne ce qui a changé depuis le run précédent |
 | liens **filtre** / **niveau table** | nombre de liens de chaque nature dans le graphe |
 | colonnes `DL_` | colonnes techniques de chargement, comptées à part |
 | **raccordement** | part des tables lues qu'une opération ou une vue alimente. Une table lue que rien n'écrit est soit une vraie source (STG chargée de l'extérieur), soit une **chaîne coupée** |
@@ -179,5 +182,5 @@ relecture par échantillon (`sample/`) mesure la justesse, et elle n'a pas été
 | `src/vivia/lineage/__init__.py` | préparation du SQL, résolution des tables, lineage d'un script (`lineage()`) |
 | `src/vivia/lineage/graph.py` | lecture du graphe, résolution d'un nom de colonne, parcours, texte des outils |
 | `src/vivia/lineage/build.py` | batch sur toutes les opérations et vues : `report.jsonl`, `edges.csv` |
-| `src/vivia/lineage/coverage.py` | couverture lue dans `report.jsonl` : pré-vol, résumé, `sans_source.csv` (avec la raison), `trac_ecarts.csv`, échecs, échantillon |
+| `src/vivia/lineage/coverage.py` | couverture lue dans `report.jsonl` : pré-vol, résumé, `colonnes.csv` (état, chaîne, suppositions), `trac_ecarts.csv`, `metrics.json`, échecs, échantillon |
 | `src/vivia/tools/lineage/` | outils MCP `get_lineage`, `trace_column`, `find_impacts` |

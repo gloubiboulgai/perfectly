@@ -33,10 +33,12 @@ ALL = 10_000_000
 LOAD_SECONDS = 600
 TIMEOUT = 60  # secondes par operation
 
-# SQL propre a ce script (il ne partage rien avec les outils du MCP explore).
+# SQL propre a ce script (il ne partage rien avec les outils du MCP explore). La cible est
+# qualifiee par TARGET_SCHEMA quand c'est un vrai schema, pas un gabarit (`#schema#`).
 OPERATIONS = (
-    "SELECT chain_name, flow_name, operation_nr, operation_description, target_table, operation "
-    "FROM ({source}) WHERE validity_end_date > SYSDATE AND {where} "
+    "SELECT chain_name, flow_name, operation_nr, operation_description, "
+    "CASE WHEN INSTR(target_schema, '#') = 0 THEN target_schema || '.' END || target_table, "
+    "operation FROM ({source}) WHERE validity_end_date > SYSDATE AND {where} "
     "ORDER BY chain_name, flow_name, operation_nr"
 )
 # Dictionnaire des schemas zone + type, colonnes dans l'ordre de la table (COLUMN_ID).
@@ -112,14 +114,25 @@ def init(columns: dict) -> None:
     state.update(schema=ensure_schema(columns, dialect="oracle"), owners=owners_index(columns))
 
 
-def target_of(cible: str | None) -> str:
-    """SCHEMA.TABLE de la cible : tel quel si qualifie, sinon avec `default_table`. Vide si
-    l'operation n'a pas de table cible."""
+def resolve_target(cible: str | None) -> tuple[str, list[str]]:
+    """SCHEMA.TABLE de la cible : tel quel si qualifie, sinon avec `default_table` (et ses
+    candidats si c'est une supposition). Vide si l'operation n'a pas de table cible."""
     name = strip_noise((cible or "").strip().upper())
     if not name or "." in name:
-        return name
-    found = default_table(name, state["schema"], source=False)
-    return ".".join(found) if found else name
+        return name, []
+    found, candidates = default_table(name, state["schema"], source=False)
+    return (".".join(found), candidates) if found else (name, [])
+
+
+def target_of(cible: str | None) -> str:
+    return resolve_target(cible)[0]
+
+
+def home_of(op: tuple, target: str) -> str:
+    """Schema ou s'execute le SQL : celui de la vue ; pour une operation, le `*INT` de la zone de
+    sa cible (une operation de DMDINT.V_M_OPERATION ecrit en DMD et s'execute dans DMDINT)."""
+    schema = target.split(".")[0] if "." in target else ""
+    return schema if op[0] == VIEW else schema[:3] + "INT" if schema else ""
 
 
 def qualify_node(node: str) -> str:
@@ -178,15 +191,18 @@ def analyze(op: tuple) -> dict:
 def _analyze(op: tuple) -> dict:
     cible, sql = op[4], op[5] or ""
     out = {"op": op_id(op), "cible": cible, "lignes": sql.count("\n") + 1, "aretes": [],
-           "ecrites_sans_source": []}  # fmt: skip
+           "ecrites_sans_source": [], "suppositions": {}}  # fmt: skip
     if kind := unsupported_kind(sql):
         return out | {"statut": f"non_analysable:{kind}"}
     out["templates"] = odd_templates(sql)
-    target = target_of(cible) or None  # sans cible : seuls les INSERT/MERGE nomment leur table
+    target, candidates = resolve_target(cible)  # sans cible : seuls INSERT/MERGE nomment la leur
     start = time.perf_counter()
     try:
         with time_limit(TIMEOUT):
-            edges = lineage(sql, columns=True, schema=state["schema"], target=target)
+            edges = lineage(
+                sql, columns=True, schema=state["schema"], target=target or None,
+                home=home_of(op, target),
+            )  # fmt: skip
     except Timeout:
         return out | {"statut": "timeout", "secondes": TIMEOUT}
     except Exception as err:
@@ -203,9 +219,14 @@ def _analyze(op: tuple) -> dict:
         if e["kind"] in ANY
     }
     unsourced = {(qualify_node(e["target"]), e["kind"], e["source"]): None for e in edges}
+    # Tables supposees (cible comprise) -> candidats, la retenue en premier.
+    guesses = {target: candidates} if candidates else {}
+    for e in edges:
+        guesses |= e.get("suppose", {})
     return out | {
         "aretes": [list(a) for a in aretes],
         "ecrites_sans_source": [list(u) for u in unsourced if u[1] not in ANY],
+        "suppositions": guesses,
         "statut": "ok" if edges else ("vide" if target else "sans_cible"),
         "secondes": _since(start),
     }
@@ -273,7 +294,7 @@ def main() -> None:
         else []
     )
     # Les erreurs sont refaites (le code change), et les lignes d'un format plus ancien.
-    rows = [r for r in kept if r["statut"] != "erreur" and "ecrites_sans_source" in r]
+    rows = [r for r in kept if r["statut"] != "erreur" and "suppositions" in r]
     done = {r["op"] for r in rows}
     jobs = [op for op in ops if op_id(op) not in done]
     print(f"{len(jobs)} a analyser, {len(done)} deja faites", file=sys.stderr)

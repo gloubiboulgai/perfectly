@@ -63,9 +63,7 @@ class Graph(NamedTuple):
 def load() -> Graph:
     """Le graphe, relu s'il change."""
     if not GRAPH.exists():
-        raise ValueError(
-            "Graphe de lineage absent : lancer `vivia-lineage-build` (run complet)."
-        )
+        raise ValueError("Graphe de lineage absent : lancer `vivia-lineage-build` (run complet).")
     return _read(GRAPH, GRAPH.stat().st_mtime)
 
 

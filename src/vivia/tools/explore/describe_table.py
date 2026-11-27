@@ -3,7 +3,7 @@ from typing import Annotated
 import oracledb
 from pydantic import Field
 
-from vivia.oracle import client, glossary
+from vivia.oracle import client
 from vivia.oracle.format import oracle_error
 from vivia.oracle.identifiers import ObjectName, resolve
 from vivia.oracle.profile import MAX_ROWS, SENTINELS, profile_of_the_day
@@ -37,7 +37,6 @@ PARTITIONED = "SELECT partitioned FROM all_tables WHERE owner = :owner AND table
 PARTITION_KIND = (
     "SELECT partitioning_type FROM all_part_tables WHERE owner = :owner AND table_name = :name"
 )
-VIEW_TEXT = "SELECT text FROM all_views WHERE owner = :owner AND view_name = :name"
 
 # --- format ---
 
@@ -102,11 +101,10 @@ def report(
     pk: list[tuple],
     uniques: list[tuple],
     partition_kind: str | None,
-    view_text: str | None,
     profile: dict | str | None = None,
 ) -> str:
     """`profile` : le dict de `oracle.profile.profile`, ou un texte qui dit pourquoi il manque."""
-    lines = [f"## {obj}", "", f"Zone/type : {glossary.zone_type(obj.schema)}", "", "### Colonnes"]
+    lines = [f"## {obj}", "", "### Colonnes"]
     if isinstance(profile, dict):
         lines.append(volume_text(profile))
     elif profile:
@@ -127,9 +125,7 @@ def report(
             "### Index uniques",
             *(f"- `{i}` ({', '.join(c)})" for i, c in groups.items()),
         ]
-    if view_text:
-        lines += ["", "### Vue (ce qu'elle lit)", f"```sql\n{view_text}\n```"]
-    elif partition_kind:
+    if partition_kind:
         lines += ["", "### Partitionnement", partition_kind]
     return "\n".join(lines)
 
@@ -162,15 +158,12 @@ def describe_table(
     pk = client.fetch(PK, params)[1]
     uniques = client.fetch(UNIQUE_INDEXES, params)[1]
     part = client.fetch(PARTITIONED, params)[1]
-    partition_kind = view_text = None
+    partition_kind = None
     if part and part[0][0] == "YES":
         kind = client.fetch(PARTITION_KIND, params)[1]
         partition_kind = kind[0][0] if kind else "oui (type inconnu)"
-    if not part:  # pas dans ALL_TABLES : une vue
-        text = client.fetch(VIEW_TEXT, params)[1]
-        view_text = text[0][0] if text else None
     try:  # le profil enrichit la fiche : sa panne ne doit jamais la faire echouer
         profile = profile_of_the_day(obj.schema, obj.name, tuple((c, t) for c, t, _, _ in cols))
     except oracledb.DatabaseError as err:
         profile = f"Profil non calcule ({oracle_error(err)})."
-    return report(obj, cols, pk, uniques, partition_kind, view_text, profile)
+    return report(obj, cols, pk, uniques, partition_kind, profile)

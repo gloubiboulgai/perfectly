@@ -44,12 +44,3 @@ def lookup(textes: list[str]) -> tuple[dict[str, dict[str, str]], list[str]]:
         if not keys:
             unknown.append(segment)
     return found, unknown
-
-
-def zone_type(schema: str) -> str:
-    """Decode un schema en zone + type (ex. DMDTRG -> DMD / TRG), ou un message par defaut."""
-    zone, kind = schema[:3], schema[3:]
-    entries = {k: e for k, e in ENTRIES.items() if e["type"] == "schema"}
-    if zone in entries and kind in entries:
-        return f"{zone} ({entries[zone]['terme']}) / {kind} ({entries[kind]['terme']})"
-    return "zone/type non reconnus (hors convention SDA/SDE/DMD/SIN/SIG x STG/TRG/INT)"

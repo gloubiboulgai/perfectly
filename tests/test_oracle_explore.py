@@ -8,8 +8,25 @@ from vivia.tools.explore.describe_table import describe_table
 from vivia.tools.explore.get_operation import get_operation
 from vivia.tools.explore.list_operations import list_operations
 from vivia.tools.explore.run_select import run_select
-from vivia.tools.explore.search_objects import search_objects
+from vivia.tools.explore.search_objects import _report, search_objects
 from vivia.tools.explore.search_operations import search_operations
+
+
+class SearchReportTests(unittest.TestCase):
+    def test_objects_are_grouped_by_schema_and_view_variants_on_one_line(self) -> None:
+        rows = [
+            ("DMDTRG", "D_TIERS", "Dimension tiers"),
+            ("DMDTRG", "D_TIERS", "ID_TIERS : identifiant"),
+            ("SDEINT", "V_P_TIERS$C", None),
+            ("SDEINT", "V_P_TIERS", None),
+            ("SDEINT", "V_P_TIERS$CV", None),
+            ("SDEINT", "V_X$V", None),
+        ]
+        self.assertEqual(
+            _report("tiers", None, rows),
+            "## DMDTRG\nD_TIERS — Dimension tiers ; ID_TIERS : identifiant\n\n"
+            "## SDEINT\nV_P_TIERS, $C, $CV\nV_X$V",
+        )
 
 
 class OracleExploreTests(unittest.TestCase):
@@ -17,14 +34,13 @@ class OracleExploreTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         require_oracle()
 
-    def test_describe_table_reports_columns_and_zone(self) -> None:
+    def test_describe_table_reports_columns(self) -> None:
         result = describe_table("DMDTRG.D_TIERS")
         self.assertIn("ID_TIERS", result)
-        self.assertIn("DMD", result)
+        self.assertNotIn("Zone/type", result)  # le modele decode le schema seul
 
-    def test_describe_table_shows_the_view_definition(self) -> None:
-        result = describe_table("SDAINT.V_TIERS")
-        self.assertIn("SELECT", result.upper())
+    def test_describe_table_of_a_view_does_not_repeat_its_sql(self) -> None:
+        self.assertNotIn("SELECT", describe_table("SDAINT.V_TIERS"))
 
     def test_describe_table_unknown_object_gives_actionable_error(self) -> None:
         result = describe_table("NOPE_TABLE_XYZ")
@@ -35,9 +51,11 @@ class OracleExploreTests(unittest.TestCase):
         result = describe_table("M_OPERATION")
         self.assertIn("plusieurs schemas", result)
 
-    def test_search_objects_finds_by_name(self) -> None:
+    def test_search_objects_groups_by_schema_without_object_type(self) -> None:
         result = search_objects("tiers")
-        self.assertIn("TIERS", result)
+        self.assertIn("## SDEINT\nV_P_TIERS", result)
+        self.assertNotIn("VIEW", result)
+        self.assertNotIn("SDEINT.", result)
 
     def test_search_objects_filters_by_zone(self) -> None:
         result = search_objects("tiers", zone="DMD")

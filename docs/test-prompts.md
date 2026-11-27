@@ -9,11 +9,13 @@ A coller dans le chat Open WebUI (modele `qwen3:8b`), contre les donnees de
 - Quelles colonnes a DMDTRG.W_CLIENT_360 et est-ce qu'elle a une clé primaire ?
 - Décris-moi M_OPERATION. (doit lever l'ambiguïté — elle existe dans 3 schémas, et demander de préciser au lieu de deviner)
 - Décris-moi la table CLIENTS_XYZ. (n'existe pas — doit renvoyer une erreur qui dit d'utiliser search_objects)
+- Décris-moi SDEINT.P_TIERS. (mauvais schéma — l'erreur doit citer SDETRG.P_TIERS et SDEINT.V_P_TIERS)
 
 ## search_objects
 
 - Je cherche les tables ou vues qui parlent des tiers.
 - Trouve les objets contenant "flux" dans le nom, uniquement en zone SDE.
+- Cherche V_P_TIERS$C. (doit trouver la table SDETRG.P_TIERS et sa vue SDEINT.V_P_TIERS sur une ligne)
 
 ## run_select
 

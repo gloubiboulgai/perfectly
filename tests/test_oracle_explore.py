@@ -13,17 +13,19 @@ from vivia.tools.explore.search_operations import search_operations
 
 
 class SearchReportTests(unittest.TestCase):
-    def test_objects_are_grouped_by_schema_and_view_variants_on_one_line(self) -> None:
+    def test_a_table_and_its_interface_views_share_one_line_per_zone(self) -> None:
         rows = [
-            ("DMDTRG", "D_TIERS"),
-            ("SDEINT", "V_P_TIERS$C"),
-            ("SDEINT", "V_P_TIERS"),
-            ("SDEINT", "V_P_TIERS$CV"),
-            ("SDEINT", "V_X$V"),
+            ("DMDTRG", "D_TIERS", "D_TIERS"),
+            ("SDEINT", "V_P_TIERS$C", "P_TIERS"),
+            ("SDEINT", "V_P_TIERS", "P_TIERS"),
+            ("SDEINT", "V_P_TIERS$CV", "P_TIERS"),
+            ("SDETRG", "P_TIERS", "P_TIERS"),
+            ("SDEINT", "V_X$V", "X"),
         ]
         self.assertEqual(
             _report("tiers", None, rows),
-            "## DMDTRG\nD_TIERS\n\n## SDEINT\nV_P_TIERS, $C, $CV\nV_X$V",
+            "## DMD\nD_TIERS : DMDTRG\n\n## SDE\nP_TIERS : SDETRG ; SDEINT V_P_TIERS, $C, $CV\n"
+            "X : SDEINT V_X$V",
         )
 
 
@@ -49,11 +51,17 @@ class OracleExploreTests(unittest.TestCase):
         result = describe_table("M_OPERATION")
         self.assertIn("plusieurs schemas", result)
 
-    def test_search_objects_groups_by_schema_without_object_type(self) -> None:
-        result = search_objects("tiers")
-        self.assertIn("## SDEINT\nV_P_TIERS", result)
-        self.assertNotIn("VIEW", result)
-        self.assertNotIn("SDEINT.", result)
+    def test_search_objects_finds_a_table_by_its_view_name_and_back(self) -> None:
+        expected = "P_TIERS : SDETRG ; SDEINT V_P_TIERS"
+        for text in ("tiers", "V_P_TIERS$C", "SDEINT.V_P_TIERS", "SDETRG.P_TIERS"):
+            self.assertIn(expected, search_objects(text))
+
+    def test_search_objects_ignores_system_schemas(self) -> None:
+        self.assertIn("Aucun resultat", search_objects("TAB_COLUMNS"))
+
+    def test_describe_table_with_the_wrong_schema_names_the_table_and_its_view(self) -> None:
+        result = describe_table("SDEINT.P_TIERS")
+        self.assertIn("SDEINT.V_P_TIERS, SDETRG.P_TIERS", result)
 
     def test_search_objects_filters_by_zone(self) -> None:
         result = search_objects("tiers", zone="DMD")

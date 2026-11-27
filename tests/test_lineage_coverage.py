@@ -14,7 +14,7 @@ TRAC = {"T": {"P_TIERS"}}
 
 
 def analyze(operation: tuple) -> dict:
-    return cov.measure(build.analyze(operation), TRAC)
+    return cov.measure(build.analyze(operation))
 
 
 class MeasureTests(unittest.TestCase):
@@ -25,27 +25,12 @@ class MeasureTests(unittest.TestCase):
         row = analyze(op("SELECT t.* FROM SDEINT.V_P_TIERS t"))
         self.assertEqual(row["statut"], "ok")
         self.assertEqual((row["colonnes"], row["exactes"], row["etoile"]), (3, 3, 0))
-        self.assertEqual(row["hors_trac"], [])  # V_P_TIERS -> P_TIERS, declare dans TRAC
 
     def test_star_on_an_unknown_table_is_reported_not_guessed(self) -> None:
         row = analyze(op("SELECT * FROM SDESTG.TMP"))
         # Le `*` peut couvrir toutes les colonnes : aucune n'est comptee sans source.
         self.assertEqual((row["colonnes"], row["etoile"], row["sans_source"]), (3, 3, 0))
         self.assertEqual(row["inconnues"], ["SDESTG.TMP"])
-        self.assertEqual(row["hors_trac"], [])  # un schema STG n'est pas declare dans TRAC
-
-    def test_source_missing_from_trac_is_listed(self) -> None:
-        sql = "INSERT INTO T (A) SELECT f.ID FROM SDEINT.V_P_FLUX$CV f"
-        self.assertEqual(analyze(op(sql))["hors_trac"], ["P_FLUX"])
-
-    def test_a_table_read_only_in_a_filter_is_a_source_of_the_operation(self) -> None:
-        sql = (
-            "INSERT INTO T (A) SELECT ID_TIERS FROM V_P_TIERS t "
-            "WHERE EXISTS (SELECT 1 FROM SDEINT.V_P_FLUX f WHERE f.ID = t.ID_TIERS)"
-        )
-        row = analyze(op(sql))
-        self.assertIn(["SDEINT.V_P_FLUX.ID", "SDETRG.T.*", "filtre"], row["aretes"])
-        self.assertEqual(row["hors_trac"], ["P_FLUX"])  # lue, meme seulement pour filtrer
 
     def test_an_insert_without_declared_target_keeps_its_table(self) -> None:
         sql = "INSERT INTO SDETRG.T (A) SELECT t.ID_TIERS FROM SDEINT.V_P_TIERS t"
@@ -82,13 +67,43 @@ class MeasureTests(unittest.TestCase):
             self.assertEqual(cov.statement_kind(sql), kind, sql)
 
 
+class TracTests(unittest.TestCase):
+    def setUp(self) -> None:
+        build.init(COLUMNS)
+
+    def test_the_tables_read_by_all_operations_of_a_target_are_compared_to_trac(self) -> None:
+        rows = [
+            analyze(op("INSERT INTO T (A) SELECT ID_TIERS FROM V_P_TIERS t WHERE EXISTS "
+                       "(SELECT 1 FROM SDEINT.V_P_FLUX f WHERE f.ID = t.ID_TIERS)")),
+            analyze(op("INSERT INTO T (B) SELECT x.K FROM SDESTG.TMP x", nr=2)),
+            analyze(("CH", "U", 1, None, "U", "INSERT INTO U (A) SELECT ID FROM SDESTG.X")),
+            analyze((build.VIEW, "SDEINT.V", 0, None, "SDEINT.V", "SELECT A FROM SDETRG.T")),
+        ]  # fmt: skip
+        trac = {"T": {"P_TIERS", "P_OUBLIEE"}, "SANS_OP": {"P_TIERS"}}
+        self.assertEqual(cov.trac_gaps(rows, trac), [
+            ("T", "lue_non_declaree", "P_FLUX", ""),  # lue, meme seulement pour filtrer
+            ("T", "declaree_non_lue", "P_OUBLIEE", ""),  # SDESTG.TMP : STG, pas a declarer
+            ("U", "cible_absente_de_trac", "", ""),
+            ("SANS_OP", "cible_sans_operation", "", ""),
+        ])  # fmt: skip
+
+    def test_a_declared_source_may_be_read_by_an_operation_that_failed(self) -> None:
+        rows = [analyze(op("BEGIN NULL; END;")), analyze(op("SELECT * FROM V_P_TIERS", nr=2))]
+        gaps = cov.trac_gaps(rows, {"T": {"P_TIERS", "P_FLUX"}})
+        detail = "1 operation(s) de la cible non analysee(s)"
+        self.assertEqual(gaps, [("T", "declaree_non_lue", "P_FLUX", detail)])
+        self.assertIn("T <- P_FLUX  (1 operation(s)", cov.trac_summary(gaps, {"T": set()}))
+
+
 class MainTests(unittest.TestCase):
-    def test_columns_without_source_are_listed_once_per_table(self) -> None:
+    def test_columns_without_source_are_listed_once_per_table_with_their_reason(self) -> None:
         # Deux operations ecrivent T : A par la premiere, B par la seconde ; C par aucune.
         ops = [
             ("CH", "F1", 1, None, "T", "INSERT INTO T (A) SELECT ID_TIERS FROM V_P_TIERS"),
             ("CH", "F1", 2, None, "T", "UPDATE T SET B = (SELECT MAX(NOM) FROM V_P_TIERS)"),
-        ]
+            ("CH", "F2", 1, None, "T_DL", "INSERT INTO T_DL (ID, DL_DATE) SELECT 1, SYSDATE "
+                                          "FROM DUAL"),
+        ]  # fmt: skip
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         out = Path(folder.name)
@@ -97,15 +112,25 @@ class MainTests(unittest.TestCase):
             mock.patch.object(cov, "OUT", out),
             mock.patch.object(cov, "REPORT", out / "report.jsonl"),
             mock.patch.object(build, "load", lambda cibles, limit: (ops, COLUMNS)),
-            mock.patch.object(cov, "declared_sources", lambda: TRAC),
+            mock.patch.object(cov, "declared_sources", lambda: {"T": {"P_TIERS", "P_FLUX"}}),
             mock.patch.object(cov, "view_dependencies", lambda: set()),
         ):
             cov.main()
-        self.assertEqual((out / "sans_source.csv").read_text().splitlines(), ["table,colonne",
-                         "SDETRG.T,C"])  # fmt: skip
+        self.assertEqual((out / "sans_source.csv").read_text().splitlines(), [
+            "table,colonne,raison,detail",
+            "SDETRG.T,C,non_ecrite,",
+            "SDETRG.T_DL,ID,constante,1",
+            "SDETRG.T_DL,DL_DATE,constante,SYSDATE",
+        ])  # fmt: skip
+        self.assertEqual((out / "trac_ecarts.csv").read_text().splitlines(), [
+            "cible,ecart,table,detail",
+            "T,declaree_non_lue,P_FLUX,",
+            "T_DL,cible_absente_de_trac,,",
+        ])  # fmt: skip
         summary = (out / "summary.txt").read_text()
-        self.assertIn("chacune comptee une fois : 3 (1 tables)", summary)
-        self.assertIn("1 x SDETRG.T : C", summary)
+        self.assertIn("chacune comptee une fois : 5 (2 tables)", summary)
+        self.assertIn("2 x SDETRG.T_DL : ID, DL_DATE", summary)
+        self.assertIn("T <- P_FLUX", summary)
         self.assertTrue((out / "preflight.txt").exists())
 
     def test_declared_sources_read_only_the_versions_still_valid(self) -> None:
@@ -128,7 +153,7 @@ class SummaryTests(unittest.TestCase):
     def test_summary_counts_statuses_columns_and_unknown_tables(self) -> None:
         ok = {"op": "C.F.1", "cible": "T", "lignes": 10, "statut": "ok", "secondes": 1.5,
               "colonnes": 4, "exactes": 3, "etoile": 1, "sans_source": 0,
-              "inconnues": ["SDESTG.TMP"], "hors_trac": ["X"]}  # fmt: skip
+              "inconnues": ["SDESTG.TMP"]}  # fmt: skip
         bad = {"op": "C.F.2", "cible": "T", "lignes": 5, "statut": "erreur", "secondes": 0.1,
                "message": "ParseError: boom"}  # fmt: skip
         skipped = {"op": "C.F.3", "cible": "T", "lignes": 5, "statut": "non_analysable:plsql"}
@@ -140,22 +165,38 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("ParseError: boom", text)
         self.assertIn("hors DL_ : 3/4 avec source (75%)", text)
         self.assertIn("SDESTG.TMP", text)
-        self.assertIn("C.F.1 : X", text)
 
 
 class TableCoverageTests(unittest.TestCase):
-    def test_a_column_is_fed_behind_a_star_or_without_source(self) -> None:
+    def test_each_column_without_source_gets_its_reason(self) -> None:
+        build.init(COLUMNS)
         rows = [
-            {"op": "C.F.1", "aretes": [["SDEINT.V_P_TIERS.NOM", "SDETRG.T.A", "valeur"],
-                                       ["SDEINT.V_P_TIERS.CD_SEG", "SDETRG.T.*", "filtre"]]},
-            {"op": "C.F.2", "aretes": [["SDESTG.TMP.*", "SDETRG.T_DL.*", "table"]]},
-            {"op": "C.F.3", "statut": "erreur"},
+            {"op": "C.F.1", "statut": "ok",
+             "aretes": [["SDEINT.V_P_TIERS.NOM", "SDETRG.T.A", "valeur"],
+                        ["SDEINT.V_P_TIERS.CD_SEG", "SDETRG.T.*", "filtre"]],
+             "ecrites_sans_source": [["SDETRG.T.B", "constante", "SYSDATE"]]},
+            {"op": "C.F.2", "statut": "ok", "aretes": [["SDESTG.TMP.*", "SDETRG.T_DL.*", "table"]],
+             "ecrites_sans_source": []},
+            {"op": "C.F.3", "statut": "ok", "aretes": [],
+             "ecrites_sans_source": [["SDETRG.T.C", "non_resolue", "seq.x"]]},
+            {"op": "C.F.4", "cible": "SDEINT.V_P_TIERS", "statut": "non_analysable:plsql"},
         ]  # fmt: skip
         self.assertEqual(
             cov.column_states(rows, COLUMNS),
             {
-                "SDETRG.T": {"A": "source", "B": "sans_source", "C": "sans_source"},
-                "SDETRG.T_DL": {"ID": "etoile", "DL_DATE": "etoile"},
+                "SDETRG.T": {
+                    "A": ("source", ""),
+                    "B": ("constante", "SYSDATE"),
+                    "C": ("non_resolue", "seq.x (C.F.3)"),
+                },
+                "SDETRG.T_DL": {
+                    "ID": ("derriere_etoile", "SDESTG.TMP"),
+                    "DL_DATE": ("derriere_etoile", "SDESTG.TMP"),
+                },
+                "SDEINT.V_P_TIERS": {
+                    c: ("echec", "C.F.4 (non_analysable:plsql)")
+                    for c in ("ID_TIERS", "NOM", "CD_SEG")
+                },
             },
         )
 
@@ -198,9 +239,10 @@ class DatabaseTests(unittest.TestCase):
     def test_every_operation_of_the_test_database_is_analyzed(self) -> None:
         ops, columns = build.load([], None)
         build.init(columns)
-        trac = cov.declared_sources()
-        rows = [cov.measure(build.analyze(op), trac) for op in ops]
+        rows = [cov.measure(build.analyze(op)) for op in ops]
         self.assertTrue(
             any(r["op"].endswith("W_CLIENT_360.4") and r["statut"] == "ok" for r in rows)
         )
         self.assertIn(f"{len(rows)} operations", cov.summarize(rows))
+        gaps = cov.trac_gaps(rows, cov.declared_sources())
+        self.assertNotIn("cible_sans_operation", {kind for _, kind, *_ in gaps})

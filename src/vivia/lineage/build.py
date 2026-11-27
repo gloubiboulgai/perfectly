@@ -24,7 +24,7 @@ from typing import Never
 from sqlglot.schema import ensure_schema
 
 from vivia.lineage import default_table, lineage
-from vivia.lineage.graph import GRAPH, VIEW, Edge
+from vivia.lineage.graph import ANY, GRAPH, VIEW, Edge
 from vivia.oracle import client, framework
 from vivia.oracle.framework import mask_templates, strip_noise
 
@@ -177,7 +177,8 @@ def analyze(op: tuple) -> dict:
 
 def _analyze(op: tuple) -> dict:
     cible, sql = op[4], op[5] or ""
-    out = {"op": op_id(op), "cible": cible, "lignes": sql.count("\n") + 1, "aretes": []}
+    out = {"op": op_id(op), "cible": cible, "lignes": sql.count("\n") + 1, "aretes": [],
+           "ecrites_sans_source": []}  # fmt: skip
     if kind := unsupported_kind(sql):
         return out | {"statut": f"non_analysable:{kind}"}
     out["templates"] = odd_templates(sql)
@@ -195,11 +196,16 @@ def _analyze(op: tuple) -> dict:
             "contexte": error_context(err),
             "secondes": _since(start),
         }
+    # Le graphe ; a part, les colonnes ecrites sans source (constante, expression non suivie).
     aretes = {
-        (qualify_node(e["source"]), qualify_node(e["target"]), e["kind"]): None for e in edges
+        (qualify_node(e["source"]), qualify_node(e["target"]), e["kind"]): None
+        for e in edges
+        if e["kind"] in ANY
     }
+    unsourced = {(qualify_node(e["target"]), e["kind"], e["source"]): None for e in edges}
     return out | {
         "aretes": [list(a) for a in aretes],
+        "ecrites_sans_source": [list(u) for u in unsourced if u[1] not in ANY],
         "statut": "ok" if edges else ("vide" if target else "sans_cible"),
         "secondes": _since(start),
     }
@@ -266,13 +272,8 @@ def main() -> None:
         if args.resume and REPORT.exists()
         else []
     )
-    # Les erreurs sont refaites (le code change), et les lignes d'avant le graphe (sans `aretes`)
-    # ou d'avant les filtres (aretes sans leur nature).
-    rows = [
-        r
-        for r in kept
-        if r["statut"] != "erreur" and "aretes" in r and all(len(a) == 3 for a in r["aretes"])
-    ]
+    # Les erreurs sont refaites (le code change), et les lignes d'un format plus ancien.
+    rows = [r for r in kept if r["statut"] != "erreur" and "ecrites_sans_source" in r]
     done = {r["op"] for r in rows}
     jobs = [op for op in ops if op_id(op) not in done]
     print(f"{len(jobs)} a analyser, {len(done)} deja faites", file=sys.stderr)

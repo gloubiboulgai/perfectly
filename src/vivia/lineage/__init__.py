@@ -27,6 +27,11 @@ from vivia.oracle.framework import MASKED, VIEW_VARIANTS, mask_templates, strip_
 # la cible est alors `TABLE.*`. `table` : un `*` sur une table hors dictionnaire alimente des
 # colonnes inconnues de la cible, d'ou `SOURCE.*` -> `CIBLE.*`.
 VALUE, FILTER, TABLE = "valeur", "filtre", "table"
+# Colonne ecrite sans colonne source : la source de l'arete est l'expression SQL. `constante` :
+# elle ne lit aucune colonne (`SYSDATE`, `'x'`, `seq.NEXTVAL`) ; `non_resolue` : elle en lit,
+# mais aucune n'a ete suivie jusqu'a une table. Hors du graphe : aucun noeud n'y mene.
+CONSTANT, UNRESOLVED = "constante", "non_resolue"
+_PSEUDO = {"ROWNUM", "LEVEL", "USER", "UID", "NEXTVAL", "CURRVAL"}  # pseudo-colonnes Oracle
 _FILTER_CLAUSES = exp.Where | exp.Having | exp.Qualify | exp.Group
 
 _WRITES = exp.Insert | exp.Merge | exp.Update | exp.Create
@@ -181,9 +186,7 @@ def lineage(
         if "*" in keys and not by_name:  # un `*` non developpe couvre un nombre inconnu de
             keys = keys[: keys.index("*") + 1]  # colonnes : la suite ne se range plus
         nodes = _nodes(query, mapping, keys)
-        for key, col in zip(keys, cols, strict=False):
-            if key not in nodes:
-                continue
+        for key, col, sel in zip(keys, cols, query.selects, strict=False):
             # Un `*` non developpe alimente des colonnes inconnues de la cible : lien de table.
             if key == "*":
                 dst, kind = f"{out}.*", TABLE
@@ -191,12 +194,24 @@ def lineage(
                 dst, kind = f"{out}.{_unmask(col)}", VALUE
             else:
                 continue
-            for src in _leaves(nodes[key], root=True):
+            sources = list(_leaves(nodes[key], root=True)) if key in nodes else []
+            for src in sources:
                 edges.setdefault((src, dst), kind)
+            if not sources and kind == VALUE:
+                text, kind = _unsourced(sel.unalias())
+                edges.setdefault((text, dst), kind)
         for src in _filter_sources(query, mapping):
             if src.rsplit(".", 1)[0] != out:  # MERGE ON / UPDATE WHERE sur la cible elle-meme
                 edges.setdefault((src, f"{out}.*"), FILTER)
     return [{"source": s, "target": t, "kind": k} for (s, t), k in edges.items()]
+
+
+def _unsourced(expr: exp.Expr) -> tuple[str, str]:
+    """(texte, nature) de l'expression qui ecrit une colonne sans source : `constante`, sauf si
+    elle lit une colonne (`non_resolue`)."""
+    text = " ".join(MASKED.sub(r"#\1#", expr.sql(dialect="oracle")).split())[:80]
+    read = any(c.name.upper() not in _PSEUDO for c in expr.find_all(exp.Column))
+    return text, UNRESOLVED if read else CONSTANT
 
 
 def _leaves(node: Node, column: str = "", root: bool = False) -> Iterator[str]:

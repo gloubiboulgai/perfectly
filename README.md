@@ -285,11 +285,14 @@ et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
 
 - **Colonnes** : `sqlglot.lineage` remonte chaque colonne cible jusqu'aux colonnes des tables
   sources, a travers expressions, CTE, sous-requetes et `UNION` (correspondance par position avec
-  la liste de colonnes de l'`INSERT`). Les constantes ne produisent pas d'arete. Sans schema, un
+  la liste de colonnes de l'`INSERT`). Une colonne ecrite sans colonne source recoit une arete
+  depuis son expression, de nature `constante` (`SYSDATE`, `'x'`, `seq.NEXTVAL`) ou
+  `non_resolue` (elle lit des colonnes que le parseur n'a pas suivies). Sans schema, un
   `SELECT *` donne une colonne `*` ; `schema` (format sqlglot `{schema: {table: {col: type}}}`,
   templates ecrits `TPL#NOM#`) permet de le developper.
 - **Templates** : `#NOM#` est masque en `TPL#NOM#` avant le parsing (Oracle accepte `#` dans un
   identifiant, sauf en tete) puis restitue : `#SCH#_STG.ORDERS` reste tel quel dans le graphe.
+  Les blancs et retours a la ligne dans un gabarit (`#TABLE\n#`, `#SCH.\nTABLE#`) sont retires.
   Un template seul en position de colonne (`SELECT sysdate, #pndate#, ...`) est traite comme une
   valeur : il ne cree pas d'arete. Un template doit tenir dans un identifiant ou une valeur, pas
   remplacer un bout de requete (`#WHERE_CLAUSE#`).
@@ -334,14 +337,14 @@ Deux commandes, en lecture seule :
 
 ```sh
 uv run vivia-lineage-build -j 8      # analyse tout, ecrit report.jsonl et edges.csv (le long)
-uv run vivia-lineage-coverage        # lit report.jsonl : resume, sans_source.csv, failures/...
+uv run vivia-lineage-coverage        # lit report.jsonl : resume, sans_source.csv, trac_ecarts.csv...
 ```
 
 `vivia-lineage-build` (`lineage/build.py`) analyse **toutes** les operations de
 `V_M_OPERATION_ALL` et **toutes les vues** des schemas zone + type (`ALL_VIEWS.TEXT`, lu comme
 `CREATE VIEW <vue> AS ...`) avec le dictionnaire `ALL_TAB_COLUMNS` (qui developpe les `*` et nomme
-les colonnes d'un `INSERT` sans liste). Une ligne JSON par operation (statut, aretes) dans
-`artifacts/lineage/report.jsonl`.
+les colonnes d'un `INSERT` sans liste). Une ligne JSON par operation (statut, aretes du graphe,
+colonnes ecrites sans source avec leur expression) dans `artifacts/lineage/report.jsonl`.
 
 `vivia-lineage-coverage` (`lineage/coverage.py`) mesure ce rapport et le resume : operations analysees, en erreur, en timeout ou
 non analysables (PL/SQL, `INSERT ALL`, `WITH FUNCTION`) ; part des colonnes cibles avec une
@@ -351,14 +354,15 @@ operation ecrit y est sans source), puis par table sur tout le graphe (chaque co
 temps par operation ; raccordement du graphe (tables lues qu'une operation ou une vue alimente,
 les plus lues que rien n'ecrit : sources primaires ou chaines coupees, et part des liens issus
 des vues, les seuls qu'`ALL_DEPENDENCIES` puisse voir) ; tables lues absentes du
-dictionnaire ; sources lues absentes de `V_M_TRAC_DATA` ; tables lues par chaque vue selon le
+dictionnaire ; ecarts avec `V_M_TRAC_DATA`, par cible (toutes ses operations ensemble) et
+dans les deux sens ; tables lues par chaque vue selon le
 lignage et selon `ALL_DEPENDENCIES` (synonymes resolus) : celles du dictionnaire seul sont
 ratees par le parseur. Un run complet de `vivia-lineage-build` (sans cible ni `-n`)
 ecrit le graphe colonne `artifacts/lineage/edges.csv` (`source,target,chain,flow,operation_nr`,
 noms qualifies `SCHEMA.TABLE.COLONNE` par le dictionnaire) lu par `trace_column` et
 `find_impacts`.
 Le rapport est ecrit au fil de l'eau : `vivia-lineage-build --resume` reprend apres un arret : il saute les operations reussies et refait celles en erreur
-(utile apres une correction du parseur) ou ecrites avant le graphe. Une operation
+(utile apres une correction du parseur) ou ecrites dans un format plus ancien. Une operation
 sans table cible est analysee si c'est un `INSERT`/`MERGE`, sinon marquee `sans_cible`. Les blocs
 PL/SQL (`BEGIN`/`DECLARE`, meme precedes d'un commentaire ou d'un label `<<x>>`) sont marques
 `non_analysable:plsql`. Un template qui nomme un schema ou une table du dictionnaire
@@ -367,14 +371,21 @@ PL/SQL (`BEGIN`/`DECLARE`, meme precedes d'un commentaire ou d'un label `<<x>>`)
 vue `V_<table>`, puis `V_<table>$C`, `$V`, `$CV` d'un `*INT` ; sinon le premier schema qui la
 porte (ex. SDESTG et DMDSTG). Une source qualifiee absente du dictionnaire (`SDETRG.T`) est
 cherchee dans les memes vues du `*INT` de sa zone (`SDEINT`). Une colonne que sqlglot ne sait
-pas suivre (`Could not find X` : branches d'un `UNION` qui ne la nomment pas pareil) reste sans
-source, sans faire echouer les autres colonnes de l'operation.
+pas suivre (`Could not find X` : branches d'un `UNION` qui ne la nomment pas pareil) est
+`non_resolue`, sans faire echouer les autres colonnes de l'operation.
 
 Options de `vivia-lineage-build` : tables cibles en arguments, `-n` (nombre d'operations), `-j`
 (processus), `--resume`. Chaque operation est limitee a 60 s (Unix). Sorties de
 `vivia-lineage-coverage` dans `artifacts/lineage_coverage/` : `preflight.txt` (forme des cibles,
 types d'instruction, formes non reconnues, ecrit avant de lire le rapport), `sans_source.csv`
-(`table,colonne` : colonnes qu'aucune operation ni vue n'alimente), `summary.txt` (un extrait du SQL par erreur frequente, colonnes
+(`table,colonne,raison,detail` : chaque colonne ecrite sans source, une fois, avec la premiere
+raison qui s'applique : `derriere_etoile` (detail : la table du `*` hors dictionnaire),
+`constante` (l'expression), `non_resolue` (l'expression et l'operation), `echec` (les operations
+de la table non analysees et leur statut), `non_ecrite` (aucune operation analysee ne l'ecrit :
+DEFAULT ou NULL)), `trac_ecarts.csv` (`cible,ecart,table,detail` : `lue_non_declaree`,
+`declaree_non_lue` (detail : operations de la cible non analysees, qui la lisent peut-etre),
+`cible_absente_de_trac`, `cible_sans_operation` ; les vues n'y sont pas, une table STG lue n'a
+pas a etre declaree), `summary.txt` (un extrait du SQL par erreur frequente, colonnes
 techniques `DL_` a part), `failures/` (un `.sql` par mode d'echec) et `sample/` (10 operations a
 relire, aretes calculees face aux sources de `V_M_TRAC_DATA`).
 

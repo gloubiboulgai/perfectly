@@ -20,8 +20,9 @@ VIEW_AFFIXES = r"^V_|\$(C|V|CV)$"  # regex Python et Oracle (REGEXP_REPLACE)
 _WORK_PREFIX = r"^C[0X]\$"  # C0$X, CX$X : tables de travail de X
 
 # `$` est un caractere d'identifiant Oracle valide : il apparait dans des noms reels (T$, P_X$1).
-_TPL = re.compile(r"#([\w$]+)#")
-_TPL_TABLE = re.compile(r"#([\w$]+(?:\.[\w$]+)+)#")  # #SCHEMA.TABLE# : une table templatifiee
+# Un blanc ou un retour a la ligne peut se glisser dans le gabarit (`#TABLE\n#`) : il est retire.
+_TPL = re.compile(r"#\s*([\w$]+)\s*#")
+_TPL_TABLE = re.compile(r"#\s*([\w$]+(?:\s*\.\s*[\w$]+)+)\s*#")  # #SCHEMA.TABLE# : une table
 MASKED = re.compile(r"TPL#([\w$]+)#")  # un gabarit masque par `mask_templates`
 # Chaines et commentaires (laisses tels quels), marqueur de jointure externe `(+)`, precision
 # d'un type intervalle (`INTERVAL DAY(9) TO SECOND(9)`, que sqlglot refuse), prefixe `C0$`/`CX$`
@@ -81,8 +82,10 @@ def base_name(name: str) -> str:
 def mask_templates(sql: str) -> str:
     """Remplace `#NOM#` par `TPL#NOM#`, un identifiant Oracle valide, pour que sqlglot le
     traite comme un nom plutot que de bloquer sur `#` en premiere position. Un nom de table
-    templatifie `#SCHEMA.TABLE#` devient simplement `SCHEMA.TABLE`."""
-    return _TPL.sub(r"TPL#\1#", _TPL_TABLE.sub(r"\1", sql))
+    templatifie `#SCHEMA.TABLE#` devient simplement `SCHEMA.TABLE`. Les blancs dans le gabarit
+    sont retires : `#TABLE\n#` est `#TABLE#`."""
+    table = _TPL_TABLE.sub(lambda m: re.sub(r"\s", "", m[1]), sql)
+    return _TPL.sub(r"TPL#\1#", table)
 
 
 def strip_noise(sql: str) -> str:

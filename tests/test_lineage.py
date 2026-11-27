@@ -96,7 +96,8 @@ def test_filter_columns_point_at_the_whole_target_table() -> None:
     }
     update = "UPDATE S.T t SET X = 1 WHERE t.X IN (SELECT K FROM S.REF)"
     assert lineage(update, True, schema) == [
-        {"source": "S.REF.K", "target": "S.T.*", "kind": "filtre"}  # pas T -> T
+        {"source": "1", "target": "S.T.X", "kind": "constante"},
+        {"source": "S.REF.K", "target": "S.T.*", "kind": "filtre"},  # pas T -> T
     ]
 
 
@@ -125,6 +126,8 @@ def test_template_as_value() -> None:
         " WHERE dt = #pndate#"
     )
     assert lineage(sql, columns=True) == [
+        {"source": "SYSDATE", "target": "T.D", "kind": "constante"},
+        {"source": "'#PNDATE#'", "target": "T.J", "kind": "constante"},
         {"source": "SRC.A", "target": "T.X", "kind": "valeur"},
         {"source": "SRC.B_#X#", "target": "T.C_#X#", "kind": "valeur"},
     ]
@@ -137,6 +140,8 @@ def test_select_only_script_with_target() -> None:
         {"source": "#SCH#.SRC", "target": "#SCH#.DST", "kind": "valeur"}
     ]
     assert lineage(sql, columns=True, target="#SCH#.dst") == [
+        {"source": "SYSDATE", "target": "#SCH#.DST.D", "kind": "constante"},
+        {"source": "'#PNDATE#'", "target": "#SCH#.DST.J", "kind": "constante"},
         {"source": "#SCH#.SRC.ID", "target": "#SCH#.DST.ID", "kind": "valeur"},
         {"source": "#SCH#.SRC.MT", "target": "#SCH#.DST.MT", "kind": "valeur"},
     ]
@@ -227,7 +232,11 @@ def test_a_column_sqlglot_cannot_follow_does_not_lose_the_others() -> None:
         '(SELECT "ID" AS "id", X FROM S.A UNION SELECT ID, X FROM S.B)'
     )
     edges = lineage(sql, columns=True, schema=schema)
-    assert {(e["source"], e["target"]) for e in edges} == {("S.A.X", "T.Q"), ("S.B.X", "T.Q")}
+    assert {(e["source"], e["target"], e["kind"]) for e in edges} == {
+        ("ID", "T.P", "non_resolue"),  # signalee avec son expression, pas perdue en silence
+        ("S.A.X", "T.Q", "valeur"),
+        ("S.B.X", "T.Q", "valeur"),
+    }
 
 
 def test_a_bare_select_is_matched_to_its_target_by_alias_not_by_position() -> None:
@@ -301,9 +310,13 @@ TEMPLATE_FORMS = {
     "#S.T#@LNK": "S.T@LNK",
     '"#S.T#"': "S.T",
     "#A.B.C#": "A.B.C",
+    # Blancs et retours a la ligne dans le gabarit, comme en prod : retires.
+    "#S. T#": "S.T",
+    "#S.T\n#": "S.T",
+    "#\nS#.T": "#S#.T",
+    "#S#\n.#T\n#": "#S#.#T#",
 }
 TEMPLATE_FORMS_REJECTED = (
-    "#S. T#",  # espace dans le nom qualifie
     "#S.T-1#",  # `-` n'est pas un caractere d'identifiant
     "&&sch..T",  # variable de substitution SQL*Plus, pas un template du framework
     "&sch..T",

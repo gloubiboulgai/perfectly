@@ -32,6 +32,8 @@ class AnalyzeTests(unittest.TestCase):
     def test_edges_are_kept_with_fully_qualified_names(self) -> None:
         row = build.analyze(op("INSERT INTO T (A, B) SELECT ID_TIERS, 'x' FROM V_P_TIERS"))
         self.assertEqual(row["aretes"], [["SDEINT.V_P_TIERS.ID_TIERS", "SDETRG.T.A", "valeur"]])
+        # Hors du graphe : la colonne ecrite sans source, et ce qui l'ecrit.
+        self.assertEqual(row["ecrites_sans_source"], [["SDETRG.T.B", "constante", "'x'"]])
         self.assertEqual(build.analyze(op("BEGIN NULL; END;"))["aretes"], [])
 
     def test_star_on_an_unknown_table_links_the_whole_tables(self) -> None:
@@ -173,12 +175,12 @@ class MainTests(unittest.TestCase):
         self.assertEqual(analyze.call_count, 1)  # seule l'operation en erreur est refaite
         self.assertEqual(sorted(r["op"] for r in self.report()), ["CH.F1.1", "CH.F2.1"])
 
-    def test_resume_redoes_the_rows_written_before_the_graph(self) -> None:
+    def test_resume_redoes_the_rows_of_an_older_format(self) -> None:
         good = ("CH", "F2", 1, None, "T", "SELECT t.* FROM SDEINT.V_P_TIERS t")
         run_build(self.out, [good])
         row = self.report()[0]
         (self.out / "report.jsonl").write_text(
-            json.dumps({k: v for k, v in row.items() if k != "aretes"}) + "\n"
+            json.dumps({k: v for k, v in row.items() if k != "ecrites_sans_source"}) + "\n"
         )
         with mock.patch.object(build, "analyze", wraps=build.analyze) as analyze:
             run_build(self.out, [good], "--resume")

@@ -1,9 +1,9 @@
 """Couverture du lignage colonne (lecture seule), sur le rapport de `vivia-lineage-build`.
 
 Pre-vol du corpus (forme des cibles, type d'instruction), colonnes cibles rattachees a une
-source (par operation, puis par table), tables hors dictionnaire, ecart avec V_M_TRAC_DATA
-et avec ALL_DEPENDENCIES pour les vues, modes d'echec et echantillon a relire. Sorties dans
-`OUT`.
+source (par operation, puis par table, avec la raison de chaque colonne sans source), tables
+hors dictionnaire, ecarts avec V_M_TRAC_DATA (par cible) et avec ALL_DEPENDENCIES (par vue),
+modes d'echec et echantillon a relire. Sorties dans `OUT`.
 """
 
 import csv
@@ -15,7 +15,7 @@ from pathlib import Path
 
 from sqlglot import exp
 
-from vivia.lineage import FILTER, TABLE, VALUE, build, lineage, prepare
+from vivia.lineage import CONSTANT, FILTER, TABLE, UNRESOLVED, VALUE, build, prepare
 from vivia.lineage.build import ALL, LOAD_SECONDS, REPORT, op_id, state, target_of
 from vivia.lineage.graph import GRAPH, VIEW
 from vivia.oracle import client, framework
@@ -86,10 +86,10 @@ def preflight(ops: list[tuple], columns: dict) -> str:
     return "\n".join(lines)
 
 
-def measure(row: dict, trac: dict[str, set[str]]) -> dict:
+def measure(row: dict) -> dict:
     """Une ligne du rapport, completee de sa couverture : colonnes de la cible avec une source,
-    derriere un `*` ou sans source ; tables lues hors dictionnaire ou absentes de TRAC_DATA.
-    Etat `build.init` requis (dictionnaire)."""
+    derriere un `*` ou sans source ; tables lues hors dictionnaire. Etat `build.init` requis
+    (dictionnaire)."""
     if row["statut"] not in ("ok", "vide", "sans_cible"):
         return row
     edges = row["aretes"]
@@ -102,7 +102,7 @@ def measure(row: dict, trac: dict[str, set[str]]) -> dict:
         if kind == VALUE:
             sources.setdefault(target.rsplit(".", 1)[-1], set()).add(source)
     behind_star = any(kind == TABLE for *_, kind in edges)
-    target, cible = target_of(row["cible"]) or None, row["cible"]
+    target = target_of(row["cible"]) or None
     names = []
     if target:
         names = state["schema"].column_names(
@@ -118,8 +118,6 @@ def measure(row: dict, trac: dict[str, set[str]]) -> dict:
     unknown = sorted(
         t for t in tables if t.rsplit(".", 1)[-1] not in state["owners"] and t.upper() not in NOISE
     )
-    declared = trac.get(base_name(cible), set()) if cible else set()
-    used = {base_name(t) for t in tables if not t.split(".")[0].endswith("STG")}
     return row | {
         "colonnes": len(wanted),
         "exactes": len(wanted) - len(star) - len(none),
@@ -129,7 +127,6 @@ def measure(row: dict, trac: dict[str, set[str]]) -> dict:
         "dl": len(dl),  # colonnes techniques de chargement (DL_), souvent des constantes
         "dl_avec_source": len([c for c in dl if c not in none and c not in star]),
         "inconnues": unknown,
-        "hors_trac": sorted(used - declared - NOISE) if declared else None,
     }
 
 
@@ -200,53 +197,83 @@ def summarize(rows: list[dict]) -> str:
     unknown = Counter(t for r in ok for t in r["inconnues"])
     lines += ["", "Tables lues absentes du dictionnaire :"]
     lines += [f"  {v:4} x {k}" for k, v in unknown.most_common(10)]
-
-    checked = [r for r in ok if r["hors_trac"] is not None]
-    clean = sum(1 for r in checked if not r["hors_trac"])
-    lines += ["", f"Sources lues absentes de V_M_TRAC_DATA : {len(checked) - clean} operations "
-              f"sur {len(checked)} verifiees"]  # fmt: skip
-    lines += [f"  {r['op']} : {', '.join(r['hors_trac'][:6])}" for r in checked if r["hors_trac"]][
-        :10
-    ]
     return "\n".join(lines)
 
 
-def column_states(rows: list[dict], columns: dict) -> dict[str, dict[str, str]]:
-    """{SCHEMA.TABLE: {colonne: etat}} des tables ecrites par une operation ou une vue, sur tout
-    le graphe : chaque colonne comptee une fois, quel que soit le nombre d'operations qui ecrivent
-    sa table. Etat : `source` (un lien de valeur), `etoile` (peut-etre derriere un `*` non
-    developpe) ou `sans_source`."""
+# Etat d'une colonne ecrite, de la mieux a la moins bien connue ; tous sauf `source` sont dans
+# sans_source.csv, avec leur detail.
+STATES = {
+    "source": "avec source",
+    "derriere_etoile": "derriere un * non developpe (table hors dictionnaire)",
+    CONSTANT: "constante (litteral, SYSDATE, sequence, gabarit)",
+    UNRESOLVED: "expression non suivie jusqu'a une table",
+    "echec": "operation de la table non analysee (erreur, PL/SQL...)",
+    "non_ecrite": "ecrite par aucune operation analysee (DEFAULT, NULL)",
+}
+FAILED = ("erreur", "timeout", "non_analysable")
+
+
+def _detail(items: set[str]) -> str:
+    return " ; ".join(sorted(items)[:3]) + (" ..." if len(items) > 3 else "")
+
+
+def column_states(rows: list[dict], columns: dict) -> dict[str, dict[str, tuple[str, str]]]:
+    """{SCHEMA.TABLE: {colonne: (etat, detail)}} des tables ecrites par une operation ou une vue,
+    analysee ou non, sur tout le graphe : chaque colonne comptee une fois, quel que soit le
+    nombre d'operations qui ecrivent sa table. Etat (`STATES`) : le premier qui s'applique ;
+    detail : tables du `*`, expressions ou operations en cause. Etat `build.init` requis."""
     fed: dict[str, set[str]] = {}  # table ecrite -> colonnes qui ont une source
-    star: set[str] = set()  # noeuds derriere un `*` : `T.COL`, ou `T.*` pour toute la table
-    for source, target, kind in (a for r in rows for a in r.get("aretes", ())):
-        table, column = target.rsplit(".", 1)
-        known = fed.setdefault(table, set())
-        if kind == TABLE or source.endswith(".*"):
-            star.add(target)
-        elif kind == VALUE:
-            known.add(column)
-    states: dict[str, dict[str, str]] = {}
+    star: dict[str, set[str]] = {}  # `T.COL`, ou `T.*` pour toute la table -> tables du `*`
+    unsourced: dict[str, dict[str, set[str]]] = {}  # `T.COL` -> {etat: expressions}
+    failed: dict[str, set[str]] = {}  # table -> operations non analysees qui l'ecrivent
+    for r in rows:
+        if r["statut"].startswith(FAILED):
+            if "." in (table := target_of(r["cible"])):
+                fed.setdefault(table, set())
+                failed.setdefault(table, set()).add(f"{r['op']} ({r['statut']})")
+            continue
+        for source, target, kind in r.get("aretes", ()):
+            table, column = target.rsplit(".", 1)
+            known = fed.setdefault(table, set())
+            if kind == TABLE or source.endswith(".*"):
+                star.setdefault(target, set()).add(source.rsplit(".", 1)[0])
+            elif kind == VALUE:
+                known.add(column)
+        for target, kind, expr in r.get("ecrites_sans_source", ()):
+            fed.setdefault(target.rsplit(".", 1)[0], set())
+            text = expr if kind == CONSTANT else f"{expr} ({r['op']})"
+            unsourced.setdefault(target, {}).setdefault(kind, set()).add(text)
+    states: dict[str, dict[str, tuple[str, str]]] = {}
     for table, known in fed.items():
         owner, _, name = table.partition(".")
         for column in columns.get(owner, {}).get(name, ()):
-            behind = {f"{table}.{column}", f"{table}.*"} & star
-            state = "source" if column in known else "etoile" if behind else "sans_source"
+            node = f"{table}.{column}"
+            behind = star.get(node, set()) | star.get(f"{table}.*", set())
+            found = unsourced.get(node, {})
+            state = (
+                ("source", "") if column in known
+                else ("derriere_etoile", _detail(behind)) if behind
+                else (CONSTANT, _detail(found[CONSTANT])) if CONSTANT in found
+                else (UNRESOLVED, _detail(found[UNRESOLVED])) if UNRESOLVED in found
+                else ("echec", _detail(failed[table])) if table in failed
+                else ("non_ecrite", "")
+            )  # fmt: skip
             states.setdefault(table, {})[column] = state
     return states
 
 
-def table_summary(states: dict[str, dict[str, str]]) -> str:
-    count = Counter(s for cols in states.values() for s in cols.values())
+def table_summary(states: dict[str, dict[str, tuple[str, str]]]) -> str:
+    count = Counter(s for cols in states.values() for s, _ in cols.values())
     total = sum(count.values())
     lines = [f"Colonnes des tables ecrites, chacune comptee une fois : {total} "
              f"({len(states)} tables)"]  # fmt: skip
-    for key, label in (("source", "avec source"), ("etoile", "derriere un * non developpe"),
-                       ("sans_source", "sans source (constante, DEFAULT, echec)")):  # fmt: skip
-        lines.append(f"  {label:39} {count[key]:7}  {count[key] / max(total, 1):4.0%}")
-    missing = {t: [c for c, s in cols.items() if s == "sans_source"] for t, cols in states.items()}
+    for key, label in STATES.items():
+        lines.append(f"  {label:55} {count[key]:7}  {count[key] / max(total, 1):4.0%}")
+    missing = {t: [c for c, (s, _) in cols.items() if s != "source"] for t, cols in states.items()}
     dl = sum(c.startswith("DL_") for cols in missing.values() for c in cols)
-    lines.append(f"  dont colonnes DL_ (chargement) : {dl}")
-    lines.append("  tables avec le plus de colonnes sans source (toutes : sans_source.csv) :")
+    lines.append(f"  dont colonnes DL_ (chargement) sans source : {dl}")
+    lines.append("  tables avec le plus de colonnes sans source (toutes, et pourquoi : "
+                 "sans_source.csv) :")  # fmt: skip
     worst = sorted(((len(c), t, c) for t, c in missing.items() if c), reverse=True)[:10]
     lines += [
         f"  {n:6} x {t} : {', '.join(c[:6])}{' ...' if n > 6 else ''}" for n, t, c in worst
@@ -254,13 +281,67 @@ def table_summary(states: dict[str, dict[str, str]]) -> str:
     return "\n".join(lines)
 
 
-def write_unfed(states: dict[str, dict[str, str]]) -> None:
-    """sans_source.csv : une ligne par colonne qu'aucune operation ni vue n'alimente."""
+def write_unfed(states: dict[str, dict[str, tuple[str, str]]]) -> None:
+    """sans_source.csv : une ligne par colonne ecrite sans source, avec sa raison et son
+    detail."""
     with (OUT / "sans_source.csv").open("w", newline="") as f:
         out = csv.writer(f)
-        out.writerow(("table", "colonne"))
+        out.writerow(("table", "colonne", "raison", "detail"))
         for table, cols in sorted(states.items()):
-            out.writerows((table, c) for c, s in cols.items() if s == "sans_source")
+            out.writerows((table, c, s, d) for c, (s, d) in cols.items() if s != "source")
+
+
+def trac_gaps(rows: list[dict], trac: dict[str, set[str]]) -> list[tuple[str, str, str, str]]:
+    """(cible, ecart, table, detail) entre les tables que lisent les operations d'une cible,
+    toutes ensemble, et les sources que V_M_TRAC_DATA declare pour elle. Les vues n'y sont pas ;
+    une table STG lue n'a pas a etre declaree."""
+    read: dict[str, set[str]] = {}
+    failed: Counter[str] = Counter()
+    for r in rows:
+        if r["op"].startswith(f"{VIEW}.") or not r["cible"]:
+            continue
+        cible = base_name(r["cible"])
+        tables = read.setdefault(cible, set())
+        failed[cible] += r["statut"].startswith(FAILED)
+        tables.update(s.rsplit(".", 1)[0] for s, *_ in r.get("aretes", ()))
+    gaps = []
+    for cible, tables in sorted(read.items()):
+        if cible not in trac:
+            gaps.append((cible, "cible_absente_de_trac", "", ""))
+            continue
+        names = {base_name(t) for t in tables} - NOISE - {cible}
+        declared = trac[cible]
+        detail = f"{n} operation(s) de la cible non analysee(s)" if (n := failed[cible]) else ""
+        unstaged = {base_name(t) for t in tables if not t.split(".")[0].endswith("STG")}
+        gaps += [(cible, "lue_non_declaree", t, "") for t in sorted(unstaged & names - declared)]
+        gaps += [(cible, "declaree_non_lue", t, detail) for t in sorted(declared - names)]
+    gaps += [(cible, "cible_sans_operation", "", "") for cible in sorted(trac.keys() - read)]
+    return gaps
+
+
+def trac_summary(gaps: list[tuple[str, str, str, str]], trac: dict[str, set[str]]) -> str:
+    kinds = Counter(kind for _, kind, *_ in gaps)
+    lines = [f"Ecarts avec V_M_TRAC_DATA ({len(trac)} cibles declarees ; tous : trac_ecarts.csv)"]
+    for kind, label in (
+        ("lue_non_declaree", "table lue par le SQL, non declaree"),
+        ("declaree_non_lue", "table declaree, lue par aucune operation analysee"),
+        ("cible_absente_de_trac", "cible ecrite, absente de TRAC"),
+        ("cible_sans_operation", "cible declaree, ecrite par aucune operation"),
+    ):
+        lines.append(f"  {label:50} {kinds[kind]:6}")
+        lines += [
+            f"    {c}{' <- ' + t if t else ''}{f'  ({d})' if d else ''}"
+            for c, k, t, d in gaps
+            if k == kind
+        ][:10]
+    return "\n".join(lines)
+
+
+def write_trac_gaps(gaps: list[tuple[str, str, str, str]]) -> None:
+    with (OUT / "trac_ecarts.csv").open("w", newline="") as f:
+        out = csv.writer(f)
+        out.writerow(("cible", "ecart", "table", "detail"))
+        out.writerows(gaps)
 
 
 def compare_dependencies(rows: list[dict], dependencies: set[tuple[str, str]]) -> str:
@@ -345,9 +426,8 @@ def write_sample(ops: list[tuple], rows: list[dict], trac: dict[str, set[str]]) 
     for row in good:
         sql, cible = sql_of.get(row["op"], ("", None))
         target = target_of(cible) or None
-        edges = lineage(sql, columns=True, schema=state["schema"], target=target)
         declared = sorted(trac.get(base_name(cible or ""), ()))
-        aretes = sorted(edges, key=lambda e: e["target"])
+        edges = row["aretes"] + [[e, t, k] for t, k, e in row["ecrites_sans_source"]]
         lines = [
             f"# {row['op']} -> {target}",
             "",
@@ -355,7 +435,7 @@ def write_sample(ops: list[tuple], rows: list[dict], trac: dict[str, set[str]]) 
             f"Couverture : {row['exactes']}/{row['colonnes']} colonnes avec source",
             "",
             "## Aretes colonne calculees",
-            *(f"- `{e['source']}` -> `{e['target']}`" for e in aretes),
+            *(f"- `{s}` -> `{t}` ({k})" for s, t, k in sorted(edges, key=lambda e: e[1])),
             "",
             "## SQL",
             "```sql",
@@ -376,12 +456,17 @@ def main() -> None:
         raise SystemExit(f"\n{REPORT} absent : lancer d'abord vivia-lineage-build.")
     build.init(columns)
     trac = declared_sources()
-    rows = [measure(json.loads(x), trac) for x in REPORT.read_text().splitlines()]
+    rows = [measure(json.loads(x)) for x in REPORT.read_text().splitlines()]
     states = column_states(rows, columns)
     write_unfed(states)
-    summary = "\n\n".join(
-        [summarize(rows), table_summary(states), compare_dependencies(rows, view_dependencies())]
-    )
+    gaps = trac_gaps(rows, trac)
+    write_trac_gaps(gaps)
+    summary = "\n\n".join([
+        summarize(rows),
+        table_summary(states),
+        trac_summary(gaps, trac),
+        compare_dependencies(rows, view_dependencies()),
+    ])  # fmt: skip
     modes = dump_failures(rows, ops)
     sampled = write_sample(ops, rows, trac)
     summary += (

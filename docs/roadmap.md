@@ -334,7 +334,7 @@ un outil dont le seul travail est de transformer une question en tables candidat
   des SELECT seuls). La complexité réelle est dans la résolution de colonnes, que le SELECT-only
   ne simplifie pas. Gain minuscule, pari inutile. Ce qui simplifierait vraiment : s'appuyer sur
   `M_OPERATION.target_table` comme cible déclarée, ce qui supprime toute la logique de devinette
-  de cible dans `lineage_coverage.py`.
+  de cible dans `lineage/build.py`.
 - **Piloter sur un benchmark public.** >50 % d'erreurs d'annotation (VLDB 2026) ✅.
 - **Un agent générique sur tout le DWH.** C'est la configuration mesurée à 64 %.
 - **Croire que la documentation suffit.** Descriptions de catalogue seules : 40 % → 47 % 🔶.

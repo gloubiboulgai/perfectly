@@ -91,10 +91,12 @@ datamart, il faut **relier les sauts**, et c'est le rôle du graphe :
 
 ```mermaid
 flowchart LR
-  A["V_M_OPERATION_ALL<br/>+ ALL_VIEWS.TEXT"] --> B["vivia-lineage-coverage<br/>(batch)"]
+  A["V_M_OPERATION_ALL<br/>+ ALL_VIEWS.TEXT"] --> B["vivia-lineage-build<br/>(batch)"]
   D["ALL_TAB_COLUMNS"] --> B
   B --> C["artifacts/lineage/edges.csv<br/>source, cible, opération"]
-  B --> R["summary.txt<br/>qualité du lineage"]
+  B --> P["report.jsonl<br/>une ligne par opération"]
+  P --> V["vivia-lineage-coverage"]
+  V --> R["summary.txt<br/>qualité du lineage"]
   C --> T["trace_column<br/>(vers l'amont)"]
   C --> I["find_impacts<br/>(vers l'aval)"]
 ```
@@ -119,7 +121,7 @@ flowchart LR
   La partie lignes, courte, est toujours affichée ; c'est la partie valeurs qui est coupée si
   la réponse est trop longue.
 
-Le graphe est une photo : il date du dernier run complet de `vivia-lineage-coverage`, et les
+Le graphe est une photo : il date du dernier run complet de `vivia-lineage-build`, et les
 outils affichent cette date. Il faut le relancer après des évolutions ETL, idéalement toutes
 les nuits.
 
@@ -174,5 +176,6 @@ relecture par échantillon (`sample/`) mesure la justesse, et elle n'a pas été
 |---|---|
 | `src/vivia/lineage/__init__.py` | préparation du SQL, résolution des tables, lineage d'un script (`lineage()`) |
 | `src/vivia/lineage/graph.py` | lecture du graphe, résolution d'un nom de colonne, parcours, texte des outils |
-| `src/vivia/lineage_coverage.py` | batch sur toutes les opérations et vues : rapport, résumé, `edges.csv` |
+| `src/vivia/lineage/build.py` | batch sur toutes les opérations et vues : `report.jsonl`, `edges.csv` |
+| `src/vivia/lineage/coverage.py` | couverture lue dans `report.jsonl` : pré-vol, résumé, `sans_source.csv`, échecs, échantillon |
 | `src/vivia/tools/lineage/` | outils MCP `get_lineage`, `trace_column`, `find_impacts` |

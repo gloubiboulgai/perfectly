@@ -41,7 +41,7 @@
 
 ## Antisèche : comment marche le lineage colonne
 
-Détail complet : `docs/lineage.md`. Code : `src/vivia/lineage/`, `src/vivia/lineage_coverage.py`.
+Détail complet : `docs/lineage.md`. Code : `src/vivia/lineage/`.
 
 - **D'où viennent les données ?** Du SQL réellement exécuté : `V_M_OPERATION` (SQL des opérations ETL) et le texte des vues (`ALL_VIEWS`). Pas de `V_M_TRAC_DATA` : elle déclare des tables, pas des colonnes, et elle est saisie à la main.
 - **Avec quoi ?** sqlglot, un parseur SQL open source, en dialecte Oracle. Aucun LLM : le calcul est déterministe, le même SQL donne toujours le même graphe.
@@ -51,7 +51,7 @@ Détail complet : `docs/lineage.md`. Code : `src/vivia/lineage/`, `src/vivia/lin
   - `(+)` et les préfixes `C0$`/`CX$` sont retirés ;
   - les `SELECT *` sont développés avec `ALL_TAB_COLUMNS`, et un `INSERT` sans liste de colonnes est rangé par position.
 - **Et les tables sans schéma ?** Résolues par convention : d'abord le schéma `*TRG`, puis la vue INT (`V_<table>`, `$C`, `$V`, `$CV`), sinon le premier schéma trouvé. C'est la principale source d'erreur possible.
-- **Comment on passe d'une requête à une chaîne complète ?** Un batch (`vivia-lineage-coverage`) analyse toutes les opérations et toutes les vues. Il écrit une arête par lien `SCHEMA.TABLE.COLONNE → SCHEMA.TABLE.COLONNE`, avec la chaîne, le flux, l'opération et la nature du lien : valeur, filtre ou niveau table (`artifacts/lineage/edges.csv`). Les vues relient les tables entre elles, donc une chaîne SDA → SDE → INT → DMD se suit sans trou.
+- **Comment on passe d'une requête à une chaîne complète ?** Un batch (`vivia-lineage-build`) analyse toutes les opérations et toutes les vues. Il écrit une arête par lien `SCHEMA.TABLE.COLONNE → SCHEMA.TABLE.COLONNE`, avec la chaîne, le flux, l'opération et la nature du lien : valeur, filtre ou niveau table (`artifacts/lineage/edges.csv`). Les vues relient les tables entre elles, donc une chaîne SDA → SDE → INT → DMD se suit sans trou.
 - **Comment on l'interroge ?** Outils `trace_column` (vers l'amont) et `find_impacts` (vers l'aval), niveau par niveau. Les boucles des chargements incrémentaux (T lit T) ne sont suivies qu'une fois. Chaque lien nomme son opération, et `get_operation` montre le SQL.
 - **Quels chiffres ?** Au 24/11 : environ 90 % des colonnes écrites ont au moins une source ; environ 18 % des opérations sont du PL/SQL, ignoré.
 - **C'est juste ?** Pas encore vérifié. 90 % mesure la couverture, pas la justesse. Prochaine étape : relire un échantillon d'opérations avec un data engineer.

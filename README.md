@@ -223,7 +223,7 @@ les vrais noms de colonnes de la prod (`chain_name`, `flow_name`, `operation` po
 `target_table`, `validity_end_date`...) et seulement les versions en cours de validite. Si une
 colonne manque, l'erreur liste les colonnes reelles. Chaque outil porte son SQL dans son fichier ;
 seule la source `V_M_OPERATION_ALL` est partagee (`framework.operations()`, aussi lue par
-`lineage_coverage.py`). La retro-doc porte son propre SQL (`retrodoc/sql.py`).
+`lineage/build.py`). La retro-doc porte son propre SQL (`retrodoc/sql.py`).
 `get_operation(flow, operation_nr, chain)` (SQL d'un flux ou d'une operation, 200 000
 caracteres au plus), `search_operations(text)` (nom de flux, description et SQL, avec les lignes
 trouvees), `list_operations(chain, flow)` (numero, description, table cible, taille du SQL ;
@@ -299,7 +299,7 @@ et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
   `find_impacts(column)` descend vers tout ce qu'elle alimente, a travers toutes les operations et
   les vues. Chaque saut nomme son operation (`get_operation` en montre le SQL). Ils lisent
   `artifacts/lineage/edges.csv` (code partage : `vivia/lineage/graph.py`), ecrit par un run
-  complet de `vivia-lineage-coverage` et monte en lecture seule dans le conteneur `mcp` ; un
+  complet de `vivia-lineage-build` et monte en lecture seule dans le conteneur `mcp` ; un
   nouveau fichier est relu sans redemarrage. Sans ce fichier, les deux outils disent de le
   produire.
 - **Markdown** : `--md` ecrit un bloc ` ```mermaid ` (flowchart gauche-droite, une boite par table en
@@ -328,12 +328,22 @@ uv run vivia-retrodoc run -j 2            # documente la selection (ou : run SDE
 - Corrections humaines : `overrides/SCHEMA.TABLE.json`, fusionne par-dessus le resultat.
 - Le LLM n'est rappele que si le SQL, le schema, les sources ou le glossaire changent.
 
-### Couverture du lignage colonne
+### Graphe colonne et couverture du lignage
 
-`uv run vivia-lineage-coverage` (lecture seule) analyse **toutes** les operations de
-`V_M_OPERATION` et **toutes les vues** des schemas zone + type (`ALL_VIEWS.TEXT`, lu comme
-`CREATE VIEW <vue> AS ...`) avec le dictionnaire `ALL_TAB_COLUMNS` (qui developpe les `*` et nomme les
-colonnes d'un `INSERT` sans liste), puis resume : operations analysees, en erreur, en timeout ou
+Deux commandes, en lecture seule :
+
+```sh
+uv run vivia-lineage-build -j 8      # analyse tout, ecrit report.jsonl et edges.csv (le long)
+uv run vivia-lineage-coverage        # lit report.jsonl : resume, sans_source.csv, failures/...
+```
+
+`vivia-lineage-build` (`lineage/build.py`) analyse **toutes** les operations de
+`V_M_OPERATION_ALL` et **toutes les vues** des schemas zone + type (`ALL_VIEWS.TEXT`, lu comme
+`CREATE VIEW <vue> AS ...`) avec le dictionnaire `ALL_TAB_COLUMNS` (qui developpe les `*` et nomme
+les colonnes d'un `INSERT` sans liste). Une ligne JSON par operation (statut, aretes) dans
+`artifacts/lineage/report.jsonl`.
+
+`vivia-lineage-coverage` (`lineage/coverage.py`) mesure ce rapport et le resume : operations analysees, en erreur, en timeout ou
 non analysables (PL/SQL, `INSERT ALL`, `WITH FUNCTION`) ; part des colonnes cibles avec une
 source, derriere un `*` non developpe, ou sans source (constante, `COUNT(*)` ou echec), d'abord
 par operation (une table ecrite par n operations compte n fois, et une colonne qu'une autre
@@ -343,12 +353,11 @@ les plus lues que rien n'ecrit : sources primaires ou chaines coupees, et part d
 des vues, les seuls qu'`ALL_DEPENDENCIES` puisse voir) ; tables lues absentes du
 dictionnaire ; sources lues absentes de `V_M_TRAC_DATA` ; tables lues par chaque vue selon le
 lignage et selon `ALL_DEPENDENCIES` (synonymes resolus) : celles du dictionnaire seul sont
-ratees par le parseur. Un run complet (sans cible ni `-n`)
+ratees par le parseur. Un run complet de `vivia-lineage-build` (sans cible ni `-n`)
 ecrit le graphe colonne `artifacts/lineage/edges.csv` (`source,target,chain,flow,operation_nr`,
 noms qualifies `SCHEMA.TABLE.COLONNE` par le dictionnaire) lu par `trace_column` et
 `find_impacts`.
-Une ligne JSON par operation dans `artifacts/lineage_coverage/report.jsonl`, ecrite au fil de
-l'eau : `--resume` reprend apres un arret : il saute les operations reussies et refait celles en erreur
+Le rapport est ecrit au fil de l'eau : `vivia-lineage-build --resume` reprend apres un arret : il saute les operations reussies et refait celles en erreur
 (utile apres une correction du parseur) ou ecrites avant le graphe. Une operation
 sans table cible est analysee si c'est un `INSERT`/`MERGE`, sinon marquee `sans_cible`. Les blocs
 PL/SQL (`BEGIN`/`DECLARE`, meme precedes d'un commentaire ou d'un label `<<x>>`) sont marques
@@ -361,10 +370,10 @@ cherchee dans les memes vues du `*INT` de sa zone (`SDEINT`). Une colonne que sq
 pas suivre (`Could not find X` : branches d'un `UNION` qui ne la nomment pas pareil) reste sans
 source, sans faire echouer les autres colonnes de l'operation.
 
-Options : tables cibles en arguments, `-n` (nombre d'operations), `-j` (processus), `--resume`.
-Chaque operation est limitee a 60 s (Unix). Sorties dans `artifacts/lineage_coverage/` :
-`preflight.txt` (forme des cibles, types d'instruction, formes non reconnues, ecrit avant
-l'analyse), `report.jsonl` (dont `colonnes_sans_source` par operation), `sans_source.csv`
+Options de `vivia-lineage-build` : tables cibles en arguments, `-n` (nombre d'operations), `-j`
+(processus), `--resume`. Chaque operation est limitee a 60 s (Unix). Sorties de
+`vivia-lineage-coverage` dans `artifacts/lineage_coverage/` : `preflight.txt` (forme des cibles,
+types d'instruction, formes non reconnues, ecrit avant de lire le rapport), `sans_source.csv`
 (`table,colonne` : colonnes qu'aucune operation ni vue n'alimente), `summary.txt` (un extrait du SQL par erreur frequente, colonnes
 techniques `DL_` a part), `failures/` (un `.sql` par mode d'echec) et `sample/` (10 operations a
 relire, aretes calculees face aux sources de `V_M_TRAC_DATA`).

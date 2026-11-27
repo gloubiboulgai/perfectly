@@ -317,7 +317,7 @@ def test_every_template_form_resolves_to_a_table_name() -> None:
 
 
 def test_unsupported_forms_fail_loudly_and_are_reported() -> None:
-    from vivia.lineage_coverage import odd_templates
+    from vivia.lineage.build import odd_templates
 
     for form in TEMPLATE_FORMS_REJECTED:
         sql = f"SELECT a.id FROM {form} a"

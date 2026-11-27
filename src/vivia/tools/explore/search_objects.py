@@ -4,8 +4,8 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from vivia.oracle import client
-from vivia.oracle.identifiers import base_name
-from vivia.oracle.queries import DATA_OBJECTS
+from vivia.oracle.framework import base_name
+from vivia.oracle.identifiers import DATA_OBJECTS
 from vivia.tools import tool
 
 LIMIT = 300

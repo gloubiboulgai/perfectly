@@ -1,10 +1,11 @@
-"""Vues du framework ETL (operations, dependances declarees, flux) : une vue par sujet dans
-SQMINT, tous schemas confondus, colonnes verifiees."""
+"""Conventions du framework ETL : schemas, noms de tables et de vues, gabarits `#NOM#` du SQL,
+et ses vues (operations, dependances declarees, flux), une par sujet dans SQMINT."""
 
 import re
 from functools import cache
 
-from vivia.lineage import strip_noise
+from sqlglot.dialects.oracle import Oracle
+
 from vivia.oracle import client
 
 VIEW_COLUMNS = "SELECT column_name FROM all_tab_columns WHERE owner = :owner AND table_name = :name"
@@ -12,6 +13,26 @@ VIEW_COLUMNS = "SELECT column_name FROM all_tab_columns WHERE owner = :owner AND
 # Zones de donnees : un schema de donnees est une zone suivie d'un type (STG, TRG, INT).
 ZONES = ("SDA", "SDE", "DMD", "SIN", "SIG")
 DATA_SCHEMAS = f"^({'|'.join(ZONES)})(STG|TRG|INT)$"  # pour REGEXP_LIKE(owner, ...)
+
+# Dans un *INT, la vue d'interface V_X et ses variantes V_X$C, $V, $CV exposent la table X.
+VIEW_VARIANTS = ("$C", "$V", "$CV")
+VIEW_AFFIXES = r"^V_|\$(C|V|CV)$"  # regex Python et Oracle (REGEXP_REPLACE)
+_WORK_PREFIX = r"^C[0X]\$"  # C0$X, CX$X : tables de travail de X
+
+# `$` est un caractere d'identifiant Oracle valide : il apparait dans des noms reels (T$, P_X$1).
+_TPL = re.compile(r"#([\w$]+)#")
+_TPL_TABLE = re.compile(r"#([\w$]+(?:\.[\w$]+)+)#")  # #SCHEMA.TABLE# : une table templatifiee
+MASKED = re.compile(r"TPL#([\w$]+)#")  # un gabarit masque par `mask_templates`
+# Chaines et commentaires (laisses tels quels), marqueur de jointure externe `(+)`, precision
+# d'un type intervalle (`INTERVAL DAY(9) TO SECOND(9)`, que sqlglot refuse), prefixe `C0$`/`CX$`
+# d'une table de travail du framework (`C0$F_T` est la table `F_T` du dictionnaire).
+_NOISE = re.compile(
+    r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/|\(\s*\+\s*\)|\b(YEAR|DAY|SECOND)\s*\(\s*\d+\s*\)"
+    r"|(?<![\w$])C[0X]\$(?=\w)",
+    re.S | re.I,
+)
+# `GLOB` est un operateur SQLite pour sqlglot ; en Oracle c'est un nom comme un autre (alias).
+Oracle.Tokenizer.KEYWORDS.pop("GLOB", None)
 
 OPERATIONS = "SQMINT.V_M_OPERATION_ALL"
 TRAC_DATA = "SQMINT.V_M_TRAC_DATA_ALL"
@@ -47,11 +68,27 @@ def select(view: str, columns: str) -> str:
     return f"SELECT {columns} FROM {view}"
 
 
-def trac_name(table: str) -> str:
-    """Nom d'une table tel que l'ecrit le framework (V_M_TRAC_DATA, TARGET_TABLE) : sans schema,
-    ni prefixe `C0$`/`CX$` ou `V_` de vue, ni suffixe `$...`."""
-    bare = strip_noise(table.rsplit(".", 1)[-1].upper())
-    return re.sub(r"\$.*", "", bare.removeprefix("V_"))
+def base_name(name: str) -> str:
+    """Nom commun d'une table, de ses vues d'interface et de ses tables de travail, tel que
+    l'ecrit le framework (V_M_TRAC_DATA, TARGET_TABLE) : SDEINT.V_P_TIERS$C, C0$P_TIERS ->
+    P_TIERS. `V_` n'est retire que sans schema ou dans un *INT : SDATRG.V_X est la table V_X."""
+    schema, _, bare = name.strip().upper().rpartition(".")
+    if schema and not schema.endswith("INT"):
+        return re.sub(_WORK_PREFIX, "", bare)
+    return re.sub(f"{_WORK_PREFIX}|{VIEW_AFFIXES}", "", bare)
+
+
+def mask_templates(sql: str) -> str:
+    """Remplace `#NOM#` par `TPL#NOM#`, un identifiant Oracle valide, pour que sqlglot le
+    traite comme un nom plutot que de bloquer sur `#` en premiere position. Un nom de table
+    templatifie `#SCHEMA.TABLE#` devient simplement `SCHEMA.TABLE`."""
+    return _TPL.sub(r"TPL#\1#", _TPL_TABLE.sub(r"\1", sql))
+
+
+def strip_noise(sql: str) -> str:
+    """Retire les `(+)` de jointure externe, la precision des types intervalle et les prefixes
+    `C0$`/`CX$` : ils ne changent pas quelle colonne alimente laquelle, et genent sqlglot."""
+    return _NOISE.sub(lambda m: m[0] if m[0][0] in "'-/" else m[1] or "", sql)
 
 
 def operations() -> str:

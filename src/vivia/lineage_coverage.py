@@ -31,13 +31,11 @@ from vivia.lineage import (
     VALUE,
     default_table,
     lineage,
-    mask_templates,
     prepare,
-    strip_noise,
 )
 from vivia.lineage.graph import GRAPH, VIEW, Edge
 from vivia.oracle import client, framework
-from vivia.oracle.framework import trac_name
+from vivia.oracle.framework import base_name, mask_templates, strip_noise
 
 OUT = Path("artifacts/lineage_coverage")
 ALL = 10_000_000
@@ -294,8 +292,8 @@ def _analyze(op: tuple) -> dict:
     unknown = sorted(
         t for t in tables if t.rsplit(".", 1)[-1] not in _state["owners"] and t.upper() not in NOISE
     )
-    declared = _state["trac"].get(trac_name(cible), set()) if cible else set()
-    used = {trac_name(t) for t in tables if not t.split(".")[0].endswith("STG")}
+    declared = _state["trac"].get(base_name(cible), set()) if cible else set()
+    used = {base_name(t) for t in tables if not t.split(".")[0].endswith("STG")}
     aretes = {
         (qualify_node(e["source"]), qualify_node(e["target"]), e["kind"]): None for e in edges
     }
@@ -539,7 +537,7 @@ def write_sample(ops: list[tuple], rows: list[dict], trac: dict[str, set[str]]) 
         sql, cible = sql_of.get(row["op"], ("", None))
         target = target_of(cible) or None
         edges = lineage(sql, columns=True, schema=_state["schema"], target=target)
-        declared = sorted(trac.get(trac_name(cible or ""), ()))
+        declared = sorted(trac.get(base_name(cible or ""), ()))
         aretes = sorted(edges, key=lambda e: e["target"])
         lines = [
             f"# {row['op']} -> {target}",

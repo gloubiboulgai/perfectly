@@ -208,7 +208,7 @@ lit `ORACLE_DSN`, `ORACLE_USER` et `ORACLE_PASSWORD` dans `vivia.settings`.
 Aucun outil n'a besoin de plus que `SELECT` : pas d'`EXPLAIN PLAN`, pas de DDL/DML, pas
 d'AWR/ASH/Diagnostics Pack. `run_select` valide le SQL libre par `sqlglot` (dialecte `oracle`,
 une seule instruction `SELECT`/`WITH`) avant toute execution, templates `#NOM#` masques puis
-restaures (`lineage.mask_templates`, partage avec le lineage SQL).
+restaures (`framework.mask_templates`, partage avec le lineage SQL).
 
 Le glossaire (`src/vivia/oracle/glossary.json`) est un dict plat
 `{"CLE": {"terme", "type", "role"}}` : `type` dit ce que la cle nomme (`schema`, `table`,

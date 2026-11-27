@@ -238,7 +238,7 @@ class BindNamesTests(unittest.TestCase):
 
     def test_no_query_binds_a_reserved_word(self) -> None:
         from vivia import tools
-        from vivia.oracle import queries as oracle_queries
+        from vivia.oracle import identifiers
         from vivia.retrodoc import sql as retrodoc_sql
 
         tool_modules = [
@@ -246,7 +246,7 @@ class BindNamesTests(unittest.TestCase):
             for m in pkgutil.walk_packages(tools.__path__, "vivia.tools.")
         ]
         found = set()
-        for module in (*tool_modules, oracle_queries, retrodoc_sql):
+        for module in (*tool_modules, identifiers, retrodoc_sql):
             for name, text in vars(module).items():
                 if isinstance(text, str) and name.isupper():
                     found |= {(name, b) for b in re.findall(r"(?<![:\w]):([A-Za-z_]\w*)", text)}

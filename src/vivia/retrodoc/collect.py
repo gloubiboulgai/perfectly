@@ -4,7 +4,7 @@ import re
 from collections import Counter
 
 from vivia.oracle.client import fetch
-from vivia.oracle.framework import select, trac_name
+from vivia.oracle.framework import base_name, select
 from vivia.oracle.profile import profile_of_the_day
 from vivia.retrodoc import sql
 
@@ -20,7 +20,7 @@ def framework() -> dict:
     _, flows = fetch(select(*sql.FLOWS), max_rows=ALL)
     return {
         "tables": dict(reversed(tables)),  # en cas de doublon, le premier schema (tri par owner)
-        "trac": [(ch, trac_name(cible), trac_name(src)) for ch, cible, src in trac],
+        "trac": [(ch, base_name(cible), base_name(src)) for ch, cible, src in trac],
         "frequence": {(ch, fl): freq for ch, fl, freq in flows},
     }
 
@@ -40,7 +40,7 @@ def facts(table: str, fw: dict, glossary: dict[str, str]) -> dict:
     _, comment = fetch(sql.TABLE_COMMENT, {"owner": owner, "name": name})
     _, ops = fetch(sql.OPERATIONS.format(source=select(*sql.OPS)), {"t": name}, max_rows=ALL)
     sample, profiled = profile(table, cols)
-    producers = sorted({(ch, fl) for ch, fl, _, cible, _ in ops if trac_name(cible) == name})
+    producers = sorted({(ch, fl) for ch, fl, _, cible, _ in ops if base_name(cible) == name})
     read = {src for _, cible, src in fw["trac"] if cible == name}
     sources = sorted(fw["tables"][src] for src in read if src in fw["tables"])
     words = set(re.findall(r"[A-Z0-9]+", " ".join([table, *cols, *(op[4] or "" for op in ops)])))

@@ -4,11 +4,27 @@ import re
 from typing import NamedTuple
 
 from vivia.oracle.client import fetch
-from vivia.oracle.queries import RESOLVE
+from vivia.oracle.framework import DATA_SCHEMAS, VIEW_AFFIXES, base_name
+
+# Tables et vues des schemas de donnees avec leur nom commun (`base`, comme `base_name`).
+DATA_OBJECTS = f"""
+    SELECT owner, object_name, CASE WHEN owner LIKE '%INT'
+        THEN REGEXP_REPLACE(object_name, '{VIEW_AFFIXES}') ELSE object_name END AS base
+    FROM all_objects
+    WHERE object_type IN ('TABLE', 'VIEW') AND REGEXP_LIKE(owner, '{DATA_SCHEMAS}')
+"""
+
+# L'objet demande (tout schema), et ceux de meme nom commun pour l'erreur s'il est introuvable
+# (`:name` aussi : une table V_X hors *INT a pour nom commun V_X).
+RESOLVE = f"""
+    SELECT owner, object_name FROM ({DATA_OBJECTS}) WHERE base IN (:base, :name)
+    UNION
+    SELECT owner, object_name FROM all_objects
+    WHERE object_name = :name AND object_type IN ('TABLE', 'VIEW')
+"""
 
 _QUALIFIED = re.compile(r"^([A-Za-z0-9_$#]+)\.([A-Za-z0-9_$#]+)$")
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_$#]*$")
-_VIEW_AFFIXES = re.compile(r"^V_|\$(C|V|CV)$")
 
 
 class ObjectName(NamedTuple):
@@ -24,11 +40,6 @@ def parse(name: str) -> tuple[str | None, str]:
     normalized = name.strip().upper()
     match = _QUALIFIED.match(normalized)
     return (match[1], match[2]) if match else (None, normalized)
-
-
-def base_name(name: str) -> str:
-    """Nom commun d'une table et de ses vues d'interface : SDEINT.V_P_TIERS$C -> P_TIERS."""
-    return _VIEW_AFFIXES.sub("", name.strip().upper().rpartition(".")[2])
 
 
 def resolve(name: str) -> ObjectName:

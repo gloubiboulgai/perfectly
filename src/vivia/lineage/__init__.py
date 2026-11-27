@@ -6,7 +6,6 @@ dans un identifiant, pas en premiere position) avant le parsing, puis restitues 
 
 import argparse
 import contextlib
-import re
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -14,13 +13,14 @@ from typing import cast
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.dialects.oracle import Oracle
 from sqlglot.errors import SqlglotError
 from sqlglot.lineage import Node, to_node
 from sqlglot.lineage import lineage as _column_lineage
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, traverse_scope
 from sqlglot.schema import MappingSchema, Schema, ensure_schema
+
+from vivia.oracle.framework import MASKED, VIEW_VARIANTS, mask_templates, strip_noise
 
 # Nature d'une arete colonne. `valeur` : la valeur de la cible est calculee a partir de la
 # source. `filtre` : la source decide des lignes de la table cible (WHERE, ON, GROUP BY...),
@@ -29,28 +29,7 @@ from sqlglot.schema import MappingSchema, Schema, ensure_schema
 VALUE, FILTER, TABLE = "valeur", "filtre", "table"
 _FILTER_CLAUSES = exp.Where | exp.Having | exp.Qualify | exp.Group
 
-# `$` est un caractere d'identifiant Oracle valide : il apparait dans des noms reels (T$, P_X$1).
-_TPL = re.compile(r"#([\w$]+)#")
-_TPL_TABLE = re.compile(r"#([\w$]+(?:\.[\w$]+)+)#")  # #SCHEMA.TABLE# : une table templatifiee
-_MASK = re.compile(r"TPL#([\w$]+)#")
 _WRITES = exp.Insert | exp.Merge | exp.Update | exp.Create
-# Chaines et commentaires (laisses tels quels), marqueur de jointure externe `(+)`, precision
-# d'un type intervalle (`INTERVAL DAY(9) TO SECOND(9)`, que sqlglot refuse), prefixe `C0$`/`CX$`
-# d'une table de travail du framework (`C0$F_T` est la table `F_T` du dictionnaire).
-_NOISE = re.compile(
-    r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/|\(\s*\+\s*\)|\b(YEAR|DAY|SECOND)\s*\(\s*\d+\s*\)"
-    r"|(?<![\w$])C[0X]\$(?=\w)",
-    re.S | re.I,
-)
-# `GLOB` est un operateur SQLite pour sqlglot ; en Oracle c'est un nom comme un autre (alias).
-Oracle.Tokenizer.KEYWORDS.pop("GLOB", None)
-
-
-def mask_templates(sql: str) -> str:
-    """Remplace `#NOM#` par `TPL#NOM#`, un identifiant Oracle valide, pour que sqlglot le
-    traite comme un nom plutot que de bloquer sur `#` en premiere position. Un nom de table
-    templatifie `#SCHEMA.TABLE#` devient simplement `SCHEMA.TABLE`."""
-    return _TPL.sub(r"TPL#\1#", _TPL_TABLE.sub(r"\1", sql))
 
 
 def resolve_known_templates(sql: str, schema: Schema) -> str:
@@ -66,7 +45,7 @@ def resolve_known_templates(sql: str, schema: Schema) -> str:
         key = name.upper()
         return key in mapping or any(key in tables for tables in mapping.values())
 
-    return _MASK.sub(lambda m: m[1] if known(m[1]) else m[0], sql)
+    return MASKED.sub(lambda m: m[1] if known(m[1]) else m[0], sql)
 
 
 def default_table(
@@ -87,7 +66,7 @@ def default_table(
     if db and name in mapping.get(db, ()):
         return None
     found = [] if db else [(o, name) for o in mapping if o.endswith("TRG") and name in mapping[o]]
-    views = [f"V_{name}{suffix}" for suffix in ("", "$C", "$V", "$CV")] if source else []
+    views = [f"V_{name}{suffix}" for suffix in ("", *VIEW_VARIANTS)] if source else []
     zone = [o for o in mapping if o.endswith("INT") and o.startswith(db[:3])]
     found += [(o, v) for v in views for o in zone if v in mapping[o]]
     found += [] if db else [(o, name) for o in mapping if name in mapping[o]]
@@ -99,14 +78,8 @@ def prepare(sql: str, schema: Schema) -> str:
     return resolve_known_templates(mask_templates(strip_noise(sql)), schema)
 
 
-def strip_noise(sql: str) -> str:
-    """Retire les `(+)` de jointure externe, la precision des types intervalle et les prefixes
-    `C0$`/`CX$` : ils ne changent pas quelle colonne alimente laquelle, et genent sqlglot."""
-    return _NOISE.sub(lambda m: m[0] if m[0][0] in "'-/" else m[1] or "", sql)
-
-
 def _unmask(name: str) -> str:
-    return _MASK.sub(r"#\1#", name).upper()
+    return MASKED.sub(r"#\1#", name).upper()
 
 
 def _name(table: exp.Table) -> str:
@@ -182,7 +155,7 @@ def lineage(
         if query is None:
             continue
         for c in list(query.find_all(exp.Column)):  # `SELECT #pndate#` : une valeur
-            if not c.table and _MASK.fullmatch(c.name):
+            if not c.table and MASKED.fullmatch(c.name):
                 c.replace(exp.Literal.string(_unmask(c.name)))
         query = qualify(
             query,

@@ -15,17 +15,15 @@ from vivia.tools.explore.search_operations import search_operations
 class SearchReportTests(unittest.TestCase):
     def test_objects_are_grouped_by_schema_and_view_variants_on_one_line(self) -> None:
         rows = [
-            ("DMDTRG", "D_TIERS", "Dimension tiers"),
-            ("DMDTRG", "D_TIERS", "ID_TIERS : identifiant"),
-            ("SDEINT", "V_P_TIERS$C", None),
-            ("SDEINT", "V_P_TIERS", None),
-            ("SDEINT", "V_P_TIERS$CV", None),
-            ("SDEINT", "V_X$V", None),
+            ("DMDTRG", "D_TIERS"),
+            ("SDEINT", "V_P_TIERS$C"),
+            ("SDEINT", "V_P_TIERS"),
+            ("SDEINT", "V_P_TIERS$CV"),
+            ("SDEINT", "V_X$V"),
         ]
         self.assertEqual(
             _report("tiers", None, rows),
-            "## DMDTRG\nD_TIERS — Dimension tiers ; ID_TIERS : identifiant\n\n"
-            "## SDEINT\nV_P_TIERS, $C, $CV\nV_X$V",
+            "## DMDTRG\nD_TIERS\n\n## SDEINT\nV_P_TIERS, $C, $CV\nV_X$V",
         )
 
 

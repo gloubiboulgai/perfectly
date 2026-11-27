@@ -54,8 +54,8 @@ def search_objects(
         ),
     ],
     zone: Annotated[
-        Literal["SDA", "SDE", "DMD"] | None,
-        Field(description="Schema prefix filter: SDA, SDE or DMD. Omitted: every zone."),
+        Literal["SDA", "SDE", "DMD", "SIN", "SIG"] | None,
+        Field(description="Schema prefix filter: SDA, SDE, DMD, SIN or SIG. Omitted: every zone."),
     ] = None,
 ) -> str:
     """Search tables and views by name or comment (25 results at most).

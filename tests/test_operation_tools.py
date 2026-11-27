@@ -37,9 +37,9 @@ class OperationToolsTests(unittest.TestCase):
             params = params or {}
             self.calls.append((sql, params))
             if sql == framework.VIEW_OWNERS:
-                return [], [("SDEINT",), ("DMDINT",)]
+                return [], [("SQMINT",), ("SDEINT",)]
             if sql == framework.VIEW_COLUMNS:
-                return [], [(o, c) for o in ("SDEINT", "DMDINT") for c in REAL_COLUMNS]
+                return [], [(o, c) for o in ("SQMINT", "SDEINT") for c in REAL_COLUMNS]
             if "target_name = :target" in sql:
                 return [], TRAC.get(params["target"], [])
             last = 3 if "REGEXP_COUNT" in sql else SQL
@@ -64,7 +64,7 @@ class OperationToolsTests(unittest.TestCase):
         get_operation("P_TIERS")
         sql = self.calls[-1][0]
         self.assertIn("WHERE validity_end_date > SYSDATE AND flow_name = :flow", sql)
-        self.assertIn("operation, validity_end_date FROM SDEINT.V_M_OPERATION", sql)
+        self.assertIn("operation, validity_end_date FROM SQMINT.V_M_OPERATION_ALL)", sql)
 
     def test_search_in_sql_shows_numbered_matching_lines(self) -> None:
         result = search_operations("nvl(")
@@ -104,11 +104,11 @@ class OperationToolsTests(unittest.TestCase):
             get_dependencies("RACINE"), "Aucune source declaree dans V_M_TRAC_DATA pour RACINE."
         )
 
-    def test_framework_views_are_read_from_the_discovered_schemas(self) -> None:
+    def test_dependencies_are_read_from_the_view_of_all_schemas_only(self) -> None:
         get_dependencies("F_OPE")
         sql = self.calls[-1][0]
-        self.assertIn("FROM SDEINT.V_M_TRAC_DATA UNION ALL SELECT", sql)
-        self.assertIn("FROM DMDINT.V_M_TRAC_DATA", sql)
+        self.assertIn("FROM SQMINT.V_M_TRAC_DATA_ALL)", sql)
+        self.assertNotIn("UNION ALL", sql)  # SDEINT expose aussi la vue : ignore
 
 
 class OperationSizeTests(unittest.TestCase):
@@ -279,14 +279,26 @@ class FrameworkColumnsTests(unittest.TestCase):
 
 
 class FrameworkSchemasTests(unittest.TestCase):
+    def test_a_qualified_view_is_read_from_its_schema_only(self) -> None:
+        rows = [("SDEINT",), ("SQMINT",)]
+        framework.schemas.cache_clear()
+        self.addCleanup(framework.schemas.cache_clear)
+        with mock.patch.object(client, "fetch", lambda sql, params=None: ([], rows)):
+            self.assertEqual(framework.schemas("SQMINT.V_M_OPERATION_ALL"), ("SQMINT",))
+        framework.schemas.cache_clear()
+        none = lambda sql, params=None: ([], [("SDEINT",)])  # noqa: E731
+        with mock.patch.object(client, "fetch", none), self.assertRaises(LookupError) as ctx:
+            framework.schemas("SQMINT.V_M_OPERATION_ALL")
+        self.assertIn("V_M_OPERATION_ALL introuvable dans SQMINT", str(ctx.exception))
+
     def test_only_sdeint_and_dmdint_are_read(self) -> None:
         rows = [("AUTREINT",), ("DMDINT",), ("SDAINT",), ("SDEINT",)]
         framework.schemas.cache_clear()
         self.addCleanup(framework.schemas.cache_clear)
         with mock.patch.object(client, "fetch", lambda sql, params=None: ([], rows)):
-            self.assertEqual(framework.schemas("V_M_OPERATION"), ("DMDINT", "SDEINT"))
+            self.assertEqual(framework.schemas("V_M_FLOWDATA"), ("DMDINT", "SDEINT"))
         framework.schemas.cache_clear()
         only_sda = lambda sql, params=None: ([], [("SDAINT",)])  # noqa: E731
         with mock.patch.object(client, "fetch", only_sda), self.assertRaises(LookupError) as ctx:
-            framework.schemas("V_M_OPERATION")
+            framework.schemas("V_M_FLOWDATA")
         self.assertIn("SDEINT, DMDINT", str(ctx.exception))

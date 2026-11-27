@@ -12,6 +12,7 @@ CREATE USER SDEINT IDENTIFIED BY Welcome_1 QUOTA UNLIMITED ON USERS;
 CREATE USER DMDSTG IDENTIFIED BY Welcome_1 QUOTA UNLIMITED ON USERS;
 CREATE USER DMDTRG IDENTIFIED BY Welcome_1 QUOTA UNLIMITED ON USERS;
 CREATE USER DMDINT IDENTIFIED BY Welcome_1 QUOTA UNLIMITED ON USERS;
+CREATE USER SQMINT IDENTIFIED BY Welcome_1;
 CREATE USER AGENT  IDENTIFIED BY Welcome_1;
 
 BEGIN
@@ -21,6 +22,7 @@ BEGIN
   END LOOP;
 END;
 /
+GRANT CREATE SESSION, CREATE VIEW TO SQMINT;
 GRANT CREATE SESSION TO AGENT;
 
 -- =========================================================================
@@ -408,7 +410,19 @@ CREATE VIEW DMDINT.V_M_LOG AS SELECT * FROM DMDTRG.OPERATION_LOG_HEADER;
 CREATE VIEW DMDINT.V_M_FLOWDATA AS SELECT * FROM DMDTRG.M_FLOW_DATA;
 
 -- =========================================================================
--- AGENT : SELECT sur toutes les tables/vues des 9 schemas, rien d'autre
+-- SQMINT : toutes les operations et toutes les dependances, tous schemas confondus
+-- =========================================================================
+GRANT SELECT ON SDETRG.M_OPERATION TO SQMINT WITH GRANT OPTION;
+GRANT SELECT ON DMDTRG.M_OPERATION TO SQMINT WITH GRANT OPTION;
+GRANT SELECT ON SDETRG.M_TRAC_DATA TO SQMINT WITH GRANT OPTION;
+GRANT SELECT ON DMDTRG.M_TRAC_DATA TO SQMINT WITH GRANT OPTION;
+CREATE VIEW SQMINT.V_M_OPERATION_ALL AS
+  SELECT * FROM SDETRG.M_OPERATION UNION ALL SELECT * FROM DMDTRG.M_OPERATION;
+CREATE VIEW SQMINT.V_M_TRAC_DATA_ALL AS
+  SELECT * FROM SDETRG.M_TRAC_DATA UNION ALL SELECT * FROM DMDTRG.M_TRAC_DATA;
+
+-- =========================================================================
+-- AGENT : SELECT sur toutes les tables/vues des 9 schemas et de SQMINT, rien d'autre
 -- =========================================================================
 BEGIN
   FOR r IN (
@@ -416,7 +430,8 @@ BEGIN
     WHERE owner IN ('SDASTG','SDATRG','SDAINT','SDESTG','SDETRG','SDEINT','DMDSTG','DMDTRG','DMDINT')
     UNION ALL
     SELECT owner, view_name FROM all_views
-    WHERE owner IN ('SDASTG','SDATRG','SDAINT','SDESTG','SDETRG','SDEINT','DMDSTG','DMDTRG','DMDINT')
+    WHERE owner IN ('SDASTG','SDATRG','SDAINT','SDESTG','SDETRG','SDEINT','DMDSTG','DMDTRG','DMDINT',
+                    'SQMINT')
   ) LOOP
     EXECUTE IMMEDIATE 'GRANT SELECT ON '||r.owner||'.'||r.obj||' TO AGENT';
   END LOOP;

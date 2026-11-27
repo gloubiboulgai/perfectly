@@ -73,7 +73,7 @@ l'analyse, le SQL du framework est préparé :
   autres expressions prennent la colonne de leur position si aucun alias ne l'a prise. Après un
   `*` non développé (table inconnue), la position ne dit plus rien : seuls les alias comptent.
 - **`*` non développé** : la table lue n'est pas dans le dictionnaire (schéma hors
-  `SDA/SDE/DMD × STG/TRG/INT`, droits du compte, gabarit non résolu, db link, table créée puis
+  `SDA/SDE/DMD/SIN/SIG × STG/TRG/INT`, droits du compte, gabarit non résolu, db link, table créée puis
   supprimée par le flux). Si une colonne est nommée plus loin (`c.K` sur une CTE
   `SELECT * FROM T`), le lien va vers `T.K`. Sinon, repli au niveau table : `T.*` → `CIBLE.*`.
 - **Tables sans schéma**, ou derrière un `#SCH#` inconnu, dans cet ordre :
@@ -91,7 +91,7 @@ datamart, il faut **relier les sauts**, et c'est le rôle du graphe :
 
 ```mermaid
 flowchart LR
-  A["V_M_OPERATION<br/>+ ALL_VIEWS.TEXT"] --> B["vivia-lineage-coverage<br/>(batch)"]
+  A["V_M_OPERATION_ALL<br/>+ ALL_VIEWS.TEXT"] --> B["vivia-lineage-coverage<br/>(batch)"]
   D["ALL_TAB_COLUMNS"] --> B
   B --> C["artifacts/lineage/edges.csv<br/>source, cible, opération"]
   B --> R["summary.txt<br/>qualité du lineage"]

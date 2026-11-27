@@ -54,13 +54,13 @@ OPERATIONS = (
 # Dictionnaire des schemas zone + type, colonnes dans l'ordre de la table (COLUMN_ID).
 DICTIONARY_COLUMNS = (
     "SELECT owner, table_name, column_name, data_type FROM all_tab_columns "
-    "WHERE REGEXP_LIKE(owner, '^(SDA|SDE|DMD)(STG|TRG|INT)$') "
+    f"WHERE REGEXP_LIKE(owner, '{framework.DATA_SCHEMAS}') "
     "ORDER BY owner, table_name, column_id"
 )
 # Vues : leur texte est lu comme une operation `CREATE VIEW <vue> AS <texte>` (TEXT est un LONG).
 VIEWS = (
     "SELECT owner, view_name, text FROM all_views "
-    "WHERE REGEXP_LIKE(owner, '^(SDA|SDE|DMD)(STG|TRG|INT)$') AND {where}"
+    f"WHERE REGEXP_LIKE(owner, '{framework.DATA_SCHEMAS}') AND {{where}}"
 )
 # Tables lues par les vues selon Oracle (niveau table), synonymes resolus vers leur table.
 VIEW_DEPENDENCIES = (
@@ -68,7 +68,7 @@ VIEW_DEPENDENCIES = (
     "NVL(s.table_owner, d.referenced_owner) || '.' || NVL(s.table_name, d.referenced_name) "
     "FROM all_dependencies d LEFT JOIN all_synonyms s ON d.referenced_type = 'SYNONYM' "
     "AND s.owner = d.referenced_owner AND s.synonym_name = d.referenced_name "
-    "WHERE d.type = 'VIEW' AND REGEXP_LIKE(d.owner, '^(SDA|SDE|DMD)(STG|TRG|INT)$') "
+    f"WHERE d.type = 'VIEW' AND REGEXP_LIKE(d.owner, '{framework.DATA_SCHEMAS}') "
     "AND d.referenced_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW', 'SYNONYM')"
 )
 # Toutes les sources declarees, par cible.

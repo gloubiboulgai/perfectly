@@ -52,4 +52,4 @@ def zone_type(schema: str) -> str:
     entries = {k: e for k, e in ENTRIES.items() if e["type"] == "schema"}
     if zone in entries and kind in entries:
         return f"{zone} ({entries[zone]['terme']}) / {kind} ({entries[kind]['terme']})"
-    return "zone/type non reconnus (hors convention SDA/SDE/DMD x STG/TRG/INT)"
+    return "zone/type non reconnus (hors convention SDA/SDE/DMD/SIN/SIG x STG/TRG/INT)"

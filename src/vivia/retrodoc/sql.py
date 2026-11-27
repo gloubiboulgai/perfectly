@@ -2,8 +2,10 @@
 decouverts par `vivia.oracle.framework.union`.
 """
 
+from vivia.oracle import framework
+
 # Qui lit quoi : une ligne par (chaine, table cible, table source), versions en cours seulement.
-TRAC = ("V_M_TRAC_DATA", "chain_name, target_name, source_name, validity_end_date")
+TRAC = (framework.TRAC_DATA, "chain_name, target_name, source_name, validity_end_date")
 TRAC_CURRENT = (
     "SELECT chain_name, target_name, source_name FROM ({source}) WHERE validity_end_date > SYSDATE"
 )
@@ -12,7 +14,7 @@ TRAC_CURRENT = (
 FLOWS = ("V_M_FLOWDATA", "chain_name, flow_name, load_frequency")
 
 OPS = (
-    "V_M_OPERATION",
+    framework.OPERATIONS,
     "chain_name, flow_name, operation_nr, target_table, operation, validity_end_date",
 )
 
@@ -25,10 +27,10 @@ OPERATIONS = """
     ORDER BY chain_name, flow_name, operation_nr
 """
 
-# Le framework nomme les tables sans schema : nom -> SCHEMA.TABLE (zones SDA, SDE, DMD).
+# Le framework nomme les tables sans schema : nom -> SCHEMA.TABLE (schemas TRG des zones).
 TABLES = (
     "SELECT table_name, owner || '.' || table_name FROM all_tables "
-    "WHERE REGEXP_LIKE(owner, '^(SDA|SDE|DMD)TRG$') ORDER BY owner"
+    f"WHERE REGEXP_LIKE(owner, '^({'|'.join(framework.ZONES)})TRG$') ORDER BY owner"
 )
 
 PK = """

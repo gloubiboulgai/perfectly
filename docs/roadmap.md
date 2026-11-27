@@ -77,9 +77,12 @@ exposé en lecture brute et n'est **pas exploité comme source de génération**
 Sans harnais d'évaluation, aucun chantier suivant n'est mesurable et on ne saura pas lesquels
 ont marché. C'est la seule phase qui n'a pas d'alternative.
 
-### 0.1 Faire tourner `vivia-lineage-coverage` sur la prod
+### 0.1 Faire tourner `vivia-lineage-build` puis `vivia-lineage-coverage` sur la prod
 **Fait le 24/11** : ~90 % des colonnes cibles ont une source. Le graphe colonne qui en sort
 (operations et vues) alimente `trace_column` et `find_impacts`. Relecture de precision non faite.
+Depuis le 27/11 : `colonnes.csv` donne pour chaque colonne sa chaine (complete ou coupee, et ou),
+les suppositions de resolution avec leurs candidats, et `trac_ecarts.csv` les ecarts avec TRAC ;
+a relancer sur la prod.
 Le script existe et n'a jamais tourné. Il répond à « le lineage colonne est-il assez fiable ? »,
 dont dépendent les chantiers 2, 6 et toute explication de provenance. Il dit aussi si le corpus
 est 100 % SELECT — question ouverte qui conditionne une simplification du parseur.

@@ -1,5 +1,5 @@
 """Graphe colonne -> colonne de toutes les operations ELT et des vues, ecrit par
-`vivia-lineage-coverage`. Parcouru vers l'amont par `trace_column`, vers l'aval par
+`vivia-lineage-build`. Parcouru vers l'amont par `trace_column`, vers l'aval par
 `find_impacts`.
 
 Un noeud `SCHEMA.TABLE.*` designe toute la table : cible d'un filtre (la colonne source choisit
@@ -64,7 +64,7 @@ def load() -> Graph:
     """Le graphe, relu s'il change."""
     if not GRAPH.exists():
         raise ValueError(
-            "Graphe de lineage absent : lancer `vivia-lineage-coverage` (run complet)."
+            "Graphe de lineage absent : lancer `vivia-lineage-build` (run complet)."
         )
     return _read(GRAPH, GRAPH.stat().st_mtime)
 

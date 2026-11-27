@@ -77,13 +77,19 @@ l'analyse, le SQL du framework est préparé :
   `SDA/SDE/DMD/SIN/SIG × STG/TRG/INT`, droits du compte, gabarit non résolu, db link, table créée puis
   supprimée par le flux). Si une colonne est nommée plus loin (`c.K` sur une CTE
   `SELECT * FROM T`), le lien va vers `T.K`. Sinon, repli au niveau table : `T.*` → `CIBLE.*`.
-- **Tables sans schéma**, ou derrière un `#SCH#` inconnu, dans cet ordre :
+- **Tables sans schéma**, ou derrière un `#SCH#` inconnu : comme Oracle, dans le schéma où
+  s'exécute le SQL. Pour une vue, c'est son schéma. Pour une opération, c'est le `*INT` de la
+  zone de sa cible : une opération de `DMDINT.V_M_OPERATION` s'exécute dans DMDINT. La cible
+  est `TARGET_SCHEMA.TARGET_TABLE` quand `TARGET_SCHEMA` est un vrai schéma, pas un gabarit, et
+  la table écrite qui porte son nom est elle. Si la table n'est pas dans le schéma
+  d'exécution, elle est **supposée**, la zone de l'opération d'abord, dans cet ordre :
   1. un `*TRG` qui porte la table ;
   2. pour une table lue, la vue `V_<table>`, puis `V_<table>$C`, `$V`, `$CV` d'un `*INT` ;
-  3. sinon, le premier schéma qui porte la table.
+  3. sinon, tout schéma qui porte la table.
 
-  Une table lue introuvable mais qualifiée (`SDETRG.T`) est cherchée dans les mêmes vues de
-  l'INT de sa zone (`SDEINT`).
+  Une table lue introuvable mais qualifiée (`SDETRG.T`, invisible du compte) est supposée
+  être une des mêmes vues de l'INT de sa zone (`SDEINT`). Chaque supposition garde la table
+  retenue et ses candidats, jusque dans `colonnes.csv`.
 
 ## 4. Du lineage d'une requête au graphe
 
@@ -145,8 +151,9 @@ les nuits.
 | écarts avec `V_M_TRAC_DATA` (`trac_ecarts.csv`) | par cible, toutes ses opérations ensemble : table lue non déclarée (déclaration incomplète ou erreur du parseur), déclarée non lue (déclaration périmée, ou lue par une opération non analysée), cible absente de TRAC, cible déclarée sans opération |
 
 Attention : « avec source » mesure la **couverture**, pas la **justesse**. Une source peut être
-trouvée et fausse, par exemple une table ambiguë résolue vers le mauvais schéma. Seule une
-relecture par échantillon (`sample/`) mesure la justesse, et elle n'a pas été faite.
+trouvée et fausse, par exemple une table ambiguë résolue vers le mauvais schéma : ces cas
+sont marqués `suppose = oui` dans `colonnes.csv`, avec leurs candidats. Pour le reste, seule
+une relecture par échantillon (`sample/`) mesure la justesse, et elle n'a pas été faite.
 
 ## 6. Limites
 
@@ -156,10 +163,10 @@ relecture par échantillon (`sample/`) mesure la justesse, et elle n'a pas été
 | Filtres au niveau table | un lien `filtre` touche toute la table cible, sans dire quelle condition. Un filtre dans une sous-requête scalaire du `SELECT` compte aussi pour toute la table (sur-approximation) | `get_operation` pour lire la condition |
 | `*` non développé | lien de niveau table : on ne sait pas quelles colonnes | ajouter la table au dictionnaire (schéma, droits) |
 | Nature de la transformation | le graphe dit « vient de », pas « copie », « somme » ou « règle » | `get_operation` sur le saut |
-| Table présente dans plusieurs schémas | résolue par convention (TRG, puis vue INT, puis premier trouvé) et peut tomber à côté | qualifier la table dans le SQL |
+| Table nommée sans schéma, absente du schéma d'exécution | supposée parmi des candidats (zone de l'opération d'abord), peut tomber à côté ; marquée `suppose` avec ses candidats | qualifier la table dans le SQL ; synonymes Oracle (`ALL_SYNONYMS`) à ajouter si les suppositions sont nombreuses |
 | Gabarit de requête (`#WHERE_CLAUSE#`) | non analysable | aucun |
 | SQL dynamique, procédures, chargements hors framework | invisibles | aucun |
-| Colonne que sqlglot ne sait pas suivre (`UNION` aux branches nommées différemment) | cette colonne reste sans source, les autres sont gardées | aucun |
+| Colonne que sqlglot ne sait pas suivre (`UNION` aux branches nommées différemment, `COUNT(*)`) | cette colonne est `non_resolue`, les autres sont gardées | aucun |
 
 ## 7. À quoi ça sert
 

@@ -62,7 +62,7 @@ class GraphTests(unittest.TestCase):
 
     def test_missing_graph_says_how_to_build_it(self) -> None:
         self.use(None)
-        self.assertIn("vivia-lineage-coverage", trace_column("SDETRG.T.A"))
+        self.assertIn("vivia-lineage-build", trace_column("SDETRG.T.A"))
 
     def test_values_and_rows_touched_are_reported_apart(self) -> None:
         self.use([

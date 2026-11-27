@@ -2,6 +2,8 @@
   "SDA": {"terme": "sources applicatives : copie fidele du systeme source", "type": "schema", "role": "prefix"},
   "SDE": {"terme": "sources enrichies : donnees nettoyees/historisees", "type": "schema", "role": "prefix"},
   "DMD": {"terme": "data marts : modele de consommation BI", "type": "schema", "role": "prefix"},
+  "SIN": {"terme": "zone des rapop", "type": "schema", "role": "prefix"},
+  "SIG": {"terme": "interfaces", "type": "schema", "role": "prefix"},
   "STG": {"terme": "staging : zone de transit technique, ecrasee a chaque run", "type": "schema", "role": "suffix"},
   "TRG": {"terme": "target : table cible stable de la zone", "type": "schema", "role": "suffix"},
   "INT": {"terme": "interface : vue exposee a la zone suivante", "type": "schema", "role": "suffix"},

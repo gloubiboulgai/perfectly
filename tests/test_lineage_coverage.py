@@ -119,11 +119,9 @@ class MainTests(unittest.TestCase):
             cov.main()
         self.assertEqual((out / "colonnes.csv").read_text().splitlines(), [
             "table,colonne,etat,detail,chaine,rupture,suppose,candidats",
-            # V_P_TIERS, vue non analysee ici : rien ne l'ecrit, hors STG/SDA -> chaine coupee.
-            "SDETRG.T,A,source,,coupee,\"SDEINT.V_P_TIERS.ID_TIERS (lue, jamais ecrite : "
-            "ecrivain hors corpus)\",seul_candidat,SDETRG.T (seul candidat)",
-            "SDETRG.T,B,source,,coupee,\"SDEINT.V_P_TIERS.NOM (lue, jamais ecrite : "
-            "ecrivain hors corpus)\",seul_candidat,SDETRG.T (seul candidat)",
+            # lue en SDEINT : la chaine y arrive, complete
+            "SDETRG.T,A,source,,complete,,seul_candidat,SDETRG.T (seul candidat)",
+            "SDETRG.T,B,source,,complete,,seul_candidat,SDETRG.T (seul candidat)",
             "SDETRG.T,C,non_ecrite,,coupee,SDETRG.T.C (non_ecrite),non,",
             "SDETRG.T_DL,ID,constante,1,complete,,seul_candidat,SDETRG.T_DL (seul candidat)",
             "SDETRG.T_DL,DL_DATE,constante,SYSDATE,complete,,seul_candidat,"
@@ -138,10 +136,10 @@ class MainTests(unittest.TestCase):
         self.assertIn("chacune comptee une fois : 5 (2 tables)", summary)
         self.assertIn("2 x SDETRG.T_DL : ID, DL_DATE", summary)
         self.assertIn("T <- P_FLUX", summary)
-        self.assertIn("  SDE           5        40%", summary)
+        self.assertIn("  SDE           5        80%", summary)
         self.assertIn("premier run", summary)
         self.assertEqual(
-            json.loads((out / "metrics.json").read_text())["chaines_completes_pct"], 40
+            json.loads((out / "metrics.json").read_text())["chaines_completes_pct"], 80
         )
         self.assertTrue((out / "preflight.txt").exists())
 
@@ -219,39 +217,44 @@ def edge_row(op: str, *aretes: list[str], suppositions: dict | None = None) -> d
 
 
 class ChainTests(unittest.TestCase):
-    def test_a_chain_is_complete_down_to_a_primary_source_and_carries_its_guesses(self) -> None:
+    def test_a_chain_is_complete_once_it_reaches_sde_or_sda_and_carries_its_guesses(self) -> None:
         rows = [
-            edge_row("VUE.V", ["SDESTG.SRC.X", "SDEINT.V.X", "valeur"]),
-            edge_row("C.F.1", ["SDEINT.V.X", "DMDTRG.F.A", "valeur"],
-                     ["SDETRG.ORPHELINE.Y", "DMDTRG.F.B", "valeur"],
-                     suppositions={"SDEINT.V": ["SDEINT.V", "DMDINT.V"]}),
+            edge_row("VUE.V", ["DMDSTG.SRC.X", "DMDINT.V.X", "valeur"]),
+            edge_row("C.F.1", ["DMDINT.V.X", "DMDTRG.F.A", "valeur"],
+                     ["DMDINT.ORPHELINE.Y", "DMDTRG.F.B", "valeur"],
+                     ["SDETRG.P.Z", "DMDTRG.F.C", "valeur"],
+                     suppositions={"DMDINT.V": ["DMDINT.V", "SDEINT.V"]}),
+            edge_row("C.G.1", ["SDESTG.S.Z", "SDETRG.P.Z", "valeur"]),
         ]  # fmt: skip
         states = {
-            "SDEINT.V": {"X": ("source", "")},
-            "DMDTRG.F": {"A": ("source", ""), "B": ("source", "")},
+            "DMDINT.V": {"X": ("source", "")},
+            "DMDTRG.F": {"A": ("source", ""), "B": ("source", ""), "C": ("source", "")},
+            "SDETRG.P": {"Z": ("echec", "C.G.2 (erreur)")},
         }
         chain = cov.chains(rows, states)
-        guess = frozenset({("SDEINT.V", ("SDEINT.V", "DMDINT.V"))})
-        self.assertEqual(chain["SDEINT.V.X"], ("", frozenset()))  # SDESTG : source primaire
+        guess = frozenset({("DMDINT.V", ("DMDINT.V", "SDEINT.V"))})
+        self.assertEqual(chain["DMDINT.V.X"], ("", frozenset()))  # DMDSTG : source primaire
         self.assertEqual(chain["DMDTRG.F.A"], ("", guess))
-        rupture = "SDETRG.ORPHELINE.Y (lue, jamais ecrite : ecrivain hors corpus)"
+        rupture = "DMDINT.ORPHELINE.Y (lue, jamais ecrite : ecrivain hors corpus)"
         self.assertEqual(chain["DMDTRG.F.B"], (rupture, frozenset()))
+        self.assertEqual(chain["DMDTRG.F.C"], ("", frozenset()))  # arrivee en SDETRG : complete
+        self.assertEqual(chain["SDETRG.P.Z"][0], "SDETRG.P.Z (echec : C.G.2 (erreur))")
         self.assertEqual((cov.doubt(guess), cov.describe(guess)),
-                         ("oui", "SDEINT.V parmi SDEINT.V, DMDINT.V"))  # fmt: skip
+                         ("oui", "DMDINT.V parmi DMDINT.V, SDEINT.V"))  # fmt: skip
 
     def test_the_first_break_upstream_is_reported_and_a_cycle_ends(self) -> None:
         rows = [
-            edge_row("C.F.1", ["SDETRG.A.X", "SDETRG.B.X", "valeur"]),
-            edge_row("C.F.2", ["SDETRG.B.X", "SDETRG.A.X", "valeur"],
-                     ["SDETRG.C.X", "SDETRG.A.X", "valeur"]),
+            edge_row("C.F.1", ["DMDTRG.A.X", "DMDTRG.B.X", "valeur"]),
+            edge_row("C.F.2", ["DMDTRG.B.X", "DMDTRG.A.X", "valeur"],
+                     ["DMDTRG.C.X", "DMDTRG.A.X", "valeur"]),
         ]  # fmt: skip
         states = {
-            "SDETRG.A": {"X": ("source", "")},
-            "SDETRG.B": {"X": ("source", "")},
-            "SDETRG.C": {"X": ("echec", "C.F.9 (erreur)")},
+            "DMDTRG.A": {"X": ("source", "")},
+            "DMDTRG.B": {"X": ("source", "")},
+            "DMDTRG.C": {"X": ("echec", "C.F.9 (erreur)")},
         }
         chain = cov.chains(rows, states)
-        self.assertEqual(chain["SDETRG.B.X"][0], "SDETRG.C.X (echec : C.F.9 (erreur))")
+        self.assertEqual(chain["DMDTRG.B.X"][0], "DMDTRG.C.X (echec : C.F.9 (erreur))")
 
     def test_metrics_are_compared_to_the_previous_run(self) -> None:
         folder = tempfile.TemporaryDirectory()

@@ -392,8 +392,9 @@ une fois. `etat` : `source`, ou la premiere raison sans source qui s'applique : 
 (detail : la table du `*` hors dictionnaire), `constante` (l'expression), `non_resolue`
 (l'expression et l'operation), `echec` (les operations de la table non analysees et leur statut),
 `non_ecrite` (aucune operation analysee ne l'ecrit : DEFAULT ou NULL). `chaine` : `complete` si,
-en remontant les liens de valeur, chaque branche finit sur une constante ou une source primaire
-(table que rien n'ecrit, en STG ou en zone SDA), sinon `coupee` et `rupture` dit ou et pourquoi.
+en remontant les liens de valeur, chaque branche arrive en SDE ou SDA (couche TRG ou INT), ou
+finit avant sur une constante ou une source primaire (table que rien n'ecrit, en STG), sinon
+`coupee` et `rupture` dit ou et pourquoi.
 `suppose` : `non`, `seul_candidat` (un nom absent du schema d'execution, porte par une seule
 table) ou `oui` (une table choisie parmi plusieurs) sur toute la chaine ; `candidats` les liste),
 `trac_ecarts.csv` (`cible,ecart,table,detail` : `lue_non_declaree`,

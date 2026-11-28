@@ -280,9 +280,11 @@ def table_summary(states: dict[str, dict[str, tuple[str, str]]]) -> str:
     return "\n".join(lines)
 
 
-# Une table que rien n'ecrit est une source primaire si elle est chargee de l'exterieur : en
-# STG, ou en zone SDA (copie des applications sources). Ailleurs, son ecrivain est hors corpus.
-SOURCE_SCHEMAS = re.compile(r"^SDA|STG$")
+# Une chaine s'arrete, complete, en arrivant en SDE ou SDA, couche TRG ou INT : c'est la qu'on
+# veut la voir remonter. Avant, une table que rien n'ecrit est une source primaire si elle est
+# en STG, chargee de l'exterieur ; ailleurs, son ecrivain est hors corpus.
+END_SCHEMAS = re.compile(r"^SD[AE](TRG|INT)$")
+SOURCE_SCHEMAS = re.compile(r"STG$")
 
 type Guess = tuple[str, tuple[str, ...]]  # table supposee, candidats (la retenue en premier)
 type Chain = tuple[str, frozenset[Guess]]  # rupture ("" : complete), suppositions de la chaine
@@ -297,9 +299,9 @@ def _guesses(row: dict, *nodes: str) -> frozenset[Guess]:
 
 def chains(rows: list[dict], states: dict[str, dict[str, tuple[str, str]]]) -> dict[str, Chain]:
     """{`T.COL`: (rupture, suppositions)} de chaque colonne des tables ecrites, en remontant les
-    liens de valeur jusqu'au bout. Complete (rupture vide) si chaque branche finit sur une
-    constante ou une source primaire (`SOURCE_SCHEMAS`) ; sinon, la premiere colonne qui casse
-    la chaine et pourquoi."""
+    liens de valeur. Complete (rupture vide) si chaque branche arrive en `END_SCHEMAS` ou finit
+    sur une constante ou une source primaire (`SOURCE_SCHEMAS`) ; sinon, la premiere colonne qui
+    casse la chaine et pourquoi."""
     up: dict[str, list[tuple[str, frozenset[Guess]]]] = {}  # noeud -> (source, "" : constante)
     written = set(states)
     for r in rows:
@@ -313,9 +315,11 @@ def chains(rows: list[dict], states: dict[str, dict[str, tuple[str, str]]]) -> d
     memo: dict[str, Chain] = {}
     active: set[str] = set()  # noeuds en cours : un cycle s'y arrete
 
-    def walk(node: str) -> tuple[str, frozenset[Guess], bool]:
+    def walk(node: str, start: bool = False) -> tuple[str, frozenset[Guess], bool]:
         """(rupture, suppositions, vu un noeud en cours) : un resultat pris dans un cycle n'est
         pas memorise, il serait incomplet."""
+        if not start and END_SCHEMAS.search(node.split(".")[0]):
+            return "", frozenset(), False
         if node in memo:
             return *memo[node], False
         if node in active:
@@ -341,7 +345,9 @@ def chains(rows: list[dict], states: dict[str, dict[str, tuple[str, str]]]) -> d
             memo[node] = (rupture, found)
         return rupture, found, cyclic
 
-    return {f"{t}.{c}": walk(f"{t}.{c}")[:2] for t, cols in states.items() for c in cols}
+    return {
+        f"{t}.{c}": walk(f"{t}.{c}", start=True)[:2] for t, cols in states.items() for c in cols
+    }
 
 
 def doubt(guesses: frozenset[Guess]) -> str:
@@ -379,8 +385,8 @@ def chain_summary(chain: dict[str, Chain]) -> str:
     zones: dict[str, list[Chain]] = {}
     for node, value in chain.items():
         zones.setdefault(node.split(".")[0][:3], []).append(value)
-    lines = ["Chaines completes, jusqu'aux sources STG/SDA ou a une constante (toutes : "
-             "colonnes.csv) :", f"  {'zone':6}{'colonnes':>9}{'completes':>11}"
+    lines = ["Chaines completes, jusqu'en SDE/SDA (TRG ou INT), a une source STG ou a une "
+             "constante (toutes : colonnes.csv) :", f"  {'zone':6}{'colonnes':>9}{'completes':>11}"
              f"{'+ sans supposition':>20}{'+ aucune a plusieurs candidats':>32}"]  # fmt: skip
     for zone, values in sorted(zones.items(), key=lambda z: (z[0] != "DMD", z[0])):
         n = len(values)

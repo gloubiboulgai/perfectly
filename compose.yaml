@@ -56,7 +56,7 @@ services:
       ORACLE_DSN: ${ORACLE_DSN_DOCKER:-${ORACLE_DSN:?set it in .env}}
       ORACLE_USER: ${ORACLE_USER:?set it in .env}
       ORACLE_PASSWORD: ${ORACLE_PASSWORD:?set it in .env}
-    # Graphe colonne ecrit par `vivia-lineage-coverage` ; relu par trace_column/find_impacts.
+    # Graphe colonne ecrit par `vivia-lineage-build` ; relu par trace_column/find_impacts.
     volumes: ["./artifacts/lineage:/app/artifacts/lineage:ro"]
     restart: unless-stopped
     extra_hosts: ["host.docker.internal:host-gateway"]

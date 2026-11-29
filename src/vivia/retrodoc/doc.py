@@ -13,8 +13,6 @@ class Colonne(BaseModel):
     regle_calcul: str | None = Field(
         description="Regle metier qui paraphrase le SQL producteur ; null si copie directe."
     )
-    origine: list[str] = Field(description="Colonnes sources, au format SCHEMA.TABLE.COLONNE.")
-    preuve: str | None = Field(description="Flux et CTE ou se lit la regle, en quelques mots.")
     confiance: Literal["haute", "moyenne", "basse"]
 
 
@@ -22,9 +20,6 @@ class Redaction(BaseModel):
     description: str = Field(description="Ce que contient la table et a quoi elle sert.")
     grain: str = Field(description="Ce que represente une ligne : 'une ligne = ...'.")
     colonnes: list[Colonne]
-    acronymes_non_resolus: list[str] = Field(
-        description="Acronymes rencontres, absents du glossaire et des commentaires."
-    )
 
 
 def build(facts: dict, draft: dict, override: dict) -> dict:
@@ -41,9 +36,9 @@ def build(facts: dict, draft: dict, override: dict) -> dict:
         "pk": facts["pk"],
         "flux_producteurs": facts["producteurs"],
         "flux_consommateurs": facts["consommateurs"],
-        "sources": list(facts["sources"]),
+        "sources": facts["sources"],
         "colonnes": colonnes,
-        "acronymes_non_resolus": draft["redaction"]["acronymes_non_resolus"],
+        "termes_non_resolus": facts["termes_non_resolus"],
         "meta": draft["meta"] | {"echantillon": facts["echantillon"]},
     }
     return deep_merge(doc, override)

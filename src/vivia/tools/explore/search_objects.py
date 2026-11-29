@@ -1,9 +1,9 @@
-import re
 from typing import Annotated, Literal
 
 from pydantic import Field
 
 from vivia.oracle import client
+from vivia.oracle.format import truncate
 from vivia.oracle.framework import base_name
 from vivia.oracle.identifiers import DATA_OBJECTS
 from vivia.tools import tool
@@ -18,38 +18,53 @@ SEARCH = f"""
     ORDER BY base, owner, object_name
 """
 
-_VARIANT = re.compile(r"\$(C|V|CV)$")
-
 # --- format ---
 
 
-def _names(names: set[str]) -> str:
-    """V_X, V_X$C, V_X$CV -> « V_X, $C, $CV »."""
-    first, *others = sorted(names, key=lambda n: (len(n), n))
-    root = _VARIANT.sub("", first)
-    return ", ".join(
-        [first, *(n.removeprefix(root) if _VARIANT.sub("", n) == root else n for n in others)]
-    )
+def _views(owner: str, names: list[str]) -> str:
+    """Vues d'une table, le schema ecrit une fois : `DMDINT.V_D_TIERS, V_D_TIERS$C`.
+
+    Chaque nom reste entier : `$C` seul ne dirait pas si la vue sans suffixe existe.
+    """
+    first, *others = sorted(names, key=lambda n: (len(n), n))  # la vue nue porte le schema
+    return ", ".join([f"{owner}.{first}", *others])
 
 
 def _report(text: str, zone: str | None, rows: list[tuple]) -> str:
+    """Une ligne par table : l'objet qui porte les donnees, puis les vues qui l'exposent.
+
+    Les objets d'un `*INT` sont les vues d'interface de la table de meme nom commun (`base`) ;
+    quand aucune table n'a ete trouvee, elles sont seules sur leur ligne.
+    """
+    where = f" en zone {zone}" if zone else ""
     if not rows:
-        return f"Aucun resultat pour « {text} »" + (f" en zone {zone}" if zone else "")
-    found: dict[str, dict[str, dict[str, set[str]]]] = {}  # {zone: {nom commun: {schema: {noms}}}}
+        return f"Aucun resultat pour « {text} »{where}. Essayer un fragment plus court."
+    # Une table logique est (zone, nom commun) : le meme nom dans deux zones fait deux lignes.
+    # Les vues d'une ligne sont donc toutes dans le seul `*INT` de sa zone.
+    tables: dict[tuple[str, str], list[str]] = {}  # -> objets porteurs (le `*STG`, le `*TRG`)
+    views: dict[tuple[str, str], list[str]] = {}  # -> noms des vues du `*INT`
     for owner, name, base in rows:
-        found.setdefault(owner[:3], {}).setdefault(base, {}).setdefault(owner, set()).add(name)
+        key = (owner[:3], base)
+        if owner.endswith("INT"):
+            views.setdefault(key, []).append(name)
+        else:
+            tables.setdefault(key, []).append(f"{owner}.{name}")
     lines = []
-    for prefix in sorted(found):
-        lines += ["", f"## {prefix}"]
-        for base, owners in found[prefix].items():
-            places = [
-                owner if owners[owner] == {base} else f"{owner} {_names(owners[owner])}"
-                for owner in sorted(owners, key=lambda o: (o.endswith("INT"), o))  # tables d'abord
-            ]
-            lines.append(f"{base} : {' ; '.join(places)}")
+    for key in sorted(tables.keys() | views.keys()):
+        exposed = _views(f"{key[0]}INT", views[key]) if key in views else ""
+        porteurs = ", ".join(sorted(tables.get(key, [])))
+        lines.append(
+            f"- {porteurs} — vues : {exposed}"
+            if porteurs and exposed
+            else f"- {porteurs or exposed}"
+        )
+    head = (
+        f"{len(lines)} table{'s' if len(lines) > 1 else ''} pour « {text} »{where} "
+        "(dans une liste de vues, le schema est ecrit une fois) :"
+    )
     if len(rows) >= LIMIT:
         lines.append(f"\n… limite a {LIMIT} resultats, preciser `zone` ou le texte.")
-    return "\n".join(lines).strip()
+    return truncate("\n".join([head, "", *lines]))
 
 
 # --- tool ---
@@ -69,10 +84,11 @@ def search_objects(
         Field(description="Schema prefix filter: SDA, SDE, DMD, SIN or SIG. Omitted: every zone."),
     ] = None,
 ) -> str:
-    """Search tables and interface views by name (300 results at most), grouped by zone.
+    """Search tables and interface views by name (300 results at most), one line per table.
 
-    A table X and its views V_X, V_X$C, $V, $CV (in *INT) share one line, found by any of these
-    names. `zone` keeps the schemas of one zone (e.g. "DMD" -> DMDSTG, DMDTRG, DMDINT).
+    A table X and the views V_X, V_X$C, $V, $CV of a *INT schema that expose it share one line,
+    found by any of these names. `zone` keeps the schemas of one zone (e.g. "DMD" -> DMDSTG,
+    DMDTRG, DMDINT).
 
     Example: search_objects("flux", zone="SDE")
     """

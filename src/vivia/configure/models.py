@@ -1,9 +1,13 @@
-"""Entrees de modele : tools, skills, params, modeles desactives."""
+"""Entrees de modele : tools, skills, prompt systeme, params, modeles desactives."""
 
+from pathlib import Path
 from urllib.parse import quote
 
 from vivia.configure.client import OpenWebUI, deep_merge
 from vivia.configure.skills import PUBLIC_READ
+
+# Clefs de `[[models]]` qui pilotent `sync_models` au lieu d'etre postees telles quelles.
+LOCAL_KEYS = ("public", "system_prompt")
 
 
 def upsert_model(api: OpenWebUI, model: dict, default: dict | None = None) -> None:
@@ -12,6 +16,17 @@ def upsert_model(api: OpenWebUI, model: dict, default: dict | None = None) -> No
     current = api.get(f"/api/v1/models/model?id={query}")
     path = f"/api/v1/models/model/update?id={query}" if current else "/api/v1/models/create"
     api.try_call("POST", path, deep_merge(current or default or {}, model))
+
+
+def system_prompt(model: dict) -> dict:
+    """Le prompt systeme vit dans un Markdown a part, pas dans le TOML : il se relit et se diffe.
+
+    Rendu comme `params.system`, fusionne dans les `params` declares (`function_calling`).
+    """
+    path = model.get("system_prompt")
+    if not path:
+        return {}
+    return {"params": {"system": Path(path).read_text().strip()}}
 
 
 def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False) -> None:
@@ -33,11 +48,13 @@ def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False)
         print(f"  ! base_model_id {base} absent d'Open WebUI ; modeles disponibles : {available}")
     for model in models:
         grants = {"access_grants": PUBLIC_READ} if model.get("public") else {}
-        upsert_model(api, {k: v for k, v in model.items() if k != "public"} | grants)
+        entry = {k: v for k, v in model.items() if k not in LOCAL_KEYS} | grants
+        upsert_model(api, deep_merge(entry, system_prompt(model)))
         meta = model.get("meta") or {}
         tools = ", ".join(meta.get("toolIds") or []) or "aucun"
         skills = ", ".join(meta.get("skillIds") or []) or "aucun"
-        print(f"  model {model['id']} (tools: {tools} ; skills: {skills})")
+        prompt = model.get("system_prompt") or "aucun"
+        print(f"  model {model['id']} (tools: {tools} ; skills: {skills} ; prompt: {prompt})")
     if not only_declared:
         return
     declared = {m["id"] for m in models} | bases

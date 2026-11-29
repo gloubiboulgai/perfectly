@@ -167,3 +167,28 @@ class DerivedModelTests(unittest.TestCase):
         self.assertEqual(body["base_model_id"], "gw.m")
         self.assertEqual(body["access_grants"], skills.PUBLIC_READ)
         self.assertNotIn("public", body)
+
+
+class SystemPromptTests(unittest.TestCase):
+    def test_le_markdown_declare_devient_params_system(self) -> None:
+        model = {"id": "vivia-dwh", "name": "Vivia DWH", "params": {"function_calling": "native"},
+                 "system_prompt": "src/openwebui/prompts/vivia-dwh.md"}  # fmt: skip
+        api = FakeOpenWebUI([], {})
+        configure.sync_models(cast(OpenWebUI, api), [model])
+        body = api.posts[0][1]
+        expected = Path(model["system_prompt"]).read_text().strip()
+        self.assertEqual(body["params"], {"function_calling": "native", "system": expected})
+        self.assertNotIn("system_prompt", body)  # chemin local, pas un champ de l'API
+
+    def test_sans_prompt_declare_les_params_sont_intacts(self) -> None:
+        api = FakeOpenWebUI([], {})
+        model = {"id": "m", "name": "m", "params": {"function_calling": "native"}}
+        configure.sync_models(cast(OpenWebUI, api), [model])
+        self.assertEqual(api.posts[0][1]["params"], {"function_calling": "native"})
+
+    def test_chaque_modele_declare_pointe_un_fichier_existant(self) -> None:
+        cfg = tomllib.loads(Path("vivia.toml").read_text())
+        paths = [m["system_prompt"] for m in cfg["models"] if m.get("system_prompt")]
+        self.assertTrue(paths)
+        for path in paths:
+            self.assertTrue(Path(path).is_file(), path)

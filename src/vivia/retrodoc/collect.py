@@ -1,10 +1,10 @@
 """Faits deterministes : tout ce que le code sait d'une table sans LLM."""
 
-import re
 from collections import Counter
 
 from vivia.oracle.client import fetch
 from vivia.oracle.framework import base_name, select
+from vivia.oracle.glossary import lookup
 from vivia.oracle.profile import profile_of_the_day
 from vivia.retrodoc import sql
 
@@ -32,7 +32,7 @@ def strategic(fw: dict, n: int) -> dict[str, int]:
     return dict(counts.most_common(n))
 
 
-def facts(table: str, fw: dict, glossary: dict[str, str]) -> dict:
+def facts(table: str, fw: dict) -> dict:
     """Dictionnaire, profil, exemples, flux, SQL producteur et glossaire utile d'une table."""
     owner, name = table.split(".")
     cols = columns(table)
@@ -42,8 +42,7 @@ def facts(table: str, fw: dict, glossary: dict[str, str]) -> dict:
     sample, profiled = profile(table, cols)
     producers = sorted({(ch, fl) for ch, fl, _, cible, _ in ops if base_name(cible) == name})
     read = {src for _, cible, src in fw["trac"] if cible == name}
-    sources = sorted(fw["tables"][src] for src in read if src in fw["tables"])
-    words = set(re.findall(r"[A-Z0-9]+", " ".join([table, *cols, *(op[4] or "" for op in ops)])))
+    known, unknown = lookup([table, *cols])
     return {
         "table": table,
         "commentaire": comment[0][0] if comment else None,
@@ -56,12 +55,13 @@ def facts(table: str, fw: dict, glossary: dict[str, str]) -> dict:
             for ch, fl in producers
         ],
         "consommateurs": sorted({f"{ch}.{cible}" for ch, cible, src in fw["trac"] if src == name}),
-        "sources": {s: [describe(c, t, m) for c, (t, m) in columns(s).items()] for s in sources},
+        "sources": sorted(fw["tables"][src] for src in read if src in fw["tables"]),
         "operations": [
             {"flux": f"{ch}.{fl}", "ordre": ordre, "table_cible": cible, "sql": text}
             for ch, fl, ordre, cible, text in ops
         ],
-        "glossaire": {k: v for k, v in glossary.items() if k.upper() in words},
+        "glossaire": {key: entry["terme"] for key, entry in known.items()},
+        "termes_non_resolus": unknown,
     }
 
 
@@ -70,10 +70,6 @@ def columns(table: str) -> dict[str, tuple[str, str | None]]:
     owner, name = table.split(".")
     _, rows = fetch(sql.COLUMNS, {"owner": owner, "name": name}, max_rows=ALL)
     return {c: (t, m) for c, t, m in rows}
-
-
-def describe(col: str, typ: str, comment: str | None) -> str:
-    return f"{col} {typ}" + (f" -- {comment}" if comment else "")
 
 
 def profile(table: str, cols: dict) -> tuple[int, list[dict]]:

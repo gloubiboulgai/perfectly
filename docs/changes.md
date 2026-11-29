@@ -1,5 +1,28 @@
 # Journal des changements
 
+## 29/11/2026 — un seul client LLM, un seul harnais d'evaluation
+
+- `vivia/llm.py` : l'appel a une API OpenAI-compatible (un tour brut `chat`, une reponse JSON
+  validee `structured`) et le rendu des prompts Jinja (`render`) vivent en un seul endroit.
+  `retrodoc/llm.py` et `bench/llm.py`, qui en etaient deux copies, sont supprimes ; chaque
+  appelant passe son URL, sa cle et son dossier de prompts (relatif a la racine, plus de
+  `__file__`). Un seul reglage pour les deux : 3 essais pour obtenir un JSON valide (le bench
+  en faisait 2), `TIMEOUT` a 3600 s.
+- `vivia-eval` est supprime (`eval.py`, `eval_questions.toml`, `tests/test_eval.py`, la
+  dependance `arize-phoenix-client`) : `vivia-bench` mesure la meme chose sans dependre de la
+  version d'Open WebUI, et deux datasets separes rendaient les chiffres incomparables. Les
+  questions qui tenaient les regles du bench (aucun attendu numerique) sont reprises dans
+  `bench/questions.toml`, qui passe de 4 a 14 questions ; deux attendus de l'amorce qui
+  etaient vrais par construction (`D_TIERS` pour ses propres sources, `DMD` pour la zone DMD)
+  sont corriges. L'agent deploye reste couvert par la telemetrie Phoenix (traces et votes).
+
+## 29/11/2026 — retrait de get_lineage
+
+- L'outil MCP `get_lineage(sql, columns, target)`, qui donnait le lineage d'un SQL colle dans le
+  chat, est supprime : `trace_column` et `find_impacts` repondent sur le graphe complet. Le
+  module `vivia.lineage` ne change pas (`lineage()` et `to_mermaid()` servent a
+  `vivia-lineage-build` et a la CLI `--md`). 12 outils.
+
 ## 25/11/2026 — graphe colonne : filtres et repli au niveau table
 
 - Chaque lien du graphe a une nature (`kind`, nouvelle colonne de `edges.csv`) : `valeur`,

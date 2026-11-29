@@ -4,7 +4,7 @@ import oracledb
 from pydantic import Field
 
 from vivia.oracle import client
-from vivia.oracle.format import oracle_error
+from vivia.oracle.format import markdown_table, oracle_error
 from vivia.oracle.identifiers import ObjectName, resolve
 from vivia.oracle.profile import MAX_ROWS, SENTINELS, profile_of_the_day
 from vivia.tools import tool
@@ -26,11 +26,16 @@ PK = """
     WHERE ac.owner = :owner AND ac.table_name = :name AND ac.constraint_type = 'P'
     ORDER BY acc.position
 """
+# Sans l'index qui applique la cle primaire : il la repeterait, sous un nom genere
+# (`SYS_C0012345`) quand la contrainte est declaree sans nom.
 UNIQUE_INDEXES = """
     SELECT ai.index_name, aic.column_name
     FROM all_indexes ai JOIN all_ind_columns aic
       ON aic.index_owner = ai.owner AND aic.index_name = ai.index_name
     WHERE ai.owner = :owner AND ai.table_name = :name AND ai.uniqueness = 'UNIQUE'
+      AND ai.index_name NOT IN (
+        SELECT ac.index_name FROM all_constraints ac
+        WHERE ac.owner = :owner AND ac.table_name = :name AND ac.constraint_type = 'P')
     ORDER BY ai.index_name, aic.column_position
 """
 PARTITIONED = "SELECT partitioned FROM all_tables WHERE owner = :owner AND table_name = :name"
@@ -63,9 +68,7 @@ def volume_text(profile: dict) -> str:
         scope = f"les {_n(profile['rows'])} premieres lignes (non aleatoire)"
     else:
         scope = "toutes les lignes"
-    return (
-        f"Lignes : {count[profile['total_kind']]}. Profil (apres le signe |) calcule sur {scope}."
-    )
+    return f"Lignes : {count[profile['total_kind']]}. Profil calcule sur {scope}."
 
 
 def profile_text(s: dict, rows: int) -> str:
@@ -95,6 +98,44 @@ def profile_text(s: dict, rows: int) -> str:
     return ", ".join(parts)
 
 
+def _cell(text: object) -> str:
+    """Un `|` dans un commentaire ou une valeur couperait la ligne du tableau."""
+    return str(text).replace("|", "\\|") if text else ""
+
+
+def _profil(column: str, profile: dict | None) -> tuple[str, ...]:
+    """La cellule `profil` d'une colonne, ou rien quand aucun profil n'a ete calcule."""
+    if not profile:
+        return ()
+    stats = profile["columns"].get(column)
+    return (_cell(profile_text(stats, profile["rows"])) if stats else "",)
+
+
+def columns_table(cols: list[tuple], profile: dict | None) -> str:
+    """Une ligne par colonne ; la colonne `profil` n'existe que si le profil a ete calcule."""
+    head = ["colonne", "type", "null", "commentaire"] + (["profil"] if profile else [])
+    rows = [
+        (f"`{c}`", t, "oui" if n == "Y" else "non", _cell(m), *_profil(c, profile))
+        for c, t, n, m in cols
+    ]
+    return markdown_table(head, rows, len(rows))
+
+
+def _keys(pk: list[tuple], uniques: list[tuple]) -> list[str]:
+    """Ce que le dictionnaire declare sur l'unicite, l'absence comprise : peu de tables de cet
+    entrepot ont une cle primaire, et rien ne distinguerait « aucune » de « pas regarde »."""
+    groups: dict[str, list[str]] = {}
+    for index, column in uniques:
+        groups.setdefault(index, []).append(column)
+    lines = ["", "### Cles"]
+    if pk:
+        lines.append(f"Cle primaire : {', '.join(c for (c,) in pk)}")
+    lines += [f"Index unique `{i}` : {', '.join(c)}" for i, c in groups.items()]
+    if not pk and not groups:
+        lines.append("Aucune cle declaree : etablir le grain avec check_grain.")
+    return lines
+
+
 def report(
     obj: ObjectName,
     cols: list[tuple],
@@ -109,22 +150,9 @@ def report(
         lines.append(volume_text(profile))
     elif profile:
         lines.append(profile)
-    for c, t, n, m in cols:
-        line = f"- `{c}` {t}{' NULL' if n == 'Y' else ' NOT NULL'}{f' — {m}' if m else ''}"
-        if isinstance(profile, dict) and profile["rows"] and c in profile["columns"]:
-            line += f" | {profile_text(profile['columns'][c], profile['rows'])}"
-        lines.append(line)
-    if pk:
-        lines += ["", "### Cle primaire", ", ".join(c for (c,) in pk)]
-    if uniques:
-        groups: dict[str, list[str]] = {}
-        for idx, col in uniques:
-            groups.setdefault(idx, []).append(col)
-        lines += [
-            "",
-            "### Index uniques",
-            *(f"- `{i}` ({', '.join(c)})" for i, c in groups.items()),
-        ]
+    stats = profile if isinstance(profile, dict) and profile["rows"] else None
+    lines += ["", columns_table(cols, stats)]
+    lines += _keys(pk, uniques)
     if partition_kind:
         lines += ["", "### Partitionnement", partition_kind]
     return "\n".join(lines)

@@ -388,12 +388,3 @@ def test_table_behind_an_unknown_template_schema_is_found_by_name() -> None:
             "suppose": {"DMDTRG.T_SIMLEY": ["DMDTRG.T_SIMLEY"]},  # seul candidat, mais suppose
         }
     ]
-
-
-def test_sql_lineage_tool_returns_mermaid_then_edges() -> None:
-    from vivia.tools.lineage.get_lineage import get_lineage as sql_lineage
-
-    text = sql_lineage("SELECT o.id FROM #SCH#.orders o", columns=True, target="dwh.f")
-    assert text.startswith("```mermaid")
-    assert text.endswith("- `#SCH#.ORDERS.ID` -> `DWH.F.ID`")
-    assert sql_lineage("SELECT 1 FROM dual").startswith("Aucune arete")

@@ -1,0 +1,19 @@
+Question posée :
+{{ question }}
+
+Éléments de réponse attendus :
+{% for attendu in attendus %}
+- {{ attendu }}
+{% endfor %}
+
+Outils appelés par l'agent :
+{% if outils %}
+{% for appel in outils %}
+- {{ appel.nom }}({{ appel.arguments }})
+{% endfor %}
+{% else %}
+aucun
+{% endif %}
+
+Réponse de l'agent :
+{{ reponse }}

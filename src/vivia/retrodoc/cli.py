@@ -1,7 +1,7 @@
 """Retro-doc des tables SDA/SDE : `select` choisit les tables, `run` les documente.
 
-Tout vit dans artifacts/retrodoc/ : selection.json, glossaire.json (a fournir),
-facts/ (faits du code), draft/ (texte du LLM), doc/ (JSON final), overrides/ (corrections).
+Tout vit dans artifacts/retrodoc/ : selection.json, facts/ (faits du code),
+draft/ (texte du LLM), doc/ (JSON final), overrides/ (corrections).
 """
 
 import argparse
@@ -11,11 +11,14 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
+from vivia import llm
 from vivia.configure.client import Json
-from vivia.retrodoc import collect, llm
+from vivia.retrodoc import collect
 from vivia.retrodoc.doc import Redaction, build
+from vivia.settings import settings
 
 STORE = Path("artifacts/retrodoc")
+PROMPTS = "src/vivia/retrodoc/prompts"
 
 
 def load(path: Path, default: Json = None) -> Json:
@@ -27,15 +30,25 @@ def save(path: Path, data: Json) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str))
 
 
-def document(table: str, fw: dict, glossary: dict) -> None:
+def document(table: str, fw: dict) -> None:
     """Faits -> texte LLM (reutilise si le SQL et le schema n'ont pas change) -> doc final."""
-    facts = collect.facts(table, fw, glossary)
+    facts = collect.facts(table, fw)
     save(STORE / "facts" / f"{table}.json", facts)
     key = fingerprint(facts)
     draft = load(STORE / "draft" / f"{table}.json", {})
     if draft.get("meta", {}).get("empreinte") != key:
-        text = llm.enrich(Redaction, llm.render("system.j2"), llm.render("table.j2", **facts))
-        meta = {"empreinte": key, "modele": llm.MODEL, "date": date.today().isoformat()}
+        text = llm.structured(
+            Redaction,
+            settings.retrodoc_llm_url,
+            settings.retrodoc_model,
+            llm.render(PROMPTS, "system.j2"),
+            llm.render(PROMPTS, "table.j2", **facts),
+        )
+        meta = {
+            "empreinte": key,
+            "modele": settings.retrodoc_model,
+            "date": date.today().isoformat(),
+        }
         draft = {"meta": meta, "redaction": text.model_dump()}
         save(STORE / "draft" / f"{table}.json", draft)
     override = load(STORE / "overrides" / f"{table}.json", {})
@@ -65,7 +78,6 @@ def main() -> None:
         print(f"{len(selection)} tables SDA/SDE dans {STORE / 'selection.json'}")
         return
 
-    glossary = load(STORE / "glossaire.json", {})
     tables = [t.upper() for t in args.tables] or list(load(STORE / "selection.json", {}))
     if not tables:
         raise SystemExit("Aucune table : lancer `vivia-retrodoc select`, ou donner SCHEMA.TABLE.")
@@ -73,7 +85,7 @@ def main() -> None:
 
     def run(table: str) -> str:
         try:
-            document(table, fw, glossary)
+            document(table, fw)
             return "ok"
         except Exception as err:
             return f"ERREUR {type(err).__name__}: {err}"

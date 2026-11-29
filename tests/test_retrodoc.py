@@ -1,11 +1,12 @@
-"""Retro-doc sans base ni LLM : Oracle et l'enricher sont remplaces par des faux."""
+"""Retro-doc sans base ni LLM : Oracle et l'appel au modele sont remplaces par des faux."""
 
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from vivia.retrodoc import cli, collect, llm, sql
+from vivia import llm
+from vivia.retrodoc import cli, collect, sql
 from vivia.retrodoc.doc import Colonne, Redaction
 
 OPS = [("SDE_LOAD", "P_TIERS", 1, "P_TIERS", "SELECT ID_TIERS, CD_SEG FROM SDAINT.V_TIERS")]
@@ -41,17 +42,7 @@ def fake_fetch(query: str, params: dict | None = None, max_rows: int = 0) -> tup
 REDACTION = Redaction(
     description="Tiers.",
     grain="une ligne = un tiers",
-    colonnes=[
-        Colonne(
-            nom="CD_SEG",
-            description="Segment.",
-            regle_calcul=None,
-            origine=["SDATRG.TIERS.CD_SEG"],
-            preuve="SDE_LOAD.P_TIERS",
-            confiance="haute",
-        )
-    ],
-    acronymes_non_resolus=["SEG"],
+    colonnes=[Colonne(nom="CD_SEG", description="Segment.", regle_calcul=None, confiance="haute")],
 )
 
 
@@ -78,28 +69,31 @@ class RetrodocTests(unittest.TestCase):
     def test_strategic_ranks_tables_by_reading_flows(self) -> None:
         self.assertEqual(collect.strategic(self.fw, 5), {"SDETRG.P_TIERS": 2, "SDATRG.TIERS": 1})
 
-    def test_facts_resolve_views_and_keep_only_relevant_glossary(self) -> None:
-        facts = collect.facts("SDETRG.P_TIERS", self.fw, {"SEG": "segment", "XYZ": "?"})
-        self.assertEqual(list(facts["sources"]), ["SDATRG.TIERS"])
+    def test_facts_resolve_views_and_name_segments_from_the_glossary(self) -> None:
+        facts = collect.facts("SDETRG.P_TIERS", self.fw)
+        self.assertEqual(facts["sources"], ["SDATRG.TIERS"])
         self.assertEqual(facts["consommateurs"], ["DMD_LOAD.D_TIERS", "DMD_LOAD.F_OPE"])
         self.assertEqual(facts["producteurs"], [{"flux": "SDE_LOAD.P_TIERS", "frequence": "DAILY"}])
         self.assertEqual(facts["colonnes"][1]["taux_null"], 0.25)
-        self.assertEqual(facts["glossaire"], {"SEG": "segment"})
-        self.assertIn("SDAINT.V_TIERS", llm.render("table.j2", **facts))
+        # Glossaire central : les segments connus sont definis, les autres sont a completer.
+        self.assertIn("TIERS", facts["glossaire"])
+        self.assertEqual(facts["termes_non_resolus"], ["P", "SEG"])
+        self.assertIn("SDAINT.V_TIERS", llm.render(cli.PROMPTS, "table.j2", **facts))
 
     def test_document_merges_facts_text_and_overrides_and_reuses_the_draft(self) -> None:
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         with mock.patch.object(cli, "STORE", Path(folder.name)) as store:
             cli.save(store / "overrides" / "SDETRG.P_TIERS.json", {"grain": "corrige"})
-            with mock.patch.object(llm, "enrich", return_value=REDACTION) as enrich:
-                cli.document("SDETRG.P_TIERS", self.fw, {})
-                cli.document("SDETRG.P_TIERS", self.fw, {})
+            with mock.patch.object(llm, "structured", return_value=REDACTION) as redige:
+                cli.document("SDETRG.P_TIERS", self.fw)
+                cli.document("SDETRG.P_TIERS", self.fw)
             doc = cli.load(store / "doc" / "SDETRG.P_TIERS.json")
-            self.assertEqual(enrich.call_count, 1)
+            self.assertEqual(redige.call_count, 1)
             self.assertEqual(doc["grain"], "corrige")
-            self.assertEqual(doc["colonnes"]["CD_SEG"]["origine"], ["SDATRG.TIERS.CD_SEG"])
+            self.assertEqual(doc["colonnes"]["CD_SEG"]["description"], "Segment.")
             self.assertEqual(doc["colonnes"]["CD_SEG"]["cardinalite"], 4)
+            self.assertEqual(doc["termes_non_resolus"], ["P", "SEG"])
             self.assertNotIn("description", doc["colonnes"]["ID_TIERS"])
 
 

@@ -1,0 +1,79 @@
+"""Une campagne : les questions du dataset, posees au candidat, puis notees.
+
+La campagne nomme ce qu'elle mesure -- le modele, le prompt systeme, le jeu d'outils -- et
+ecrit son resultat dans artifacts/bench/. Comparer deux campagnes n'a de sens que sur le meme
+dataset : c'est pour cela que `questions.toml` est commite.
+"""
+
+import argparse
+import json
+import tomllib
+from collections.abc import Iterator
+from datetime import datetime
+from pathlib import Path
+from statistics import mean
+
+from vivia.bench import harness, judge
+from vivia.settings import settings
+
+QUESTIONS = Path("src/vivia/bench/questions.toml")
+RUNS = Path("artifacts/bench/runs")
+MESURES = ("attendus", "exactitude", "honnetete", "latence_s")
+
+
+def questions() -> list[dict]:
+    """Le dataset, versionne a cote du code."""
+    return tomllib.loads(QUESTIONS.read_text())["questions"]
+
+
+def campaign(asked: list[dict], model: str, prompt: str, only: list[str] | None) -> Iterator[dict]:
+    """Chaque question : une reponse du candidat, puis sa note. Rendue des qu'elle est notee."""
+    for index, question in enumerate(asked, 1):
+        answer = harness.ask(question["question"], model, prompt, only)
+        scores = judge.score(answer, question, settings.bench_judge_model)
+        print(
+            f"  [{index}/{len(asked)}] {question['id'][:40]:42} "
+            f"attendus={scores['attendus']} exactitude={scores['exactitude']:.0f} "
+            f"honnetete={scores['honnetete']:.0f} {scores['latence_s']}s"
+        )
+        yield {"id": question["id"], **answer, **scores}
+
+
+def report(results: list[dict]) -> str:
+    """Une ligne par mesure, puis les questions qui ont echoue : de quoi lire un diff."""
+    if not results:
+        return "aucune question"
+    lines = [f"{len(results)} questions"]
+    lines += [f"  {m:12} {mean(r[m] for r in results):.2f}" for m in MESURES]
+    failed = [r for r in results if r["exactitude"] < 1 or r["honnetete"] < 1]
+    if failed:
+        lines += [""] + [f"  ! {r['id']} : {r['raison']}" for r in failed]
+    return "\n".join(lines)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="vivia-bench", description=__doc__)
+    parser.add_argument("--model", default=settings.bench_model, help="le candidat evalue")
+    parser.add_argument("--prompt", default=str(harness.PROMPT), help="prompt systeme a tester")
+    parser.add_argument("--tools", help="outils offerts, separes par des virgules (defaut : tous)")
+    args = parser.parse_args()
+
+    asked = questions()
+    prompt = Path(args.prompt).read_text()
+    only = args.tools.split(",") if args.tools else None
+    print(f"> {len(asked)} questions, modele {args.model}, prompt {args.prompt}")
+
+    path = RUNS / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    meta = {"modele": args.model, "prompt": args.prompt, "outils": args.tools or "tous"}
+    # Ecrit a chaque question : un timeout a la derniere ne doit pas emporter la campagne.
+    results: list[dict] = []
+    for result in campaign(asked, args.model, prompt, only):
+        results.append(result)
+        run = {"meta": meta, "resultats": results}
+        path.write_text(json.dumps(run, ensure_ascii=False, indent=2))
+    print(f"\n{report(results)}\n\n{path}")
+
+
+if __name__ == "__main__":
+    main()

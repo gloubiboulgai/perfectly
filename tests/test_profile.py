@@ -182,14 +182,14 @@ class TextTests(unittest.TestCase):
         cols = [("ID", "NUMBER", "N", None), ("NOTE", "CLOB", "Y", None)]
         report = fmt.report(obj, cols, [], [], None, self.result)
         self.assertIn(
-            "Lignes : 12 345 678. Profil (apres le signe |) calcule sur un echantillon aleatoire "
-            "de 2 000 lignes.",
+            "Lignes : 12 345 678. Profil calcule sur un echantillon aleatoire de 2 000 lignes.",
             report,
         )
         self.assertNotIn("blocs", report)
-        self.assertIn("- `ID` NUMBER NOT NULL | 0 % null, unique", report)
-        self.assertIn("- `NOTE` CLOB NULL", report)
-        self.assertNotIn("CLOB NULL |", report)  # LOB : pas de profil
+        self.assertIn("| colonne | type | null | commentaire | profil |", report)
+        self.assertRegex(report, r"\| `ID` \| NUMBER \| non \|  \| 0 % null, unique")
+        self.assertIn("| `NOTE` | CLOB | oui |  |  |", report)  # LOB : pas de profil
         failed = fmt.report(obj, cols, [], [], None, "Profil non calcule (ORA-00942).")
         self.assertIn("Profil non calcule (ORA-00942).", failed)
-        self.assertNotIn("|", failed.split("### Colonnes")[1].split("###")[0])
+        self.assertIn("| colonne | type | null | commentaire |", failed)  # sans profil
+        self.assertNotIn("profil |", failed)

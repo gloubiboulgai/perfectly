@@ -190,4 +190,4 @@ une relecture par échantillon (`sample/`) mesure la justesse, et elle n'a pas �
 | `src/vivia/lineage/graph.py` | lecture du graphe, résolution d'un nom de colonne, parcours, texte des outils |
 | `src/vivia/lineage/build.py` | batch sur toutes les opérations et vues : `report.jsonl`, `edges.csv` |
 | `src/vivia/lineage/coverage.py` | couverture lue dans `report.jsonl` : pré-vol, résumé, `colonnes.csv` (état, chaîne, suppositions), `trac_ecarts.csv`, `metrics.json`, échecs, échantillon |
-| `src/vivia/tools/lineage/` | outils MCP `get_lineage`, `trace_column`, `find_impacts` |
+| `src/vivia/tools/lineage/` | outils MCP `trace_column`, `find_impacts` |

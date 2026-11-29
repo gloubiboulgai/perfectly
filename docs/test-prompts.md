@@ -15,7 +15,7 @@ A coller dans le chat Open WebUI (modele `qwen3:8b`), contre les donnees de
 
 - Je cherche les tables ou vues qui parlent des tiers.
 - Trouve les objets contenant "flux" dans le nom, uniquement en zone SDE.
-- Cherche V_P_TIERS$C. (doit trouver la table SDETRG.P_TIERS et sa vue SDEINT.V_P_TIERS sur une ligne)
+- Cherche V_P_TIERS$C. (doit trouver `SDETRG.P_TIERS` et ses vues `SDEINT.V_P_TIERS…` sur une ligne)
 
 ## run_select
 
@@ -57,11 +57,6 @@ A coller dans le chat Open WebUI (modele `qwen3:8b`), contre les donnees de
 
 - Liste les opérations de la chaîne SDE_LOAD.
 - Combien de lignes fait le SQL du flux P_TIERS ?
-
-## get_lineage
-
-- Fais-moi le lineage par colonne de ce SQL : INSERT INTO SDETRG.P_TIERS (ID_TIERS, NOM) SELECT t.ID_TIERS, t.NOM FROM SDAINT.V_TIERS t
-- Quel est le lineage par table de l'opération 1 du flux P_TIERS ? (doit enchaîner get_operation puis get_lineage avec `target`)
 
 ## trace_column
 

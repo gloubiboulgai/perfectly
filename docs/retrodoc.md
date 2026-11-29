@@ -5,7 +5,7 @@
 - **Quoi** : générer la doc des tables SDA/SDE du DWH : description, grain, clé primaire, sens et règle de calcul de chaque colonne.
 - **Source principale** : le SQL des opérations ETL, ses commentaires et la description des opérations. Le dictionnaire Oracle est considéré comme vide.
 - **Méthode** : le LLM lit chaque opération, puis rédige la doc de la table. Il n'emploie que des colonnes et des termes métier vus dans les opérations.
-- **Glossaire** : appliqué à la fin par le code, sans LLM, aux noms techniques que le LLM n'a pas expliqués.
+- **Glossaire** : un seul glossaire pour tout le projet (`src/vivia/oracle/glossary.json`, celui du tool `lookup_glossary`), appliqué par le code aux noms techniques que le LLM n'a pas expliqués.
 - **Fiabilité** : chaque règle porte la liste des opérations d'où elle vient, ajoutée par le code, et une confiance (`basse`, `moyenne`, `haute`).
 - **Points ouverts** : nombre de passes LLM par opération, seuil des opérations trop longues (section 3).
 
@@ -31,7 +31,7 @@ flowchart TD
   F -- "opération trop longue" --> MAN["Documentation à la main<br/>(seuil de taille)"]
   OP["2. Lecture de chaque opération (LLM)<br/>nom technique → sens métier<br/>règles de calcul, indices de clé"] --> T
   T["3. Rédaction de la table (LLM)<br/>description, grain, PK, colonnes"] --> G
-  GL["Glossaire"] --> G
+  GL["Glossaire central<br/>oracle/glossary.json"] --> G
   G["4. Expansion des noms (code)<br/>préfixes, suffixes, glossaire"] --> D
   MAN --> OV
   OV["overrides/<br/>corrections manuelles"] --> D
@@ -69,6 +69,8 @@ Entrée : sorties de l'étape 2 et faits. Sortie : description, grain, clé prim
 
 Pour chaque nom que le LLM n'a pas expliqué : découpage des préfixes et suffixes (`V_F_`, `DL_`, `FK_`, `CD_`), recherche de chaque morceau dans le glossaire. Morceau introuvable : listé dans `termes_non_resolus`.
 
+Le découpage et la recherche sont ceux de `vivia.oracle.glossary.lookup`, partagés avec la fiche de table et le tool `lookup_glossary` : un seul glossaire, un seul découpage.
+
 ### 5. Assemblage (code)
 
 Faits + rédaction + expansion, puis `overrides/` par-dessus. Le LLM n'est rappelé que si le SQL ou le schéma change ; un ajout au glossaire rejoue seulement l'étape 4.
@@ -90,7 +92,7 @@ Les corrections se font dans des fichiers séparés, appliqués en dernier (éta
 }
 ```
 
-- Corriger un terme dans toutes les tables : l'ajouter au glossaire `artifacts/retrodoc/glossaire.json` (`{"TERME": "définition"}`). Commencer par ceux listés dans `termes_non_resolus`.
+- Corriger un terme dans toutes les tables : l'ajouter au glossaire central `src/vivia/oracle/glossary.json` (`{"TERME": {"terme", "type", "role"}}`), ce qui profite aussi aux fiches de table et au tool `lookup_glossary`. Commencer par ceux listés dans `termes_non_resolus`.
 
 ### Exemple de doc produite (table fictive)
 
@@ -128,17 +130,18 @@ Les corrections se font dans des fichiers séparés, appliqués en dernier (éta
 ### Existe
 
 - Collecte des faits : colonnes, profil, flux, SQL des opérations.
-- Rédaction de la table en une seule passe LLM (JSON validé par un schéma, 3 essais).
+- Rédaction de la table en une seule passe LLM (JSON validé par un schéma, 3 essais) : description, grain, puis description, règle de calcul et confiance de chaque colonne.
+- Glossaire central : les segments du nom de la table et de ses colonnes qui y figurent sont donnés au prompt ; les autres sortent en `termes_non_resolus`, calculés par le code.
 - Empreinte : pas de nouvel appel au LLM si les faits n'ont pas changé.
 - Assemblage et corrections `overrides/`.
 
 ### Reste à faire
 
 - **Faits** : 3 lignes d'exemple au lieu de 5, commentaires Oracle ignorés, description des opérations, candidats à la clé.
-- **Étape 2** : une passe LLM par opération, et la preuve structurée (`flux`, `operation`) attachée par le code. Aujourd'hui, tout le SQL de la table part dans un seul prompt.
+- **Étape 2** : une passe LLM par opération, et la preuve structurée (`flux`, `operation`) attachée par le code. Aujourd'hui, tout le SQL de la table part dans un seul prompt et aucune preuve n'est attachée.
 - **Étape 3** : choix et contrôle de la clé primaire.
-- **Étape 4** : expansion par le glossaire. Aujourd'hui, le glossaire est donné au LLM dans le prompt.
-- **Empreinte** : retirer le glossaire, qui ne passe plus par le LLM.
+- **Étape 4** : expansion des noms dans le texte. Aujourd'hui, le code ne fait que lister les segments non résolus ; les définitions trouvées passent par le prompt.
+- **`origine` des colonnes** : la reprendre du graphe de lineage comme fait ; elle n'est plus demandée au LLM.
 - **Opérations trop longues** : mesurer la taille et écarter au-delà du seuil. Aujourd'hui, au-delà de 128k tokens, Ollama tronque le prompt sans erreur.
 
 ### Décisions
@@ -152,7 +155,7 @@ Les corrections se font dans des fichiers séparés, appliqués en dernier (éta
 **Les règles de calcul viennent du LLM et ne sont pas vérifiées automatiquement.**
 
 - **Règles de calcul** : paraphrasées par le LLM. La `confiance` est donnée par le LLM lui-même : elle sert à prioriser la relecture, pas à prouver la règle.
-- **`origine` des colonnes** : déduite par le LLM. Le graphe de lineage ([lineage.md](lineage.md)) la calcule de façon déterministe pour environ 90 % des colonnes. Prochaine étape : l'utiliser comme fait.
+- **`origine` des colonnes** : plus produite du tout. Le graphe de lineage ([lineage.md](lineage.md)) la calcule de façon déterministe pour environ 90 % des colonnes, sans LLM : la faire deviner en plus n'apportait rien de vérifiable.
 - **Profil sur échantillon** : taux de nulls et cardinalités approximatifs, d'où le contrôle de la clé sur toute la table.
 - **Corrections obsolètes** : un fichier `overrides/` n'est pas invalidé quand le SQL change. Une correction peut devenir fausse sans alerte.
 - **LLM local** (Ollama) : aucune donnée ne sort de la machine, mais la qualité dépend du modèle (noté dans `meta.modele`).

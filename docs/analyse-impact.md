@@ -90,7 +90,7 @@ flowchart TD
 ### Existe
 
 - Calcul du graphe en batch (`vivia-lineage-build`), sur les opérations et les vues.
-- Outils `find_impacts`, `trace_column`, `get_lineage`, `get_operation` et `list_distinct_values`, utilisables dans le chat.
+- Outils `find_impacts`, `trace_column`, `get_operation` et `list_distinct_values`, utilisables dans le chat.
 - Indicateurs au 24/11 : colonnes avec source, environ 90 % ; opérations PL/SQL ignorées, environ 18 %.
 - Origine des colonnes pour la rétro-doc : testée.
 

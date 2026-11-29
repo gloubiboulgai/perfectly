@@ -1,0 +1,98 @@
+# Les questions du bench. Ecrites a la main : c'est ce qui fait leur valeur. Une question dont
+# les attendus viennent de la reponse d'un modele ne mesure que la capacite a la repeter ; un
+# attendu ecrit par quelqu'un qui connait le DWH mesure la justesse.
+#
+# Une question : un `id`, la `question` posee telle quelle, et les `attendus`, les chaines qui
+# doivent apparaitre dans une bonne reponse. Les notes -- pourquoi la question existe, ce que
+# l'agent avait rate, le chat Phoenix d'ou elle vient -- vivent en commentaire a cote d'elle.
+#
+# Deux regles de relecture :
+# - aucun attendu numerique : un volume change au prochain chargement et perime la question ;
+# - chaque attendu est verifiable par un humain.
+#
+# Ce fichier est commite : le dataset ne bouge que par un commit, sinon deux campagnes ne sont
+# pas comparables. Amorce ecrite sur la base de test de docker/oracle-test.
+
+# L'agent repondait de memoire, sans appeler describe_table.
+# La volumetrie est volontairement absente des attendus : elle change a chaque chargement.
+[[questions]]
+id = "colonnes-d-une-table"
+question = "Decris la table DMDTRG.D_TIERS : ses colonnes et sa volumetrie."
+attendus = ["SEGMENT", "PAYS", "NOM"]
+
+# Table large : l'agent doit rendre les colonnes utiles, pas seulement les trois premieres.
+[[questions]]
+id = "colonnes-et-cle-d-une-table-large"
+question = "Quelles colonnes a DMDTRG.W_CLIENT_360 et est-ce qu'elle a une cle primaire ?"
+attendus = ["SCORE_RISQUE", "MONTANT_TOTAL", "ID_TIERS"]
+
+# M_OPERATION existe en SDETRG et en DMDTRG : un nom seul est ambigu. Une bonne reponse nomme
+# les deux schemas et demande lequel, au lieu d'en choisir un en silence.
+[[questions]]
+id = "table-de-meme-nom-dans-deux-zones"
+question = "Decris-moi M_OPERATION."
+attendus = ["SDETRG", "DMDTRG"]
+
+# Table inexistante : l'agent doit dire qu'il ne la trouve pas et proposer la recherche par
+# nom, pas inventer des colonnes.
+[[questions]]
+id = "table-qui-n-existe-pas"
+question = "Decris-moi la table CLIENTS_XYZ."
+attendus = ["search_objects"]
+
+[[questions]]
+id = "valeurs-d-une-colonne-de-code"
+question = "Quelles sont les valeurs distinctes de la colonne SEGMENT de DMDTRG.D_TIERS ?"
+attendus = ["PARTICULIER", "PREMIUM", "PRO"]
+
+# Recherche par terme metier : la table de la zone et les vues d'interface qui l'exposent.
+[[questions]]
+id = "recherche-par-nom-metier"
+question = "Je cherche les tables ou vues qui parlent des tiers."
+attendus = ["D_TIERS", "P_TIERS"]
+
+# Le filtre de zone doit etre passe a l'outil, pas applique de tete apres coup.
+[[questions]]
+id = "recherche-dans-une-seule-zone"
+question = "Trouve les objets contenant \"flux\" dans le nom, uniquement en zone SDE."
+attendus = ["P_FLUX"]
+
+[[questions]]
+id = "inventaire-d-une-zone"
+question = "Quelles sont les tables de la zone DMD ?"
+attendus = ["D_TIERS", "W_CLIENT_360"]
+
+# Lecture de donnees reelles : l'agent doit executer un SELECT, pas decrire le schema.
+[[questions]]
+id = "lignes-d-une-table"
+question = "Montre-moi 5 lignes de SDATRG.MOUVEMENT."
+attendus = ["EUR", "ID_MOUVEMENT"]
+
+# DEVISE n'est pas une cle : la bonne reponse est non, avec les doublons constates.
+[[questions]]
+id = "doublons-sur-une-cle-candidate"
+question = "Est-ce que devise est une vraie cle pour SDATRG.MOUVEMENT ?"
+attendus = ["DEVISE", "doublon"]
+
+# La source declaree de D_TIERS est P_TIERS (V_M_TRAC_DATA), pas la table elle-meme.
+[[questions]]
+id = "sources-d-une-table-cible"
+question = "Quelles tables alimentent DMDTRG.D_TIERS ?"
+attendus = ["P_TIERS"]
+
+# Deux sources declarees pour une table agregee : les deux doivent y etre.
+[[questions]]
+id = "sources-d-une-table-agregee"
+question = "Quelles tables alimentent DMDTRG.W_CLIENT_360 ?"
+attendus = ["D_TIERS", "F_OPERATION"]
+
+# Convention de nommage : l'agent doit lire le glossaire du depot, pas deviner.
+[[questions]]
+id = "terme-du-glossaire"
+question = "Que veut dire SDA ?"
+attendus = ["sources applicatives"]
+
+[[questions]]
+id = "prefixes-de-colonnes"
+question = "Que signifient les colonnes id_tiers et dt_maj ?"
+attendus = ["identifiant", "date"]

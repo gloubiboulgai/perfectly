@@ -10,7 +10,6 @@ dependencies = [
     "oracledb>=3.0",
     "pydantic>=2.14",
     "pydantic-settings>=2.16",
-    "sqlfluff>=4.5.0",
     "sqlglot>=30.29.0",
     "tzdata>=2025.1",
 ]
@@ -23,16 +22,17 @@ vivia-lineage-build = "vivia.lineage.build:main"
 vivia-lineage-coverage = "vivia.lineage.coverage:main"
 vivia-retrodoc = "vivia.retrodoc.cli:main"
 vivia-feedback-backfill = "vivia.feedback_backfill:main"
-vivia-eval = "vivia.eval:main"
+vivia-bench = "vivia.bench.cli:main"
 
 [dependency-groups]
 ops = ["httpx>=0.28"]
 dev = [
-    "arize-phoenix-client>=1.0",
     "arize-phoenix-otel>=0.9",
+    "deptry>=0.25.1",
     "openinference-semantic-conventions>=0.1",
     "pytest>=8",
     "ruff>=0.14",
+    "vulture>=2.16",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -45,6 +45,8 @@ build-backend = "hatchling.build"
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+# Brouillons : scripts jetables, hors des regles du code livre.
+extend-exclude = ["scratchpad"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "ANN"]
@@ -54,6 +56,31 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "ANN"]
 [tool.pytest.ini_options]
 pythonpath = [".", "src"]
 testpaths = ["tests"]
+
+# Dependances declarees mais pas importees, ou importees sans etre declarees.
+[tool.deptry]
+# `src/openwebui/functions/` tourne dans le conteneur Open WebUI, avec ses dependances
+# (`open_webui`, `opentelemetry`) : elles n'ont pas a etre declarees ici.
+extend_exclude = ["scratchpad", "src/openwebui/functions"]
+# Les deux paquets du depot : `vivia` (installe, donc vu comme une dependance) et
+# `openwebui`, hors wheel, importe par les tests via `pythonpath`.
+known_first_party = ["vivia", "openwebui"]
+
+[tool.deptry.per_rule_ignores]
+# `tzdata` fournit la base de fuseaux a `zoneinfo` : aucun import ne le nomme.
+DEP002 = ["tzdata"]
+
+# Code mort. `min_confidence = 80` : en dessous, vulture signale ce qu'il ne peut pas
+# suivre — attributs ecrits dans une librairie (`oracledb.defaults.fetch_lobs`), methodes
+# d'un protocole (`asyncSetUp`), champs Pydantic lus par un gabarit ou par `getattr`.
+[tool.vulture]
+paths = ["src", "tests"]
+exclude = ["scratchpad"]
+min_confidence = 80
+# Arguments absents du corps mais qui doivent exister : cle de `lru_cache` (`mtime`,
+# `day`), protocole unittest (`cls`), interface de `ProcessPoolExecutor` imitee dans les
+# tests (`workers`, `exc`, `chunksize`, passes par position ou par nom).
+ignore_names = ["cls", "mtime", "day", "workers", "exc", "chunksize"]
 
 # Meme analyse pour Pylance dans l'editeur et `pyright` en ligne de commande.
 [tool.pyright]

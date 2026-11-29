@@ -8,24 +8,49 @@ from vivia.tools.explore.describe_table import describe_table
 from vivia.tools.explore.get_operation import get_operation
 from vivia.tools.explore.list_operations import list_operations
 from vivia.tools.explore.run_select import run_select
-from vivia.tools.explore.search_objects import _report, search_objects
+from vivia.tools.explore.search_objects import LIMIT, _report, search_objects
 from vivia.tools.explore.search_operations import search_operations
 
 
 class SearchReportTests(unittest.TestCase):
-    def test_a_table_and_its_interface_views_share_one_line_per_zone(self) -> None:
+    def test_a_table_and_its_interface_views_share_one_line(self) -> None:
         rows = [
             ("DMDTRG", "D_TIERS", "D_TIERS"),
             ("SDEINT", "V_P_TIERS$C", "P_TIERS"),
             ("SDEINT", "V_P_TIERS", "P_TIERS"),
             ("SDEINT", "V_P_TIERS$CV", "P_TIERS"),
             ("SDETRG", "P_TIERS", "P_TIERS"),
+            ("SDESTG", "P_TIERS", "P_TIERS"),
             ("SDEINT", "V_X$V", "X"),
         ]
         self.assertEqual(
-            _report("tiers", None, rows),
-            "## DMD\nD_TIERS : DMDTRG\n\n## SDE\nP_TIERS : SDETRG ; SDEINT V_P_TIERS, $C, $CV\n"
-            "X : SDEINT V_X$V",
+            _report("tiers", None, rows).splitlines()[2:],
+            [
+                "- DMDTRG.D_TIERS",
+                # Deux schemas portent la table ; la vue sans suffixe est la, donc nommee.
+                "- SDESTG.P_TIERS, SDETRG.P_TIERS — vues : SDEINT.V_P_TIERS, V_P_TIERS$C, "
+                "V_P_TIERS$CV",
+                "- SDEINT.V_X$V",  # aucune table : la vue est seule sur sa ligne
+            ],
+        )
+
+    def test_a_view_without_its_unsuffixed_variant_keeps_every_whole_name(self) -> None:
+        rows = [("SDETRG", "P_TIERS", "P_TIERS"), ("SDEINT", "V_P_TIERS$CV", "P_TIERS")]
+        line = _report("p_tiers", None, rows).splitlines()[2]
+        self.assertEqual(line, "- SDETRG.P_TIERS — vues : SDEINT.V_P_TIERS$CV")
+
+    def test_a_long_result_is_capped(self) -> None:
+        # 300 noms longs depassent les 8000 caracteres de `truncate` : la fin est coupee.
+        rows = [("DMDTRG", f"D_COMPTE_TITRES_{i:03d}", f"D_COMPTE_TITRES_{i:03d}")
+                for i in range(LIMIT)]  # fmt: skip
+        report = _report("compte", None, rows)
+        self.assertLessEqual(len(report), 8100)
+        self.assertIn("tronque a 8000 caracteres", report)
+
+    def test_no_result_says_what_to_try(self) -> None:
+        self.assertEqual(
+            _report("tiesr", "SDE", []),
+            "Aucun resultat pour « tiesr » en zone SDE. Essayer un fragment plus court.",
         )
 
 
@@ -52,7 +77,7 @@ class OracleExploreTests(unittest.TestCase):
         self.assertIn("plusieurs schemas", result)
 
     def test_search_objects_finds_a_table_by_its_view_name_and_back(self) -> None:
-        expected = "P_TIERS : SDETRG ; SDEINT V_P_TIERS"
+        expected = "- SDETRG.P_TIERS — vues : SDEINT.V_P_TIERS"
         for text in ("tiers", "V_P_TIERS$C", "SDEINT.V_P_TIERS", "SDETRG.P_TIERS"):
             self.assertIn(expected, search_objects(text))
 
@@ -94,7 +119,7 @@ class OracleExploreTests(unittest.TestCase):
         result = describe_table("SDETRG.P_TIERS")
         self.assertIn("Lignes :", result)
         self.assertNotIn("blocs", result)
-        self.assertRegex(result, r"- `SEGMENT` VARCHAR2 \w+ \| .*null")
+        self.assertRegex(result, r"\| `SEGMENT` \| VARCHAR2 \| \w+ \|.*null")
         # Une vue : le profil porte sur sa table (SAMPLE refuse, ou accepte, selon la vue).
         self.assertIn("Lignes :", describe_table("SDEINT.V_P_TIERS"))
 

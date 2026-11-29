@@ -22,12 +22,9 @@ Profil calculé sur {{ echantillon }} lignes.
 Aucune entrée pertinente.
 {% endfor %}
 
-## Tables sources (lues par le flux producteur)
-{% for src, cols in sources.items() %}
-### {{ src }}
-{% for c in cols %}
-- {{ c }}
-{% endfor %}
+## Tables sources (lues par les flux producteurs)
+{% for src in sources %}
+- {{ src }}
 {% else %}
 Aucune source déclarée (chargement brut).
 {% endfor %}

@@ -72,12 +72,12 @@ recoit que la question posee.
 
 ## Tools MCP
 
-13 outils, tous en lecture seule, qui renvoient du texte :
+12 outils, tous en lecture seule, qui renvoient du texte :
 
 - `src/vivia/tools/explore/` : `describe_table`, `search_objects`, `run_select`, `check_grain`,
   `list_distinct_values`, `get_dependencies`, `lookup_glossary`, `get_operation`,
   `search_operations`, `list_operations` ;
-- `src/vivia/tools/lineage/` : `get_lineage`, `trace_column`, `find_impacts`.
+- `src/vivia/tools/lineage/` : `trace_column`, `find_impacts`.
 
 Un outil = un fichier `src/vivia/tools/<categorie>/<verbe_objet>.py` dont la fonction du meme
 nom est decoree par `@tool` (`vivia/tools/__init__.py`). Le fichier porte ses trois sections :
@@ -179,25 +179,34 @@ pas de convention de TTFT, l'attribut reste dans le namespace `openwebui`. Sans 
 ou avant Open WebUI 0.12 (pas de hook `request`, donc pas de debut d'appel), il est absent
 plutot qu'estime.
 
-## Évaluation
+## Bench
 
-`src/vivia/eval.py` mesure l'agent réellement déployé : chaque question de
-`src/vivia/eval_questions.toml` (une table `[[questions]]` : la question, les chaînes
-attendues dans la réponse, l'outil qui devrait être appelé) part dans un dataset Phoenix,
-puis une expérience rejoue le tout contre Open WebUI (`POST /api/chat/completions`, modèle
-dérivé portant les tools MCP) et note les réponses.
+`vivia-bench` mesure l'effet d'un prompt système et d'un jeu d'outils : le modèle est
+interrogé directement sur son API OpenAI-compatible, sans Open WebUI, avec le prompt système
+du dépôt (`src/openwebui/prompts/vivia-dwh.md`) et les fonctions Python de `vivia.tools`
+appelées en direct. La boucle d'appels d'outils tourne dans `src/vivia/bench/harness.py`, donc
+ce que mesure le bench est attribuable à ce qu'on change, pas à la version d'Open WebUI.
 
 ```sh
-uv run vivia-eval push   # crée ou rafraîchit le dataset Phoenix
-uv run vivia-eval run    # lance l'expérience (--model pour changer de modèle)
+make bench                       # tout le dataset, modèle et prompt par défaut
+uv run vivia-bench --model qwen3:8b --prompt src/openwebui/prompts/vivia-dwh.md
+uv run vivia-bench --tools describe_table,run_select   # l'autre axe : le jeu d'outils
 ```
 
-Les URL d'Open WebUI et de Phoenix viennent de `vivia.toml` (`[openwebui]`, `[phoenix]`),
-les identifiants admin de `vivia.users.toml` — pas de variable d'environnement propre à
-l'éval. Résultats et comparaison des expériences dans l'onglet Datasets de Phoenix.
+Les questions sont dans `src/vivia/bench/questions.toml`, écrites à la main et commitées : le
+dataset ne bouge que par un commit, sinon deux campagnes ne sont pas comparables. Chaque
+question porte ses `attendus`, les chaînes qui doivent apparaître dans une bonne réponse ;
+aucun attendu numérique, un volume change au prochain chargement.
 
-Les trois evaluators (`chaines_attendues`, `outil_attendu`, `latence`) sont volontairement
-naïfs : de la recherche de sous-chaînes, aucun LLM-as-judge, qui viendra plus tard.
+Chaque réponse reçoit trois notes : `attendus` (part des chaînes attendues présentes, du code
+pur, donc comparable d'une campagne à l'autre), puis `exactitude` et `honnêteté`, tranchées en
+binaire par un juge LLM (`bench_judge_model`, plus fort que le candidat) qui voit la question,
+les attendus, les appels d'outils et la réponse — ni la latence, ni les résultats des outils.
+Les modèles, l'URL et la clé viennent de `vivia.settings` (`BENCH_*` dans `.env`). Chaque
+campagne s'écrit au fil de l'eau dans `artifacts/bench/runs/<horodatage>.json`.
+
+Pour l'agent réellement déployé, c'est la télémétrie qui répond : les traces par tour et les
+votes 👍/👎 remontent dans Phoenix (voir ci-dessus).
 
 ## Exploration Oracle
 
@@ -296,8 +305,6 @@ et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
   Un template seul en position de colonne (`SELECT sysdate, #pndate#, ...`) est traite comme une
   valeur : il ne cree pas d'arete. Un template doit tenir dans un identifiant ou une valeur, pas
   remplacer un bout de requete (`#WHERE_CLAUSE#`).
-- **Agent** : le tool MCP `get_lineage(sql, columns, target)` renvoie le bloc Mermaid (affiche par
-  Open WebUI) puis la liste des aretes, lisible par le modele.
 - **Graphe colonne** : `trace_column(column)` remonte aux origines d'une colonne,
   `find_impacts(column)` descend vers tout ce qu'elle alimente, a travers toutes les operations et
   les vues. Chaque saut nomme son operation (`get_operation` en montre le SQL). Ils lisent
@@ -315,7 +322,7 @@ Concepts et cycle de vie : [docs/retrodoc.md](docs/retrodoc.md).
 Un JSON par table SDA/SDE strategique, dans `artifacts/retrodoc/doc/`. Le code collecte les faits
 (dictionnaire, profil sur echantillon, flux via `V_M_TRAC_DATA`, SQL des flux producteurs,
 frequence via `V_M_FLOWDATA`) ; le LLM ne redige que la prose (description, grain, regles de
-calcul, origine des colonnes).
+calcul). L'origine des colonnes vient du lineage, qui la calcule (`docs/lineage.md`).
 
 ```bash
 uv run vivia-retrodoc select -n 200       # selection.json : tables lues par le plus de flux
@@ -326,8 +333,9 @@ uv run vivia-retrodoc run -j 2            # documente la selection (ou : run SDE
 - LLM : `RETRODOC_LLM_URL` (defaut Ollama `http://localhost:11434/v1`) et `RETRODOC_MODEL`, lus
   par `vivia.settings`. Avec
   Ollama, fixer `OLLAMA_CONTEXT_LENGTH` (ex. 131072) et `OLLAMA_NUM_PARALLEL` >= `-j`.
-- `glossaire.json` (`{"ACRONYME": "definition"}`) : seuls les termes presents dans la table et son
-  SQL sont donnes au LLM.
+- Glossaire : le glossaire central `src/vivia/oracle/glossary.json`, celui du tool
+  `lookup_glossary`. Seuls les segments du nom de la table et de ses colonnes sont donnes au LLM ;
+  ceux qu'il ne definit pas sortent dans `termes_non_resolus` (a completer dans le glossaire).
 - Corrections humaines : `overrides/SCHEMA.TABLE.json`, fusionne par-dessus le resultat.
 - Le LLM n'est rappele que si le SQL, le schema, les sources ou le glossaire changent.
 

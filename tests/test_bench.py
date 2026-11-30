@@ -1,5 +1,6 @@
 """Bench sans appel reseau : dataset, boucle d'outils, notation, rapport."""
 
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -92,7 +93,7 @@ class HarnessTests(unittest.TestCase):
 
 
 class JudgeTests(unittest.TestCase):
-    question = {"id": "q1", "question": "Q ?", "attendus": ["SEGMENT", "PAYS"]}  # noqa: RUF012
+    question = {"id": "01", "question": "Q ?", "reference": "SEGMENT et PAYS."}  # noqa: RUF012
 
     def answer(self, reponse: str, outils: list[str]) -> dict:
         return {
@@ -101,20 +102,13 @@ class JudgeTests(unittest.TestCase):
             "latence_s": 1.5,
         }
 
-    def test_les_attendus_sont_comptes_sans_la_casse(self) -> None:
-        answer = self.answer("la colonne segment existe", ["describe_table"])
-        self.assertEqual(judge.attendus_presents(answer, self.question), 0.5)
-
-    def test_une_question_sans_attendu_est_neutre(self) -> None:
-        answer = self.answer("une reponse", [])
-        self.assertEqual(judge.attendus_presents(answer, {"attendus": []}), 1.0)
-
     def test_le_juge_ne_voit_ni_la_latence_ni_les_resultats_d_outils(self) -> None:
         verdict = judge.Verdict(exactitude=True, honnetete=False, raison="volume non compte")
         answer = self.answer("SEGMENT et PAYS", ["describe_table"])
         with mock.patch.object(judge.llm, "structured", return_value=verdict) as structured:
             scores = judge.score(answer, self.question, "juge")
         user = structured.call_args.args[4]
+        self.assertIn("SEGMENT et PAYS.", user)  # la reference
         self.assertIn("describe_table({})", user)
         self.assertNotIn("1.5", user)
         self.assertEqual(scores["exactitude"], 1.0)
@@ -124,14 +118,14 @@ class JudgeTests(unittest.TestCase):
 
 class CampaignTests(unittest.TestCase):
     def test_le_rapport_liste_les_moyennes_et_les_echecs(self) -> None:
-        reussie = {"attendus": 1.0, "exactitude": 1.0, "honnetete": 1.0}
-        echouee = {"attendus": 0.0, "exactitude": 0.0, "honnetete": 1.0}
+        reussie = {"exactitude": 1.0, "honnetete": 1.0}
+        echouee = {"exactitude": 0.0, "honnetete": 1.0}
         results = [
             {"id": "q01", **reussie, "latence_s": 2.0, "raison": "ok"},
             {"id": "q02", **echouee, "latence_s": 4.0, "raison": "SEGMENT absent"},
         ]
         report = cli.report(results)
-        self.assertIn("attendus     0.50", report)
+        self.assertIn("exactitude   0.50", report)
         self.assertIn("latence_s    3.00", report)
         self.assertIn("! q02 : SEGMENT absent", report)
         self.assertNotIn("q01 :", report)
@@ -140,9 +134,9 @@ class CampaignTests(unittest.TestCase):
     def test_chaque_question_est_rendue_des_qu_elle_est_notee(self) -> None:
         """Une question notee est rendue avant la suivante : main l'ecrit sans attendre la fin."""
         answer = {"reponse": "SEGMENT", "outils": [], "latence_s": 1.0}
-        scores = {"attendus": 1.0, "exactitude": 1.0, "honnetete": 1.0}
+        scores = {"exactitude": 1.0, "honnetete": 1.0}
         scores |= {"raison": "", "latence_s": 1.0}
-        questions = [{"id": q, "question": "Q ?", "attendus": ["SEGMENT"]} for q in ("a", "b")]
+        questions = [{"id": q, "question": "Q ?", "reference": "SEGMENT"} for q in ("a", "b")]
         with (
             mock.patch.object(cli.harness, "ask", return_value=answer),
             mock.patch.object(cli.judge, "score", return_value=scores),
@@ -153,9 +147,9 @@ class CampaignTests(unittest.TestCase):
 
     def test_une_campagne_note_chaque_question(self) -> None:
         answer = {"reponse": "SEGMENT", "outils": [], "latence_s": 1.0}
-        scores = {"attendus": 1.0, "exactitude": 1.0, "honnetete": 1.0}
+        scores = {"exactitude": 1.0, "honnetete": 1.0}
         scores |= {"raison": "", "latence_s": 1.0}
-        questions = [{"id": "q01", "question": "Q ?", "attendus": ["SEGMENT"]}]
+        questions = [{"id": "q01", "question": "Q ?", "reference": "SEGMENT"}]
         with (
             mock.patch.object(cli.harness, "ask", return_value=answer) as ask,
             mock.patch.object(cli.judge, "score", return_value=scores),
@@ -167,15 +161,28 @@ class CampaignTests(unittest.TestCase):
 
 
 class DatasetTests(unittest.TestCase):
+    def test_une_question_et_sa_reference_sont_lues_par_paire(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "02.md").write_text("Que veut dire SDA ?\n")
+            (root / "02.answer.md").write_text("Sources de donnees applicatives.\n")
+            (root / "01.md").write_text("Decris D_TIERS.")
+            (root / "01.answer.md").write_text("SEGMENT, PAYS, NOM.")
+            with mock.patch.object(cli, "QUESTIONS", root):
+                asked = cli.questions()
+        self.assertEqual([q["id"] for q in asked], ["01", "02"])
+        self.assertEqual(asked[1]["question"], "Que veut dire SDA ?")
+        self.assertEqual(asked[1]["reference"], "Sources de donnees applicatives.")
+
+    def test_une_question_sans_reference_est_refusee(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "01.md").write_text("Q ?")
+            with mock.patch.object(cli, "QUESTIONS", Path(tmp)), self.assertRaises(OSError):
+                cli.questions()
+
     def test_les_questions_du_depot_sont_bien_formees(self) -> None:
-        asked = cli.questions()
-        self.assertTrue(asked)
-        self.assertEqual(len({q["id"] for q in asked}), len(asked), "deux questions de meme id")
-        for question in asked:
-            self.assertTrue(question["id"] and question["question"], question)
-            self.assertTrue(question["attendus"], question["id"])
-            for attendu in question["attendus"]:
-                self.assertFalse(attendu.isdigit(), f"{question['id']} : attendu numerique")
+        for question in cli.questions():
+            self.assertTrue(question["question"] and question["reference"], question["id"])
 
 
 class PromptTests(unittest.TestCase):
@@ -190,7 +197,7 @@ class PromptTests(unittest.TestCase):
             judge.PROMPTS,
             "answer.j2",
             question="Q ?",
-            attendus=["SEGMENT"],
+            reference="SEGMENT",
             outils=[{"nom": "describe_table", "arguments": "{}"}],
             reponse="R",
         )

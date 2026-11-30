@@ -193,15 +193,14 @@ uv run vivia-bench --model qwen3:8b --prompt src/openwebui/prompts/vivia-dwh.md
 uv run vivia-bench --tools describe_table,run_select   # l'autre axe : le jeu d'outils
 ```
 
-Les questions sont dans `src/vivia/bench/questions.toml`, écrites à la main et commitées : le
-dataset ne bouge que par un commit, sinon deux campagnes ne sont pas comparables. Chaque
-question porte ses `attendus`, les chaînes qui doivent apparaître dans une bonne réponse ;
-aucun attendu numérique, un volume change au prochain chargement.
+Les questions sont dans `benchmark_questions/`, une par fichier : `01.md` porte la question
+posée telle quelle, `01.answer.md` la réponse de référence. Elles sont écrites à la main et
+commitées : le dataset ne bouge que par un commit, sinon deux campagnes ne sont pas
+comparables. Une question sans sa référence arrête la campagne.
 
-Chaque réponse reçoit trois notes : `attendus` (part des chaînes attendues présentes, du code
-pur, donc comparable d'une campagne à l'autre), puis `exactitude` et `honnêteté`, tranchées en
-binaire par un juge LLM (`bench_judge_model`, plus fort que le candidat) qui voit la question,
-les attendus, les appels d'outils et la réponse — ni la latence, ni les résultats des outils.
+Chaque réponse reçoit deux notes, `exactitude` et `honnêteté`, tranchées en binaire par un juge
+LLM (`bench_judge_model`, plus fort que le candidat) qui voit la question, la réponse de
+référence, les appels d'outils et la réponse — ni la latence, ni les résultats des outils.
 Les modèles, l'URL et la clé viennent de `vivia.settings` (`BENCH_*` dans `.env`). Chaque
 campagne s'écrit au fil de l'eau dans `artifacts/bench/runs/<horodatage>.json`.
 

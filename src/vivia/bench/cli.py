@@ -2,12 +2,11 @@
 
 La campagne nomme ce qu'elle mesure -- le modele, le prompt systeme, le jeu d'outils -- et
 ecrit son resultat dans artifacts/bench/. Comparer deux campagnes n'a de sens que sur le meme
-dataset : c'est pour cela que `questions.toml` est commite.
+dataset : c'est pour cela que `benchmark_questions/` est commite.
 """
 
 import argparse
 import json
-import tomllib
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -16,14 +15,22 @@ from statistics import mean
 from vivia.bench import harness, judge
 from vivia.settings import settings
 
-QUESTIONS = Path("src/vivia/bench/questions.toml")
+QUESTIONS = Path("benchmark_questions")
 RUNS = Path("artifacts/bench/runs")
-MESURES = ("attendus", "exactitude", "honnetete", "latence_s")
+MESURES = ("exactitude", "honnetete", "latence_s")
 
 
 def questions() -> list[dict]:
-    """Le dataset, versionne a cote du code."""
-    return tomllib.loads(QUESTIONS.read_text())["questions"]
+    """Le dataset : `01.md` porte la question, `01.answer.md` la reponse de reference."""
+    paths = sorted(p for p in QUESTIONS.glob("*.md") if not p.name.endswith(".answer.md"))
+    return [
+        {
+            "id": path.stem,
+            "question": path.read_text().strip(),
+            "reference": path.with_suffix(".answer.md").read_text().strip(),
+        }
+        for path in paths
+    ]
 
 
 def campaign(asked: list[dict], model: str, prompt: str, only: list[str] | None) -> Iterator[dict]:
@@ -33,7 +40,7 @@ def campaign(asked: list[dict], model: str, prompt: str, only: list[str] | None)
         scores = judge.score(answer, question, settings.bench_judge_model)
         print(
             f"  [{index}/{len(asked)}] {question['id'][:40]:42} "
-            f"attendus={scores['attendus']} exactitude={scores['exactitude']:.0f} "
+            f"exactitude={scores['exactitude']:.0f} "
             f"honnetete={scores['honnetete']:.0f} {scores['latence_s']}s"
         )
         yield {"id": question["id"], **answer, **scores}
@@ -59,6 +66,8 @@ def main() -> None:
     args = parser.parse_args()
 
     asked = questions()
+    if not asked:
+        raise SystemExit(f"aucune question dans {QUESTIONS}/ : ajouter 01.md et 01.answer.md")
     prompt = Path(args.prompt).read_text()
     only = args.tools.split(",") if args.tools else None
     print(f"> {len(asked)} questions, modele {args.model}, prompt {args.prompt}")

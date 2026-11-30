@@ -1,5 +1,15 @@
 # Journal des changements
 
+## 30/11/2026 — bench : questions et references en fichiers
+
+- Le dataset de `vivia-bench` passe de `src/vivia/bench/questions.toml` a
+  `benchmark_questions/` a la racine : `01.md` est la question, `01.answer.md` la reponse de
+  reference, l'id est le numero. Une question sans reference arrete la campagne.
+- Le juge compare la reponse a la reference au lieu d'une liste d'`attendus` ; la mesure de
+  code `attendus` (part des chaines presentes) disparait avec eux. Restent `exactitude`,
+  `honnetete` et `latence_s`.
+- Les 14 questions de `questions.toml` sont retirees (dans l'historique git).
+
 ## 29/11/2026 — un seul client LLM, un seul harnais d'evaluation
 
 - `vivia/llm.py` : l'appel a une API OpenAI-compatible (un tour brut `chat`, une reponse JSON

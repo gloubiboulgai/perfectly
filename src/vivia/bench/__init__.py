@@ -7,10 +7,10 @@ version d'Open WebUI.
 
 Une chaine, une commande (`vivia-bench`) :
 
-    questions.toml  ->  harness.ask  ->  judge.score  ->  rapport
-    le dataset          la reponse       les notes
+    benchmark_questions/  ->  harness.ask  ->  judge.score  ->  rapport
+    le dataset                la reponse       les notes
 
-Les questions sont ecrites a la main et commitees : des attendus tires de la reponse d'un
-modele ne mesureraient que la capacite a la repeter, et un dataset qui bouge rend deux
-campagnes incomparables.
+Les questions (`01.md`) et leurs reponses de reference (`01.answer.md`) sont ecrites a la main
+et commitees : une reference tiree de la reponse d'un modele ne mesurerait que la capacite a
+la repeter, et un dataset qui bouge rend deux campagnes incomparables.
 """

@@ -172,6 +172,16 @@ class DocumentationTests(unittest.TestCase):
         self.assertIn("op 2 -> `DMDTRG.W_CLIENT_360`\n  - Purge", text)
         self.assertNotIn("Operation 1", text)  # la description, souvent longue : dans le detail
 
+    def test_un_long_resume_est_coupe_dans_la_vue_du_flux_pas_dans_le_detail(self) -> None:
+        long = "Calcule le score " + "et encore un detail " * 20 + "FIN."
+        flow = {"name": "P_L", "purpose": "L", "operations": [operation(1, "T", [], long)]}
+        self.use({"name": "SDE_L", "flows": [flow]})
+        overview = describe_operation("P_L")
+        self.assertIn("  - Calcule le score et encore", overview)
+        self.assertIn(" …\n", overview)
+        self.assertNotIn("FIN.", overview)
+        self.assertIn("FIN.", describe_operation("P_L", 1))
+
     def test_un_champ_inconnu_ou_structure_est_montre(self) -> None:
         rich = operation(5, "SDETRG.P_X", [], "X.", {"column": "MT", "rule": "SUM"})
         rich["grain"] = "un tiers par jour"

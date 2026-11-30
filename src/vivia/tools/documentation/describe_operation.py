@@ -8,6 +8,7 @@ from vivia.oracle.format import truncate
 from vivia.tools import tool
 
 SHOWN = {"operation_nr", "target"}  # deja dans le titre
+SUMMARY_CHARS = 150  # resume d'une operation dans la vue d'un flux
 
 # --- format ---
 
@@ -25,11 +26,19 @@ def _detail(op: Operation) -> str:
     return "\n".join(lines)
 
 
+def _short(summary: str) -> str:
+    """Le resume coupe sur un mot : un long flux doit tenir en entier dans la page."""
+    summary = " ".join(summary.split())
+    if len(summary) <= SUMMARY_CHARS:
+        return summary
+    return summary[:SUMMARY_CHARS].rsplit(" ", 1)[0] + " …"
+
+
 def _flow(ops: list[Operation]) -> str:
     """Le flux en une page : son but, puis une ligne par operation."""
     lines = [f"## Flux {ops[0].chain}.{ops[0].flow}", ops[0].flow_purpose, ""]
     for op in ops:
-        lines += [f"- {op.title()}", f"  - {text(op.doc.get('summary'))}"]
+        lines += [f"- {op.title()}", f"  - {_short(text(op.doc.get('summary')))}"]
     lines.append("\nDetail : describe_operation avec `operation_nr` ; SQL : get_operation.")
     return truncate("\n".join(lines))
 

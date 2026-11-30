@@ -7,7 +7,7 @@ from vivia.documentation import Operation, text
 from vivia.oracle.format import truncate
 from vivia.tools import tool
 
-SHOWN = {"operation_nr", "description", "target"}  # deja dans le titre
+SHOWN = {"operation_nr", "target"}  # deja dans le titre
 
 # --- format ---
 

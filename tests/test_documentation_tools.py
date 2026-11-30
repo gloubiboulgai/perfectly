@@ -104,6 +104,10 @@ class DocumentationTests(unittest.TestCase):
         self.assertIn("F_CLIENT_360 op 1", find_operations(["impaye"]))  # impayes
         self.assertIn("F_CLIENT_360 op 1", find_operations(["SCORE_RISQUE"]))
 
+    def test_l_extrait_vient_du_resume_plutot_que_d_un_nom_de_table(self) -> None:
+        text = find_operations(["tiers"])  # dans le resume et dans `DMDTRG.D_TIERS`
+        self.assertIn("  - Calcule le score de risque de chaque «tiers».", text)
+
     def test_le_resume_compte_plus_que_les_transformations(self) -> None:
         text = find_operations(["risque"])
         self.assertLess(text.index("F_CLIENT_360 op 1"), text.index("P_TIERS op 3"))
@@ -153,7 +157,8 @@ class DocumentationTests(unittest.TestCase):
 
     def test_le_detail_d_une_operation_montre_tous_ses_champs(self) -> None:
         text = describe_operation("f_client_360", operation_nr=1, chain="dmd_load")
-        self.assertIn("## DMD_LOAD.F_CLIENT_360 op 1 -> `DMDTRG.W_CLIENT_360`", text)
+        self.assertIn("## DMD_LOAD.F_CLIENT_360 op 1 -> `DMDTRG.W_CLIENT_360`\n", text)
+        self.assertIn("description : Operation 1", text)  # sur sa ligne, pas dans le titre
         self.assertIn("Flux F_CLIENT_360 : Vue client consolidee", text)
         self.assertIn("summary : Calcule le score de risque", text)
         self.assertIn("source_tables :\n- DMDTRG.D_TIERS\n- DMDTRG.F_OPERATION", text)
@@ -163,8 +168,9 @@ class DocumentationTests(unittest.TestCase):
     def test_sans_numero_le_flux_tient_en_une_page(self) -> None:
         text = describe_operation("F_CLIENT_360")
         self.assertIn("## Flux DMD_LOAD.F_CLIENT_360\nVue client consolidee", text)
-        self.assertIn("op 1 -> `DMDTRG.W_CLIENT_360` — Operation 1\n  - Calcule le score", text)
-        self.assertIn("op 2 -> `DMDTRG.W_CLIENT_360` — Operation 2\n  - Purge", text)
+        self.assertIn("op 1 -> `DMDTRG.W_CLIENT_360`\n  - Calcule le score", text)
+        self.assertIn("op 2 -> `DMDTRG.W_CLIENT_360`\n  - Purge", text)
+        self.assertNotIn("Operation 1", text)  # la description, souvent longue : dans le detail
 
     def test_un_champ_inconnu_ou_structure_est_montre(self) -> None:
         rich = operation(5, "SDETRG.P_X", [], "X.", {"column": "MT", "rule": "SUM"})

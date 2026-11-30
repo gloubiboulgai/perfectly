@@ -20,12 +20,14 @@ from vivia.oracle.format import operation_title
 
 DOCS = Path("artifacts/documentation")
 
+# La prose d'abord : a egalite, `snippet` prend la premiere colonne, et une phrase du resume
+# dit mieux pourquoi l'operation est sortie qu'un nom de table.
 CREATE = """CREATE VIRTUAL TABLE operations USING fts5(
-    target, sources, flow, summary, description, transformations,
+    summary, description, transformations, target, sources, flow,
     tokenize = 'unicode61 remove_diacritics 2')"""
-# Poids BM25 dans l'ordre des colonnes : les noms d'objets, puis la prose, puis le detail.
+# Poids BM25 dans l'ordre des colonnes : la prose 2, le detail 1, les noms d'objets 3.
 # `snippet` : le passage qui a matche, dans la meilleure colonne, mots trouves entre « ».
-SEARCH = """SELECT rowid, -bm25(operations, 3.0, 3.0, 3.0, 2.0, 2.0, 1.0),
+SEARCH = """SELECT rowid, -bm25(operations, 2.0, 2.0, 1.0, 3.0, 3.0, 3.0),
     snippet(operations, -1, '«', '»', '…', 12)
 FROM operations WHERE operations MATCH :query ORDER BY 2 DESC LIMIT :limit"""
 
@@ -41,10 +43,9 @@ class Operation(NamedTuple):
     doc: dict  # l'operation telle qu'ecrite dans le JSON
 
     def title(self) -> str:
-        """Le meme en-tete que get_operation : `CHAINE.FLUX op N -> `CIBLE` — description`."""
-        return operation_title(
-            self.chain, self.flow, self.operation_nr, self.description, self.target
-        )
+        """L'en-tete de get_operation sans la description, souvent un paragraphe :
+        `CHAINE.FLUX op N -> `CIBLE``."""
+        return operation_title(self.chain, self.flow, self.operation_nr, None, self.target)
 
 
 class Hit(NamedTuple):
@@ -123,8 +124,8 @@ def _index(files: tuple[tuple[Path, float], ...]) -> tuple[sqlite3.Connection, l
     db.executemany(  # rowid implicite : position dans `found`, a partir de 1
         "INSERT INTO operations VALUES (?, ?, ?, ?, ?, ?)",
         [
-            (o.target, " ".join(o.sources), o.flow, text(o.doc.get("summary")), o.description,
-             text(o.doc.get("key_transformations")))
+            (text(o.doc.get("summary")), o.description, text(o.doc.get("key_transformations")),
+             o.target, " ".join(o.sources), o.flow)
             for o in found
         ],
     )  # fmt: skip

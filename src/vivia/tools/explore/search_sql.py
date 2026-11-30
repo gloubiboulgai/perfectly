@@ -12,8 +12,7 @@ LIMIT = 25
 
 SEARCH = (
     "SELECT chain_name, flow_name, operation_nr, operation_description, target_table, operation "
-    "FROM ({source}) WHERE validity_end_date > SYSDATE AND (UPPER(flow_name) LIKE :needle "
-    "OR UPPER(operation_description) LIKE :needle OR UPPER(operation) LIKE :needle) "
+    "FROM ({source}) WHERE validity_end_date > SYSDATE AND UPPER(operation) LIKE :needle "
     "ORDER BY chain_name, flow_name, operation_nr"
 )
 
@@ -22,8 +21,10 @@ SEARCH = (
 
 def _report(text: str, rows: list[tuple]) -> str:
     if not rows:
-        return f"Aucune operation ne contient « {text} »."
-    lines = [f"## Operations contenant « {text} »"]
+        return (
+            f"Aucun SQL ne contient « {text} ». Pour chercher par sujet metier : find_operations."
+        )
+    lines = [f"## SQL contenant « {text} »"]
     for *head, sql in rows[:LIMIT]:
         lines.append(f"- {operation_title(*head)}")
         hits = [
@@ -43,18 +44,21 @@ def _report(text: str, rows: list[tuple]) -> str:
 
 
 @tool
-def search_operations(
+def search_sql(
     text: Annotated[
         str,
-        Field(description="Case-insensitive substring (e.g. 'SDETRG.P_TIERS' or 'NVL(')."),
+        Field(
+            description="Exact fragment of code, case-insensitive "
+            "(e.g. 'SDETRG.P_TIERS' or 'NVL(')."
+        ),
     ],
 ) -> str:
-    """Find operations whose flow name, description or SQL contains `text` (25 at most).
+    """Find operations whose SQL contains `text`, an exact fragment of code (25 at most).
 
-    For the SQL, the matching lines are returned (numbered), not the whole statement: read it
-    with get_operation.
+    The matching lines are returned (numbered), not the whole statement: read it with
+    get_operation. To search by business topic, use find_operations.
 
-    Example: search_operations("SDETRG.P_TIERS")
+    Example: search_sql("SDETRG.P_TIERS")
     """
     sql = SEARCH.format(source=framework.operations())
     rows = client.fetch(sql, {"needle": f"%{text.strip().upper()}%"}, max_rows=LIMIT + 1)[1]

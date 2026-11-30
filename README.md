@@ -72,23 +72,31 @@ recoit que la question posee.
 
 ## Tools MCP
 
-14 outils, tous en lecture seule, qui renvoient du texte :
+15 outils, tous en lecture seule, qui renvoient du texte :
 
 - `src/vivia/tools/explore/` : `describe_table`, `search_objects`, `run_select`, `check_grain`,
   `list_distinct_values`, `get_dependencies`, `lookup_glossary`, `get_operation`,
-  `search_operations`, `list_operations` ;
+  `search_sql`, `list_operations` ;
 - `src/vivia/tools/lineage/` : `trace_column`, `find_impacts` ;
-- `src/vivia/tools/documentation/` : `find_operations`, `find_tables`.
+- `src/vivia/tools/documentation/` : `find_operations`, `find_tables`, `describe_operation`.
 
-`find_operations` et `find_tables` cherchent par sujet métier dans la documentation des
-chaînes, un JSON par chaîne déposé dans `artifacts/documentation/<CHAINE>.json` (`name`,
-`summary`, `flows[].operations[]` avec `operation_nr`, `description`, `source_tables`,
-`target`, `summary`, `key_transformations`). Monté en lecture seule dans le conteneur `mcp`,
-un JSON nouveau ou modifié est relu sans redémarrage. La recherche (`src/vivia/documentation.py`)
-est une table SQLite FTS5 en mémoire, sans dépendance : accents et casse ignorés, `_` sépare
-les mots, tous les mots d'un terme requis, termes en OU, classement BM25 pondéré par champ
-(cible, sources et flux, puis résumé et description, puis transformations). `find_tables`
-classe les tables écrites par les opérations trouvées avant celles qu'elles lisent.
+Les opérations ont trois outils, un par besoin : `find_operations` les trouve par sujet métier
+(une ligne par opération, l'extrait qui a matché), `describe_operation` dit ce que fait l'une
+d'elles (ou un flux entier, sans `operation_nr`), `get_operation` donne son SQL pur, avec les
+mêmes arguments. `search_sql` cherche un fragment de code exact dans le SQL. Règle de nommage :
+`find_*` cherche par sens dans la documentation, `search_*` un texte exact dans Oracle.
+
+La documentation des chaînes est un JSON par chaîne déposé dans
+`artifacts/documentation/<CHAINE>.json` (`name`, `flows[]` avec `name`, `purpose` et
+`operations[]` : `operation_nr`, `description`, `source_tables`, `target`, `summary`,
+`key_transformations`, et tout autre champ, montré par `describe_operation`). Une valeur est lue
+quel que soit son type : une liste écrite en chaîne ne casse rien. Monté en lecture seule dans
+le conteneur `mcp`, un JSON nouveau ou modifié est relu sans redémarrage. La recherche
+(`src/vivia/documentation.py`) est une table SQLite FTS5 en mémoire, sans dépendance : accents
+et casse ignorés, `_` sépare les mots, tous les mots d'un terme requis, termes en OU,
+classement BM25 pondéré par champ (cible, sources et flux, puis résumé et description, puis
+transformations). `find_tables` classe les tables écrites par les opérations trouvées avant
+celles qu'elles lisent.
 
 Un outil = un fichier `src/vivia/tools/<categorie>/<verbe_objet>.py` dont la fonction du meme
 nom est decoree par `@tool` (`vivia/tools/__init__.py`). Le fichier porte ses trois sections :
@@ -244,7 +252,7 @@ colonne manque, l'erreur liste les colonnes reelles. Chaque outil porte son SQL 
 seule la source `V_M_OPERATION_ALL` est partagee (`framework.operations()`, aussi lue par
 `lineage/build.py`). La retro-doc porte son propre SQL (`retrodoc/sql.py`).
 `get_operation(flow, operation_nr, chain)` (SQL d'un flux ou d'une operation, 200 000
-caracteres au plus), `search_operations(text)` (nom de flux, description et SQL, avec les lignes
+caracteres au plus), `search_sql(text)` (fragment de code exact dans le SQL, avec les lignes
 trouvees), `list_operations(chain, flow)` (numero, description, table cible, taille du SQL ;
 toute la chaine si le flux est omis). `get_dependencies("P_FLUX")` : un seul `SELECT` sur `V_M_TRAC_DATA`
 (`target_name`), les sources avec leur zone ; pour remonter, rappeler l'outil sur une source.

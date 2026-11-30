@@ -22,7 +22,7 @@ OPERATIONS = (
 def _report(flow: str, rows: list[tuple]) -> str:
     """SQL complet jusqu'a MAX_SQL_CHARS ; au-dela, refus (flux) ou troncature (une operation)."""
     if not rows:
-        return f"Aucune operation pour le flux {flow}. Utiliser search_operations."
+        return f"Aucune operation pour le flux {flow}. Chercher le flux avec find_operations."
     text = "\n\n".join(f"### {operation_title(*r[:5])}\n```sql\n{r[5] or ''}\n```" for r in rows)
     if len(text) <= MAX_SQL_CHARS:
         return text

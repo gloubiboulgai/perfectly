@@ -1,5 +1,19 @@
 # Journal des changements
 
+## 30/11/2026 — operations : trouver, decrire, lire
+
+- `find_operations` ne rend plus qu'une ligne par operation (le titre de `get_operation`) et
+  l'extrait qui a matche (`snippet` de FTS5) ; tous les champs restent cherches.
+- `describe_operation(flow, operation_nr, chain)` : la doc d'une operation, tous ses champs
+  (ceux qu'on ne connait pas compris) et le but de son flux ; sans `operation_nr`, le flux en
+  une page. Memes arguments que `get_operation`, qui reste le SQL pur.
+- `find_tables` : en-tete et extrait au format des autres outils.
+- `search_operations` devient `search_sql` et ne cherche plus que dans le SQL : le nom et la
+  description d'une operation se cherchent avec `find_operations`. Nommage : `find_*` par sens
+  dans la documentation, `search_*` un texte exact dans Oracle.
+- `vivia/documentation.py` lit une valeur quel que soit son type (`text`) : une chaine a la
+  place d'une liste n'est plus decoupee en caracteres. 15 outils.
+
 ## 30/11/2026 — find_operations et find_tables
 
 - Deux outils cherchent par sujet metier dans la documentation des chaines

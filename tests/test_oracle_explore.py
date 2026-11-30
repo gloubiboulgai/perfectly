@@ -9,7 +9,7 @@ from vivia.tools.explore.get_operation import get_operation
 from vivia.tools.explore.list_operations import list_operations
 from vivia.tools.explore.run_select import run_select
 from vivia.tools.explore.search_objects import LIMIT, _report, search_objects
-from vivia.tools.explore.search_operations import search_operations
+from vivia.tools.explore.search_sql import search_sql
 
 
 class SearchReportTests(unittest.TestCase):
@@ -133,8 +133,8 @@ class OracleExploreTests(unittest.TestCase):
         self.assertIn("SDE_LOAD.P_TIERS op 1 -> `P_TIERS`", result)
         self.assertIn("FROM SDAINT.V_TIERS", result)
 
-    def test_search_operations_finds_a_table_read_in_the_sql(self) -> None:
-        result = search_operations("SDAINT.V_MOUVEMENT")
+    def test_search_sql_finds_a_table_read_in_the_sql(self) -> None:
+        result = search_sql("SDAINT.V_MOUVEMENT")
         self.assertIn("P_FLUX", result)
 
     def test_list_operations_of_a_chain(self) -> None:

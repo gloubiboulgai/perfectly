@@ -48,7 +48,7 @@ A coller dans le chat Open WebUI (modele `qwen3:8b`), contre les donnees de
 - Montre-moi le SQL qui alimente P_TIERS.
 - Donne-moi l'opération 2 du flux P_FLUX, chaîne SDE_LOAD.
 
-## search_operations
+## search_sql
 
 - Quelles opérations utilisent #PNDATE# ?
 - Où est lue la vue SDAINT.V_MOUVEMENT ?

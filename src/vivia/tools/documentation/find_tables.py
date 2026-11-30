@@ -4,7 +4,7 @@ from typing import Annotated
 from pydantic import Field
 
 from vivia import documentation
-from vivia.documentation import Operation
+from vivia.documentation import Hit
 from vivia.tools import tool
 
 OPERATIONS = 100  # operations lues pour classer les tables
@@ -13,27 +13,33 @@ LIMIT = 20
 # --- format ---
 
 
-def _report(found: list[tuple[Operation, float]]) -> str:
+def _report(terms: list[str], hits: list[Hit]) -> str:
     # Score par table : d'abord comme cible (la table qui porte le sujet), puis comme source.
     scores: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
     counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    best: dict[str, Operation] = {}  # operation la plus pertinente qui ecrit la table
-    for op, score in found:
+    best: dict[str, Hit] = {}  # operation la plus pertinente qui ecrit la table
+    for hit in hits:
+        op = hit.operation
         for table, role in [(op.target, 0), *((s, 1) for s in op.sources)]:
-            scores[table][role] += score
+            scores[table][role] += hit.score
             counts[table][role] += 1
             if role == 0:
-                best.setdefault(table, op)
-    lines = []
-    for table in sorted(scores, key=lambda t: tuple(scores[t]), reverse=True)[:LIMIT]:
+                best.setdefault(table, hit)
+    tables = sorted(scores, key=lambda t: tuple(scores[t]), reverse=True)[:LIMIT]
+    lines = [f"{len(tables)} table(s) pour {', '.join(f'« {t} »' for t in terms)} :", ""]
+    for table in tables:
         written, read = counts[table]
         roles = [f"cible de {written} operation(s)"] * bool(written)
         roles += [f"source de {read}"] * bool(read)
-        op = best.get(table)
-        example = f" — {op.flow} op {op.operation_nr} : {op.summary}" if op else ""
-        lines.append(f"- `{table}` : {', '.join(roles)}{example}")
-    footer = f"\n\n{LIMIT} tables au plus. Structure : describe_table ; detail : find_operations."
-    return "\n".join(lines) + footer
+        line = f"- `{table}` : {', '.join(roles)}"
+        if hit := best.get(table):
+            op = hit.operation
+            line += f" — {op.chain}.{op.flow} op {op.operation_nr} : {hit.extract}"
+        lines.append(line)
+    lines.append(
+        f"\n{LIMIT} tables au plus. Structure : describe_table ; operations : find_operations."
+    )
+    return "\n".join(lines)
 
 
 # --- tool ---
@@ -56,10 +62,10 @@ def find_tables(
 
     Example: find_tables(["score risque", "notation client"])
     """
-    found = documentation.search(terms, OPERATIONS)
-    if not found:
+    hits = documentation.search(terms, OPERATIONS)
+    if not hits:
         raise LookupError(
             "Aucune operation documentee ne contient ces termes : essayer d'autres formulations "
             "ou synonymes, ou search_objects pour chercher par nom de table."
         )
-    return _report(found)
+    return _report(terms, hits)

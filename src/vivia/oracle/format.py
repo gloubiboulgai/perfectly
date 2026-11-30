@@ -50,5 +50,5 @@ def oracle_error(err: oracledb.Error) -> str:
 def operation_title(
     chaine: str, flux: str, nr: int, description: str | None, cible: str | None
 ) -> str:
-    """En-tete d'une operation ELT, partage par get_operation et search_operations."""
+    """En-tete d'une operation ELT, le meme dans tous les outils d'operations."""
     return f"{chaine}.{flux} op {nr} -> `{cible}`" + (f" — {description}" if description else "")

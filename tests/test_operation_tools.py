@@ -10,7 +10,7 @@ from vivia.oracle import client, framework
 from vivia.tools.explore.get_dependencies import get_dependencies
 from vivia.tools.explore.get_operation import get_operation
 from vivia.tools.explore.list_operations import list_operations
-from vivia.tools.explore.search_operations import search_operations
+from vivia.tools.explore.search_sql import search_sql
 
 SQL = "SELECT ID_TIERS,\n  NVL(SEGMENT, 'X') SEGMENT\nFROM SDAINT.V_TIERS"
 OP = ("SDE_LOAD", "P_TIERS", 1, "Alimente P_TIERS", "SDETRG.P_TIERS")
@@ -64,11 +64,11 @@ class OperationToolsTests(unittest.TestCase):
         self.assertIn("operation, validity_end_date FROM SQMINT.V_M_OPERATION_ALL)", sql)
 
     def test_search_in_sql_shows_numbered_matching_lines(self) -> None:
-        result = search_operations("nvl(")
+        result = search_sql("nvl(")
         self.assertIn("l.2 : `NVL(SEGMENT, 'X') SEGMENT`", result)
         sql, params = self.calls[-1]
-        self.assertIn("UPPER(flow_name) LIKE :needle OR UPPER(operation_description) LIKE", sql)
-        self.assertIn("UPPER(operation) LIKE :needle", sql)
+        self.assertIn("AND UPPER(operation) LIKE :needle", sql)
+        self.assertNotIn("flow_name) LIKE", sql)  # le nom et la description : find_operations
         self.assertEqual(params, {"needle": "%NVL(%"})
 
     def test_list_operations_counts_sql_lines_without_fetching_the_sql(self) -> None:

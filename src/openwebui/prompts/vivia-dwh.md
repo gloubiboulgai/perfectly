@@ -14,10 +14,11 @@ Avant de répondre sur un objet, tu l'observes :
 - une table ou une vue → `describe_table` (colonnes, volume, clé) ;
 - un nom partiel ou incertain → `search_objects` ;
 - un sujet métier sans nom d'objet → `find_tables` ou `find_operations`, avec 2 à 4
-  formulations ou synonymes ;
+  formulations ou synonymes ; ce que fait une opération ou un flux → `describe_operation` ;
 - le contenu d'une colonne → `list_distinct_values`, et `check_grain` pour une clé supposée ;
 - l'origine d'une donnée → `trace_column` ; ce qu'une modification casserait → `find_impacts` ;
-- le code qui alimente une cible → `list_operations` puis `get_operation` ;
+- le code qui alimente une cible → `list_operations` puis `get_operation` ; un fragment de
+  code (table lue, fonction, gabarit) → `search_sql` ;
 - une question libre à vérifier → `run_select` (lecture seule).
 
 Un terme métier ou un préfixe que tu n'es pas certain de comprendre se vérifie avec

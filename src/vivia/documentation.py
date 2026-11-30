@@ -1,9 +1,12 @@
-"""Documentation des chaines ELT : un JSON par chaine dans artifacts/documentation/, cherche en
-plein texte par find_operations et find_tables.
+"""Documentation des chaines ELT : un JSON par chaine dans artifacts/documentation/. Cherchee
+par find_operations et find_tables, lue par describe_operation.
 
-L'index est une table SQLite FTS5 en memoire, construite a la premiere recherche et refaite si
-un JSON change : accents et casse ignores, `_` separe les mots (`SCORE_RISQUE` contient
+L'index est une table SQLite FTS5 en memoire, construite au premier appel et refaite si un
+JSON change : accents et casse ignores, `_` separe les mots (`SCORE_RISQUE` contient
 `risque`), classement BM25 (un mot rare pese plus qu'un mot courant).
+
+Les valeurs du JSON sont lues quel que soit leur type (`text`) : une liste ecrite en chaine,
+ou des objets dans une liste, ne cassent ni l'index ni l'affichage.
 """
 
 import json
@@ -13,29 +16,56 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
+from vivia.oracle.format import operation_title
+
 DOCS = Path("artifacts/documentation")
 
 CREATE = """CREATE VIRTUAL TABLE operations USING fts5(
     target, sources, flow, summary, description, transformations,
     tokenize = 'unicode61 remove_diacritics 2')"""
 # Poids BM25 dans l'ordre des colonnes : les noms d'objets, puis la prose, puis le detail.
-SEARCH = """SELECT rowid, -bm25(operations, 3.0, 3.0, 3.0, 2.0, 2.0, 1.0) FROM operations
-WHERE operations MATCH :query ORDER BY 2 DESC LIMIT :limit"""
+# `snippet` : le passage qui a matche, dans la meilleure colonne, mots trouves entre « ».
+SEARCH = """SELECT rowid, -bm25(operations, 3.0, 3.0, 3.0, 2.0, 2.0, 1.0),
+    snippet(operations, -1, '«', '»', '…', 12)
+FROM operations WHERE operations MATCH :query ORDER BY 2 DESC LIMIT :limit"""
 
 
 class Operation(NamedTuple):
     chain: str
     flow: str
+    flow_purpose: str
     operation_nr: int
     description: str
-    sources: tuple[str, ...]
     target: str
-    summary: str
-    transformations: tuple[str, ...]
+    sources: list[str]
+    doc: dict  # l'operation telle qu'ecrite dans le JSON
+
+    def title(self) -> str:
+        """Le meme en-tete que get_operation : `CHAINE.FLUX op N -> `CIBLE` — description`."""
+        return operation_title(
+            self.chain, self.flow, self.operation_nr, self.description, self.target
+        )
 
 
-def search(terms: list[str], limit: int) -> list[tuple[Operation, float]]:
-    """(operation, score) des operations qui contiennent un des termes, meilleures d'abord.
+class Hit(NamedTuple):
+    operation: Operation
+    score: float
+    extract: str  # le passage qui a matche
+
+
+def text(value: object) -> str:
+    """Une valeur du JSON en texte : chaine telle quelle, liste jointe, le reste en JSON."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "\n".join(map(text, value))
+    return json.dumps(value, ensure_ascii=False)
+
+
+def search(terms: list[str], limit: int) -> list[Hit]:
+    """Les operations qui contiennent un des termes, meilleures d'abord.
 
     Un terme est un mot ou une expression dont tous les mots doivent apparaitre, dans
     n'importe quel ordre ; un mot trouve aussi ses suites (`operation` trouve `operations`).
@@ -45,26 +75,44 @@ def search(terms: list[str], limit: int) -> list[tuple[Operation, float]]:
     query = " OR ".join("(" + " ".join(f'"{w}"*' for w in ws) + ")" for ws in words if ws)
     if not query:
         raise ValueError("Aucun mot a chercher : donner des termes metier (ex. 'score risque').")
+    db, found = _index(_files())
+    rows = db.execute(SEARCH, {"query": query, "limit": limit}).fetchall()
+    return [
+        Hit(found[rowid - 1], score, " ".join(extract.split())) for rowid, score, extract in rows
+    ]
+
+
+def operations() -> list[Operation]:
+    """Toutes les operations documentees, dans l'ordre des JSON."""
+    return _index(_files())[1]
+
+
+def _files() -> tuple[tuple[Path, float], ...]:
+    """Les JSON et leur date : la cle du cache, qui change si un fichier change."""
     files = tuple((path, path.stat().st_mtime) for path in sorted(DOCS.glob("*.json")))
     if not files:
         raise ValueError(f"Documentation absente : deposer les <CHAINE>.json dans {DOCS}/.")
-    db, operations = _index(files)
-    rows = db.execute(SEARCH, {"query": query, "limit": limit}).fetchall()
-    return [(operations[rowid - 1], score) for rowid, score in rows]
+    return files
+
+
+def _tables(value: object) -> list[str]:
+    """Noms de tables, en liste ou dans une chaine separee par des virgules ou des blancs."""
+    names = map(text, value) if isinstance(value, list) else re.split(r"[,\s]+", text(value))
+    return [n.strip() for n in names if n.strip()]
 
 
 @lru_cache(maxsize=1)
 def _index(files: tuple[tuple[Path, float], ...]) -> tuple[sqlite3.Connection, list[Operation]]:
-    operations = [
+    found = [
         Operation(
-            doc["name"],
-            flow["name"],
-            op["operation_nr"],
-            op["description"],
-            tuple(op["source_tables"]),
-            op["target"],
-            op["summary"],
-            tuple(op["key_transformations"]),
+            text(doc.get("name")).upper(),
+            text(flow.get("name")).upper(),
+            text(flow.get("purpose")),
+            int(op["operation_nr"]),
+            text(op.get("description")),
+            text(op.get("target")),
+            _tables(op.get("source_tables")),
+            op,
         )
         for doc in (json.loads(path.read_text()) for path, _ in files)
         for flow in doc["flows"]
@@ -72,12 +120,12 @@ def _index(files: tuple[tuple[Path, float], ...]) -> tuple[sqlite3.Connection, l
     ]
     db = sqlite3.connect(":memory:", check_same_thread=False)  # lu par les threads du serveur
     db.execute(CREATE)
-    db.executemany(  # rowid implicite : position dans `operations`, a partir de 1
+    db.executemany(  # rowid implicite : position dans `found`, a partir de 1
         "INSERT INTO operations VALUES (?, ?, ?, ?, ?, ?)",
         [
-            (o.target, " ".join(o.sources), o.flow, o.summary, o.description,
-             "\n".join(o.transformations))
-            for o in operations
+            (o.target, " ".join(o.sources), o.flow, text(o.doc.get("summary")), o.description,
+             text(o.doc.get("key_transformations")))
+            for o in found
         ],
     )  # fmt: skip
-    return db, operations
+    return db, found

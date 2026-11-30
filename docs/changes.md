@@ -2,8 +2,9 @@
 
 ## 30/11/2026 — operations : trouver, decrire, lire
 
-- `find_operations` ne rend plus qu'une ligne par operation (le titre de `get_operation`) et
-  l'extrait qui a matche (`snippet` de FTS5) ; tous les champs restent cherches.
+- `find_operations` ne rend plus qu'une ligne par operation (le titre de `get_operation`, sans
+  la description) et l'extrait qui a matche (`snippet` de FTS5) ; tous les champs restent
+  cherches.
 - `describe_operation(flow, operation_nr, chain)` : la doc d'une operation, tous ses champs
   (ceux qu'on ne connait pas compris) et le but de son flux ; sans `operation_nr`, le flux en
   une page. Memes arguments que `get_operation`, qui reste le SQL pur.

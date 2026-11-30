@@ -82,8 +82,9 @@ class DocumentationTests(unittest.TestCase):
 
     def test_une_operation_trouvee_tient_en_un_titre_et_l_extrait_qui_a_matche(self) -> None:
         text = find_operations(["score risque"])
-        title = "- DMD_LOAD.F_CLIENT_360 op 1 -> `DMDTRG.W_CLIENT_360` — Operation 1"
-        self.assertIn(title, text)  # le titre de get_operation et search_sql
+        title = "- DMD_LOAD.F_CLIENT_360 op 1 -> `DMDTRG.W_CLIENT_360`\n"
+        self.assertIn(title, text)  # le titre de get_operation, sans la description
+        self.assertNotIn("Operation 1", text)
         self.assertIn("  - Calcule le «score» de «risque» de chaque tiers.", text)
         self.assertNotIn("Sources", text)  # le detail : describe_operation
         self.assertIn("describe_operation(flow, operation_nr, chain)", text)

@@ -4,7 +4,7 @@ from pydantic import Field
 
 from vivia import documentation
 from vivia.documentation import Hit
-from vivia.oracle.format import truncate
+from vivia.oracle.format import operation_title, truncate
 from vivia.tools import tool
 
 LIMIT = 15
@@ -14,8 +14,9 @@ LIMIT = 15
 
 def _report(terms: list[str], hits: list[Hit]) -> str:
     lines = [f"## Operations sur {', '.join(f'« {t} »' for t in terms)}"]
-    for op, _, extract in hits:
-        lines += [f"- {op.title()}", f"  - {extract}"]
+    for op, _, extract in hits:  # sans la description : l'extrait suffit a juger, et est court
+        title = operation_title(op.chain, op.flow, op.operation_nr, None, op.target)
+        lines += [f"- {title}", f"  - {extract}"]
     lines.append(
         f"\n{LIMIT} operations au plus. Ce qu'elle fait : describe_operation(flow, operation_nr, "
         "chain) ; son SQL : get_operation(flow, operation_nr, chain)."

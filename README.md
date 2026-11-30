@@ -72,12 +72,23 @@ recoit que la question posee.
 
 ## Tools MCP
 
-12 outils, tous en lecture seule, qui renvoient du texte :
+14 outils, tous en lecture seule, qui renvoient du texte :
 
 - `src/vivia/tools/explore/` : `describe_table`, `search_objects`, `run_select`, `check_grain`,
   `list_distinct_values`, `get_dependencies`, `lookup_glossary`, `get_operation`,
   `search_operations`, `list_operations` ;
-- `src/vivia/tools/lineage/` : `trace_column`, `find_impacts`.
+- `src/vivia/tools/lineage/` : `trace_column`, `find_impacts` ;
+- `src/vivia/tools/documentation/` : `find_operations`, `find_tables`.
+
+`find_operations` et `find_tables` cherchent par sujet métier dans la documentation des
+chaînes, un JSON par chaîne déposé dans `artifacts/documentation/<CHAINE>.json` (`name`,
+`summary`, `flows[].operations[]` avec `operation_nr`, `description`, `source_tables`,
+`target`, `summary`, `key_transformations`). Monté en lecture seule dans le conteneur `mcp`,
+un JSON nouveau ou modifié est relu sans redémarrage. La recherche (`src/vivia/documentation.py`)
+est une table SQLite FTS5 en mémoire, sans dépendance : accents et casse ignorés, `_` sépare
+les mots, tous les mots d'un terme requis, termes en OU, classement BM25 pondéré par champ
+(cible, sources et flux, puis résumé et description, puis transformations). `find_tables`
+classe les tables écrites par les opérations trouvées avant celles qu'elles lisent.
 
 Un outil = un fichier `src/vivia/tools/<categorie>/<verbe_objet>.py` dont la fonction du meme
 nom est decoree par `@tool` (`vivia/tools/__init__.py`). Le fichier porte ses trois sections :

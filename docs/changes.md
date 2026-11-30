@@ -1,5 +1,17 @@
 # Journal des changements
 
+## 30/11/2026 — find_operations et find_tables
+
+- Deux outils cherchent par sujet metier dans la documentation des chaines
+  (`artifacts/documentation/<CHAINE>.json`, monte en lecture seule dans `mcp`) :
+  `find_operations` rend des fiches (flux, `operation_nr`, cible, sources, resume,
+  transformations cles), `find_tables` les tables ecrites puis lues par ces operations.
+  `get_operation` ne change pas : il reste le SQL pur. 14 outils.
+- `vivia/documentation.py` : index SQLite FTS5 en memoire, refait si un JSON change. Chaque mot
+  est cite (la syntaxe FTS5 ne passe pas), cherche aussi en prefixe (pluriels) ; classement
+  BM25 pondere par champ. Aucune dependance ajoutee.
+- Prompt systeme : un sujet metier sans nom d'objet passe par ces deux outils.
+
 ## 30/11/2026 — bench : questions et references en fichiers
 
 - Le dataset de `vivia-bench` passe de `src/vivia/bench/questions.toml` a

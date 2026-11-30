@@ -27,7 +27,7 @@ Le fichier a trois sections, dans cet ordre (une section vide est omise) :
    `client.fetch`, formater.
 
 Ce qui sert a plusieurs outils vit hors de `vivia/tools/` : `vivia/oracle/` (`format.py`,
-`framework.py`, `identifiers.py`...) ou `vivia/lineage/` (`graph.py`). Tout module de `tools/`
+`framework.py`, `identifiers.py`...), `vivia/lineage/` (`graph.py`) ou `vivia/documentation.py`. Tout module de `tools/`
 est un outil.
 
 Regles, verifiees par `tests/test_tools_architecture.py` :

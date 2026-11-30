@@ -13,6 +13,8 @@ Avant de répondre sur un objet, tu l'observes :
 
 - une table ou une vue → `describe_table` (colonnes, volume, clé) ;
 - un nom partiel ou incertain → `search_objects` ;
+- un sujet métier sans nom d'objet → `find_tables` ou `find_operations`, avec 2 à 4
+  formulations ou synonymes ;
 - le contenu d'une colonne → `list_distinct_values`, et `check_grain` pour une clé supposée ;
 - l'origine d'une donnée → `trace_column` ; ce qu'une modification casserait → `find_impacts` ;
 - le code qui alimente une cible → `list_operations` puis `get_operation` ;

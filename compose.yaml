@@ -57,7 +57,10 @@ services:
       ORACLE_USER: ${ORACLE_USER:?set it in .env}
       ORACLE_PASSWORD: ${ORACLE_PASSWORD:?set it in .env}
     # Graphe colonne ecrit par `vivia-lineage-coverage` ; relu par trace_column/find_impacts.
-    volumes: ["./artifacts/lineage:/app/artifacts/lineage:ro"]
+    # Documentation des chaines (<CHAINE>.json) ; relue par find_operations/find_tables.
+    volumes:
+      - ./artifacts/lineage:/app/artifacts/lineage:ro
+      - ./artifacts/documentation:/app/artifacts/documentation:ro
     restart: unless-stopped
     extra_hosts: ["host.docker.internal:host-gateway"]
 

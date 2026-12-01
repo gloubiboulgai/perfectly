@@ -42,7 +42,9 @@ def chat(url: str, model: str, messages: list[dict], api_key: str = "", **option
         headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
         timeout=TIMEOUT,
     )
-    res.raise_for_status()
+    if res.is_error:  # le corps dit pourquoi : contexte trop long, message refuse...
+        message = f"{res.status_code} {res.request.url} : {res.text}"
+        raise httpx.HTTPStatusError(message, request=res.request, response=res)
     return res.json()["choices"][0]["message"]
 
 

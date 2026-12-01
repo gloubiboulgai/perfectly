@@ -2,6 +2,7 @@
 
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -180,6 +181,23 @@ class DocumentationTests(unittest.TestCase):
         self.use(TIERS, twin)
         self.assertIn("plusieurs chaines (SDE_BIS, SDE_LOAD)", describe_operation("P_TIERS", 3))
         self.assertIn("P_TIERS op 3", describe_operation("P_TIERS", 3, chain="SDE_BIS"))
+
+    def test_un_json_mal_forme_est_nomme(self) -> None:
+        folder = self.use(TIERS)
+        (folder / "CASSE.json").write_text('{"name": "CASSE", "flows": [')  # copie en cours
+        self.assertIn(f"Documentation illisible : {folder}/CASSE.json", describe_operation("P_Z"))
+        (folder / "CASSE.json").write_text('{"name": "CASSE", "flows": [{"operations": [{}]}]}')
+        self.assertIn("CASSE.json (KeyError : 'operation_nr')", find_tables(["tiers"]))
+
+    def test_des_appels_simultanes_construisent_l_index_une_seule_fois(self) -> None:
+        with mock.patch.object(documentation, "_read", wraps=documentation._read) as read:
+            threads = [threading.Thread(target=describe_operation, args=("P_TIERS",))
+                       for _ in range(8)]  # fmt: skip
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(read.call_count, 2)  # RISK et TIERS, lus une fois
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ ou des objets dans une liste, ne cassent ni l'index ni l'affichage.
 import json
 import re
 import sqlite3
+import threading
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
@@ -75,7 +76,7 @@ def search(terms: list[str], limit: int) -> list[Hit]:
     query = " OR ".join("(" + " ".join(f'"{w}"*' for w in ws) + ")" for ws in words if ws)
     if not query:
         raise ValueError("Aucun mot a chercher : donner des termes metier (ex. 'score risque').")
-    db, found = _index(_files())
+    db, found = _load()
     rows = db.execute(SEARCH, {"query": query, "limit": limit}).fetchall()
     return [
         Hit(found[rowid - 1], score, " ".join(extract.split())) for rowid, score, extract in rows
@@ -84,7 +85,18 @@ def search(terms: list[str], limit: int) -> list[Hit]:
 
 def operations() -> list[Operation]:
     """Toutes les operations documentees, dans l'ordre des JSON."""
-    return _index(_files())[1]
+    return _load()[1]
+
+
+_building = threading.Lock()
+
+
+def _load() -> tuple[sqlite3.Connection, list[Operation]]:
+    """L'index a jour. Un seul thread le construit : des appels simultanes a froid (demarrage,
+    JSON change) le construisaient chacun, et attendaient tous ~15 fois plus longtemps."""
+    files = _files()
+    with _building:
+        return _index(files)
 
 
 def _files() -> tuple[tuple[Path, float], ...]:
@@ -101,23 +113,35 @@ def _tables(value: object) -> list[str]:
     return [n.strip() for n in names if n.strip()]
 
 
+def _read(path: Path) -> list[Operation]:
+    """Les operations d'un JSON. Un fichier mal forme est nomme : sinon l'erreur (`'flows'`)
+    ne dit pas lequel corriger, et il bloque toute la documentation."""
+    try:
+        doc = json.loads(path.read_text())
+        return [
+            Operation(
+                text(doc.get("name")).upper(),
+                text(flow.get("name")).upper(),
+                text(flow.get("purpose")),
+                int(op["operation_nr"]),
+                text(op.get("description")),
+                text(op.get("target")),
+                _tables(op.get("source_tables")),
+                op,
+            )
+            for flow in doc["flows"]
+            for op in flow["operations"]
+        ]
+    except (ValueError, LookupError, TypeError, AttributeError) as err:
+        raise ValueError(
+            f"Documentation illisible : {path} ({type(err).__name__} : {err}). "
+            "Prevenir l'administrateur."
+        ) from err
+
+
 @lru_cache(maxsize=1)
 def _index(files: tuple[tuple[Path, float], ...]) -> tuple[sqlite3.Connection, list[Operation]]:
-    found = [
-        Operation(
-            text(doc.get("name")).upper(),
-            text(flow.get("name")).upper(),
-            text(flow.get("purpose")),
-            int(op["operation_nr"]),
-            text(op.get("description")),
-            text(op.get("target")),
-            _tables(op.get("source_tables")),
-            op,
-        )
-        for doc in (json.loads(path.read_text()) for path, _ in files)
-        for flow in doc["flows"]
-        for op in flow["operations"]
-    ]
+    found = [op for path, _ in files for op in _read(path)]
     db = sqlite3.connect(":memory:", check_same_thread=False)  # lu par les threads du serveur
     db.execute(CREATE)
     db.executemany(  # rowid implicite : position dans `found`, a partir de 1

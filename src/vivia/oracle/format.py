@@ -9,17 +9,22 @@ MAX_CHARS = 8000  # ~2000 tokens
 def markdown_table(
     columns: list[str], rows: list[tuple], limit: int, total: int | None = None
 ) -> str:
-    """Tableau Markdown borne a `limit` lignes, avec une note explicite si tronque."""
+    """Tableau Markdown borne a `limit` lignes, avec une note explicite si tronque. Un `|` ou
+    un retour a la ligne dans une valeur (SQL `||`, commentaire) couperait la ligne : echappes."""
     shown = rows[:limit]
     head = "| " + " | ".join(columns) + " |"
     sep = "| " + " | ".join("---" for _ in columns) + " |"
     lines = [head, sep]
-    lines += ["| " + " | ".join("" if v is None else str(v) for v in row) + " |" for row in shown]
+    lines += ["| " + " | ".join(_cell(v) for v in row) + " |" for row in shown]
     text = "\n".join(lines)
     remaining = (total if total is not None else len(rows)) - len(shown)
     if remaining > 0:
         text += f"\n\n… {remaining} ligne(s) de plus, preciser le filtre."
     return text
+
+
+def _cell(value: object) -> str:
+    return "" if value is None else " ".join(str(value).split()).replace("|", "\\|")
 
 
 def truncate(text: str, limit: int = MAX_CHARS) -> str:

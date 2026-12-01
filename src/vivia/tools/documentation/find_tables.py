@@ -5,6 +5,7 @@ from pydantic import Field
 
 from vivia import documentation
 from vivia.documentation import Hit
+from vivia.oracle.format import markdown_table
 from vivia.tools import tool
 
 OPERATIONS = 100  # operations lues pour classer les tables
@@ -17,29 +18,24 @@ def _report(terms: list[str], hits: list[Hit]) -> str:
     # Score par table : d'abord comme cible (la table qui porte le sujet), puis comme source.
     scores: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
     counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    best: dict[str, Hit] = {}  # operation la plus pertinente qui ecrit la table
+    best: dict[str, tuple] = {}  # operation la plus pertinente qui ecrit la table
     for hit in hits:
         op = hit.operation
         for table, role in [(op.target, 0), *((s, 1) for s in op.sources)]:
             scores[table][role] += hit.score
             counts[table][role] += 1
             if role == 0:
-                best.setdefault(table, hit)
+                best.setdefault(table, (op.flow, op.operation_nr, op.chain, hit.extract))
     tables = sorted(scores, key=lambda t: tuple(scores[t]), reverse=True)[:LIMIT]
-    lines = [f"{len(tables)} table(s) pour {', '.join(f'« {t} »' for t in terms)} :", ""]
-    for table in tables:
-        written, read = counts[table]
-        roles = [f"cible de {written} operation(s)"] * bool(written)
-        roles += [f"source de {read}"] * bool(read)
-        line = f"- `{table}` : {', '.join(roles)}"
-        if hit := best.get(table):
-            op = hit.operation
-            line += f" — {op.chain}.{op.flow} op {op.operation_nr} : {hit.extract}"
-        lines.append(line)
-    lines.append(
-        f"\n{LIMIT} tables au plus. Structure : describe_table ; operations : find_operations."
+    rows = [(t, *counts[t], *best.get(t, ("",) * 4)) for t in tables]
+    head = ["table", "ecrite par", "lue par", "flow", "operation_nr", "chain", "passage trouve"]
+    return (
+        f"## Tables pour {', '.join(f'« {t} »' for t in terms)}\n\n"
+        f"{markdown_table(head, rows, LIMIT)}\n\n"
+        f"Tables ecrites d'abord, {LIMIT} au plus ; `ecrite par` et `lue par` comptent les "
+        "operations trouvees. flow, operation_nr, chain : l'operation qui l'ecrit, pour "
+        "describe_operation. Structure de la table : describe_table."
     )
-    return "\n".join(lines)
 
 
 # --- tool ---

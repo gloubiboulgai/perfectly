@@ -4,7 +4,7 @@ from pydantic import Field
 
 from vivia import documentation
 from vivia.documentation import Hit
-from vivia.oracle.format import truncate
+from vivia.oracle.format import markdown_table, truncate
 from vivia.tools import tool
 
 LIMIT = 15
@@ -13,14 +13,20 @@ LIMIT = 15
 
 
 def _report(terms: list[str], hits: list[Hit]) -> str:
-    lines = [f"## Operations sur {', '.join(f'« {t} »' for t in terms)}"]
-    for op, _, extract in hits:
-        lines += [f"- {op.title()}", f"  - {extract}"]
-    lines.append(
-        f"\n{LIMIT} operations au plus. Ce qu'elle fait : describe_operation(flow, operation_nr, "
-        "chain) ; son SQL : get_operation(flow, operation_nr, chain)."
+    """Un tableau, une ligne par operation : flow, operation_nr et chain sont les arguments
+    de describe_operation et get_operation, a recopier tels quels."""
+    rows = [
+        (op.flow, op.operation_nr, op.chain, op.target, op.description, extract)
+        for op, _, extract in hits
+    ]
+    head = ["flow", "operation_nr", "chain", "cible", "description", "passage trouve"]
+    return truncate(
+        f"## Operations sur {', '.join(f'« {t} »' for t in terms)}\n\n"
+        f"{markdown_table(head, rows, LIMIT)}\n\n"
+        f"Meilleures d'abord, {LIMIT} au plus. Avec les valeurs d'une ligne : "
+        "describe_operation(flow, operation_nr, chain) dit ce qu'elle fait, "
+        "get_operation(flow, operation_nr, chain) montre son SQL."
     )
-    return truncate("\n".join(lines))
 
 
 # --- tool ---

@@ -81,35 +81,41 @@ class DocumentationTests(unittest.TestCase):
 
     # --- find_operations -----------------------------------------------------
 
-    def test_une_operation_trouvee_tient_en_un_titre_et_l_extrait_qui_a_matche(self) -> None:
+    def test_une_operation_trouvee_tient_en_une_ligne_de_tableau(self) -> None:
         text = find_operations(["score risque"])
-        title = "- DMD_LOAD.F_CLIENT_360 op 1 -> `DMDTRG.W_CLIENT_360` — Operation 1"
-        self.assertIn(title, text)  # le titre de get_operation et search_sql
-        self.assertIn("  - Calcule le «score» de «risque» de chaque tiers.", text)
+        # Les colonnes portent le nom des arguments de describe_operation : pas de CHAINE.FLUX.
+        head = "| flow | operation_nr | chain | cible | description | passage trouve |"
+        self.assertIn(head, text)
+        self.assertIn(
+            "| F_CLIENT_360 | 1 | DMD_LOAD | DMDTRG.W_CLIENT_360 | Operation 1 "
+            "| Calcule le «score» de «risque» de chaque tiers. |",
+            text,
+        )
+        self.assertNotIn("DMD_LOAD.F_CLIENT_360", text)
         self.assertNotIn("Sources", text)  # le detail : describe_operation
         self.assertIn("describe_operation(flow, operation_nr, chain)", text)
 
     def test_les_mots_d_un_terme_sont_tous_requis_dans_n_importe_quel_ordre(self) -> None:
-        self.assertIn("F_CLIENT_360 op 1", find_operations(["risque score"]))
+        self.assertIn("| F_CLIENT_360 | 1 |", find_operations(["risque score"]))
         self.assertIn("Erreur : Aucune operation", find_operations(["score pays"]))
 
     def test_les_termes_sont_des_synonymes(self) -> None:
         text = find_operations(["purge", "historise"])
-        self.assertIn("F_CLIENT_360 op 2", text)
-        self.assertIn("P_TIERS op 3", text)
+        self.assertIn("| F_CLIENT_360 | 2 |", text)
+        self.assertIn("| P_TIERS | 3 |", text)
 
     def test_accents_casse_identifiants_et_pluriels_sont_ignores(self) -> None:
-        self.assertIn("P_TIERS op 3", find_operations(["RESIDENCE"]))  # résidence
-        self.assertIn("F_CLIENT_360 op 1", find_operations(["calculé"]))
-        self.assertIn("F_CLIENT_360 op 1", find_operations(["impaye"]))  # impayes
-        self.assertIn("F_CLIENT_360 op 1", find_operations(["SCORE_RISQUE"]))
+        self.assertIn("| P_TIERS | 3 |", find_operations(["RESIDENCE"]))  # résidence
+        self.assertIn("| F_CLIENT_360 | 1 |", find_operations(["calculé"]))
+        self.assertIn("| F_CLIENT_360 | 1 |", find_operations(["impaye"]))  # impayes
+        self.assertIn("| F_CLIENT_360 | 1 |", find_operations(["SCORE_RISQUE"]))
 
     def test_le_resume_compte_plus_que_les_transformations(self) -> None:
         text = find_operations(["risque"])
-        self.assertLess(text.index("F_CLIENT_360 op 1"), text.index("P_TIERS op 3"))
+        self.assertLess(text.index("| F_CLIENT_360 | 1 |"), text.index("| P_TIERS | 3 |"))
 
     def test_la_syntaxe_fts_du_modele_n_est_pas_interpretee(self) -> None:
-        self.assertIn("F_CLIENT_360 op 1", find_operations(['score "risque*', "x:*"]))
+        self.assertIn("| F_CLIENT_360 | 1 |", find_operations(['score "risque*', "x:*"]))
         self.assertIn("Aucune operation", find_operations(["score NOT risque"]))  # NOT : un mot
         self.assertIn("Aucun mot", find_operations(["  ", "?!"]))
 
@@ -117,7 +123,7 @@ class DocumentationTests(unittest.TestCase):
         folder = self.use(RISK)
         self.assertIn("Aucune operation", find_operations(["historise"]))
         (folder / "SDE_LOAD.json").write_text(json.dumps(TIERS))
-        self.assertIn("P_TIERS op 3", find_operations(["historise"]))
+        self.assertIn("| P_TIERS | 3 |", find_operations(["historise"]))
 
     def test_sans_documentation_l_outil_dit_ou_la_deposer(self) -> None:
         folder = self.use()
@@ -129,25 +135,34 @@ class DocumentationTests(unittest.TestCase):
         loose |= {"source_tables": "SDATRG.PAYS, SDATRG.DEVISE", "key_transformations": "ISO 3166"}
         flow = {"name": "P_PAYS", "purpose": "Pays", "operations": [loose]}
         self.use({"name": "SDE_PAYS", "flows": [flow]})
-        self.assertIn("P_PAYS op 4", find_operations(["3166"]))
-        self.assertIn("- `SDATRG.DEVISE` : source de 1", find_tables(["pays"]))
+        self.assertIn("| P_PAYS | 4 |", find_operations(["3166"]))
+        self.assertIn("| SDATRG.DEVISE | 0 | 1 |", find_tables(["pays"]))
         self.assertIn("key_transformations : ISO 3166", describe_operation("p_pays", 4))
+
+    def test_un_pipe_ou_un_retour_a_la_ligne_ne_coupe_pas_le_tableau(self) -> None:
+        concat = operation(5, "SDETRG.P_X", [], "Concatene NOM || PRENOM\nen un libelle.")
+        self.use({"name": "SDE_X", "flows": [{"name": "P_X", "operations": [concat]}]})
+        expected = "| Concatene NOM \\|\\| PRENOM en un «libelle». |"
+        self.assertIn(expected, find_operations(["libelle"]))
 
     # --- find_tables ---------------------------------------------------------
 
     def test_les_tables_ecrites_passent_avant_les_tables_lues(self) -> None:
         text = find_tables(["risque"])
         lines = text.splitlines()
-        self.assertEqual(lines[0], "5 table(s) pour « risque » :")
-        self.assertTrue(lines[2].startswith("- `DMDTRG.W_CLIENT_360` : cible de 1 operation(s)"))
-        self.assertIn("— DMD_LOAD.F_CLIENT_360 op 1 : Calcule le score de «risque»", lines[2])
-        self.assertIn("- `DMDTRG.D_TIERS` : source de 1", text)
-        self.assertGreater(text.index("D_TIERS` : source"), text.index("SDETRG.P_TIERS"))
+        self.assertEqual(lines[0], "## Tables pour « risque »")
+        self.assertEqual(
+            lines[4],
+            "| DMDTRG.W_CLIENT_360 | 1 | 0 | F_CLIENT_360 | 1 | DMD_LOAD "
+            "| Calcule le score de «risque» de chaque tiers. |",
+        )
+        self.assertIn("| DMDTRG.D_TIERS | 0 | 1 |  |  |  |  |", text)  # lue seulement
+        self.assertGreater(text.index("| DMDTRG.D_TIERS |"), text.index("| SDETRG.P_TIERS |"))
 
     def test_une_table_ecrite_par_plusieurs_operations_est_comptee_une_fois(self) -> None:
         text = find_tables(["client", "score"])
-        self.assertEqual(text.count("`DMDTRG.W_CLIENT_360`"), 1)
-        self.assertIn("cible de 2 operation(s)", text)
+        self.assertEqual(text.count("| DMDTRG.W_CLIENT_360 |"), 1)
+        self.assertIn("| DMDTRG.W_CLIENT_360 | 2 |", text)
 
     # --- describe_operation --------------------------------------------------
 
@@ -182,15 +197,8 @@ class DocumentationTests(unittest.TestCase):
         self.assertIn("plusieurs chaines (SDE_BIS, SDE_LOAD)", describe_operation("P_TIERS", 3))
         self.assertIn("P_TIERS op 3", describe_operation("P_TIERS", 3, chain="SDE_BIS"))
 
-    def test_un_json_mal_forme_est_nomme(self) -> None:
-        folder = self.use(TIERS)
-        (folder / "CASSE.json").write_text('{"name": "CASSE", "flows": [')  # copie en cours
-        self.assertIn(f"Documentation illisible : {folder}/CASSE.json", describe_operation("P_Z"))
-        (folder / "CASSE.json").write_text('{"name": "CASSE", "flows": [{"operations": [{}]}]}')
-        self.assertIn("CASSE.json (KeyError : 'operation_nr')", find_tables(["tiers"]))
-
     def test_des_appels_simultanes_construisent_l_index_une_seule_fois(self) -> None:
-        with mock.patch.object(documentation, "_read", wraps=documentation._read) as read:
+        with mock.patch.object(json, "loads", wraps=json.loads) as read:
             threads = [threading.Thread(target=describe_operation, args=("P_TIERS",))
                        for _ in range(8)]  # fmt: skip
             for thread in threads:

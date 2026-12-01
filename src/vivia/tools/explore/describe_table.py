@@ -93,25 +93,19 @@ def profile_text(s: dict, rows: int) -> str:
     return ", ".join(parts)
 
 
-def _cell(text: object) -> str:
-    """Un `|` dans un commentaire ou une valeur couperait la ligne du tableau."""
-    return str(text).replace("|", "\\|") if text else ""
-
-
 def _profil(column: str, profile: dict | None) -> tuple[str, ...]:
     """La cellule `profil` d'une colonne, ou rien quand aucun profil n'a ete calcule."""
     if not profile:
         return ()
     stats = profile["columns"].get(column)
-    return (_cell(profile_text(stats, profile["rows"])) if stats else "",)
+    return (profile_text(stats, profile["rows"]) if stats else "",)
 
 
 def columns_table(cols: list[tuple], profile: dict | None) -> str:
     """Une ligne par colonne ; la colonne `profil` n'existe que si le profil a ete calcule."""
     head = ["colonne", "type", "null", "commentaire"] + (["profil"] if profile else [])
     rows = [
-        (f"`{c}`", t, "oui" if n == "Y" else "non", _cell(m), *_profil(c, profile))
-        for c, t, n, m in cols
+        (f"`{c}`", t, "oui" if n == "Y" else "non", m, *_profil(c, profile)) for c, t, n, m in cols
     ]
     return markdown_table(head, rows, len(rows))
 

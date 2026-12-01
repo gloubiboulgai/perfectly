@@ -17,28 +17,27 @@ COLUMNS = (
     ("DT_FIN", "DATE"),
     ("NOTE", "CLOB"),
 )
-# COUNT(*) puis, par colonne : non nuls, distinctes, min, max, mesure x, mesure y.
-STATS = (
-    2000,
-    2000, 2000, 1, 2000, 0, 0,
-    1960, 3, "A", "S", None, None,
-    2000, 5, datetime(2019, 1, 1), datetime(9999, 12, 31), 1420, 0,
-)  # fmt: skip
-FREQUENT = [("A", 1640, 0), ("C", 300, 0), ("S", 20, 0), (None, 40, 0)]
+
+
+def table(n: int) -> list[tuple]:
+    """`n` lignes (ID, CD_STATUT, DT_FIN) ; sur 2000 : A 1640, C 300, S 20, NULL 40 et 1420
+    fins de validite au 9999-12-31."""
+    statut = ["A"] * 1640 + ["C"] * 300 + ["S"] * 20 + [None] * 40
+    return [
+        (i + 1, statut[i % 2000],
+         datetime(9999, 12, 31) if i % 2000 < 1420 else datetime(2019, 1, 1))
+        for i in range(n)
+    ]  # fmt: skip
 
 
 class Oracle:
     """Repond selon la requete et garde celles qu'on lui a posees."""
 
     def __init__(
-        self,
-        sample_rows: int = 2000,
-        no_sample: bool = False,
-        count_fails: bool = False,
-        first_rows: int = 5000,
+        self, sample_rows: int = 2000, no_sample: bool = False, first_rows: int = 5000
     ) -> None:
         self.sql, self.sample_rows, self.no_sample = [], sample_rows, no_sample
-        self.count_fails, self.first_rows = count_fails, first_rows
+        self.first_rows = first_rows
 
     def __call__(
         self,
@@ -48,92 +47,67 @@ class Oracle:
         max_seconds: float | None = None,
     ) -> tuple[list, list]:
         self.sql.append(sql)
-        if sql.startswith("SELECT COUNT(*) FROM "):
-            if self.count_fails:
-                raise oracledb.DatabaseError("DPY-4024")
-            return [], [(12_345_678,)]
-        if "GROUPING SETS" in sql:
-            return [], FREQUENT
         if self.no_sample and "SAMPLE" in sql:
             raise oracledb.DatabaseError("ORA-01446")
         rows = self.sample_rows if "SAMPLE" in sql else self.first_rows
-        return [], [(rows, *STATS[1:])]
+        return [], table(min(rows, max_rows))
 
 
 class ProfileTests(unittest.TestCase):
     def run_profile(
-        self,
-        sample_rows: int = 2000,
-        no_sample: bool = False,
-        count_fails: bool = False,
-        first_rows: int = 5000,
+        self, sample_rows: int = 2000, no_sample: bool = False, first_rows: int = 5000
     ) -> tuple[dict, Oracle]:
-        oracle = Oracle(sample_rows, no_sample, count_fails, first_rows)
+        oracle = Oracle(sample_rows, no_sample, first_rows)
         with mock.patch.object(client, "fetch", oracle):
             result = prof.profile("SDETRG", "P_TIERS", COLUMNS)
         assert result is not None
         return result, oracle
 
-    def test_one_aggregate_query_and_one_for_the_codes_and_lobs_are_skipped(self) -> None:
+    def test_a_single_query_reads_the_sample_without_the_lobs(self) -> None:
         result, oracle = self.run_profile()
-        self.assertEqual(len(oracle.sql), 3)  # profil, valeurs des codes, nombre total de lignes
-        self.assertIn("SAMPLE BLOCK (1) SEED (42)", oracle.sql[0])
-        self.assertNotIn("NOTE", oracle.sql[0])
-        self.assertIn('GROUPING SETS (("CD_STATUT"))', oracle.sql[1])  # un code, pas la date
+        self.assertEqual(len(oracle.sql), 1)  # ni COUNT(*) de la table, ni requete par mesure
+        self.assertEqual(
+            oracle.sql[0],
+            'SELECT "ID", "CD_STATUT", "DT_FIN" FROM SDETRG.P_TIERS '
+            "SAMPLE BLOCK (1) SEED (42) FETCH FIRST 5000 ROWS ONLY",
+        )
         self.assertEqual((result["rows"], result["sampled"]), (2000, True))
-        self.assertEqual((result["total"], result["total_kind"]), (12_345_678, "exact"))
-        self.assertEqual(oracle.sql[2], "SELECT COUNT(*) FROM SDETRG.P_TIERS")
+        # 1 % des blocs : le total est extrapole de l'echantillon.
+        self.assertEqual((result["total"], result["total_kind"]), (200_000, "estime"))
         # La valeur NULL n'est pas une valeur frequente : elle a sa propre part de nulls.
         self.assertEqual(
             result["columns"]["CD_STATUT"]["values"], [("A", 1640), ("C", 300), ("S", 20)]
         )
+        self.assertEqual(result["columns"]["ID"]["values"], [])  # 2000 valeurs : pas un code
         self.assertNotIn("NOTE", result["columns"])
 
     def test_a_too_small_sample_falls_back_to_the_first_rows_which_are_then_the_whole_table(
         self,
     ) -> None:
-        result, oracle = self.run_profile(sample_rows=50)
+        result, oracle = self.run_profile(sample_rows=50, first_rows=3000)
         self.assertFalse(result["sampled"])
         self.assertNotIn("SAMPLE", oracle.sql[1])
-        self.assertIn("FETCH FIRST 100000 ROWS ONLY", oracle.sql[1])
-        # Moins de 100 000 lignes lues : c'est toute la table, inutile de la recompter.
-        self.assertEqual((result["total"], result["total_kind"]), (5000, "exact"))
-        self.assertFalse(any(q.startswith("SELECT COUNT(*) FROM ") for q in oracle.sql))
+        self.assertIn("FETCH FIRST 5000 ROWS ONLY", oracle.sql[1])
+        # Moins de 5000 lignes lues : c'est toute la table, comptee sans requete de plus.
+        self.assertEqual((result["total"], result["total_kind"]), (3000, "exact"))
 
-    def test_when_the_count_times_out_the_total_is_estimated_or_a_minimum(self) -> None:
-        result, _ = self.run_profile(count_fails=True)
-        self.assertEqual((result["total"], result["total_kind"]), (200_000, "estime"))
-        capped, _ = self.run_profile(no_sample=True, count_fails=True, first_rows=prof.MAX_ROWS)
-        self.assertEqual((capped["total"], capped["total_kind"]), (prof.MAX_ROWS, "minimum"))
+    def test_a_capped_read_gives_a_minimum(self) -> None:
+        sampled, _ = self.run_profile(sample_rows=prof.MAX_ROWS)
+        self.assertEqual((sampled["total"], sampled["total_kind"]), (500_000, "minimum"))
+        first, _ = self.run_profile(no_sample=True, first_rows=prof.MAX_ROWS)
+        self.assertEqual((first["total"], first["total_kind"]), (prof.MAX_ROWS, "minimum"))
 
     def test_a_view_that_refuses_sample_falls_back_too(self) -> None:
         result, _ = self.run_profile(no_sample=True)
         self.assertFalse(result["sampled"])
 
+    def test_an_empty_object_has_empty_columns(self) -> None:
+        result, _ = self.run_profile(sample_rows=0, first_rows=0)
+        self.assertEqual((result["rows"], result["total"]), (0, 0))
+        self.assertEqual(result["columns"]["ID"]["non_null"], 0)
+
     def test_a_table_with_only_lob_columns_has_no_profile(self) -> None:
         self.assertIsNone(prof.profile("S", "T", (("NOTE", "CLOB"),)))
-
-    def test_wide_tables_are_split_in_batches(self) -> None:
-        columns = tuple((f"C{i}", "NUMBER") for i in range(prof.BATCH + 5))
-        calls = []
-
-        def fetch(
-            sql: str,
-            params: dict | None = None,
-            max_rows: int = 0,
-            max_seconds: float | None = None,
-        ) -> tuple[list, list]:
-            calls.append(sql)
-            if "GROUPING SETS" in sql:
-                return [], []
-            n = sql.count('COUNT("C')
-            return [], [(5000, *([5000, 10, 1, 9, 0, 0] * n))]
-
-        with mock.patch.object(client, "fetch", fetch):
-            result = prof.profile("S", "T", columns)
-        assert result is not None
-        self.assertEqual(len(calls), 2 + 1 + 1)  # 2 lots, les colonnes de codes, le total
-        self.assertEqual(len(result["columns"]), prof.BATCH + 5)
 
 
 class TextTests(unittest.TestCase):
@@ -152,7 +126,7 @@ class TextTests(unittest.TestCase):
         self.assertIn("~1 500 000 (estimation)", fmt.volume_text(base | {"total_kind": "estime"}))
         self.assertIn("au moins 1 500 000", fmt.volume_text(base | {"total_kind": "minimum"}))
         first = base | {"sampled": False, "rows": prof.MAX_ROWS}
-        self.assertIn("les 100 000 premieres lignes (non aleatoire)", fmt.volume_text(first))
+        self.assertIn("les 5 000 premieres lignes (non aleatoire)", fmt.volume_text(first))
         whole = base | {"sampled": False, "rows": 40, "total": 40}
         self.assertIn("calcule sur toutes les lignes", fmt.volume_text(whole))
 
@@ -182,7 +156,8 @@ class TextTests(unittest.TestCase):
         cols = [("ID", "NUMBER", "N", None), ("NOTE", "CLOB", "Y", None)]
         report = fmt.report(obj, cols, [], [], None, self.result)
         self.assertIn(
-            "Lignes : 12 345 678. Profil calcule sur un echantillon aleatoire de 2 000 lignes.",
+            "Lignes : ~200 000 (estimation). Profil calcule sur un echantillon aleatoire de "
+            "2 000 lignes.",
             report,
         )
         self.assertNotIn("blocs", report)
@@ -193,3 +168,10 @@ class TextTests(unittest.TestCase):
         self.assertIn("Profil non calcule (ORA-00942).", failed)
         self.assertIn("| colonne | type | null | commentaire |", failed)  # sans profil
         self.assertNotIn("profil |", failed)
+
+    def test_the_index_of_the_primary_key_is_not_repeated(self) -> None:
+        obj = ObjectName("SDETRG", "P_TIERS")
+        uniques = [("SYS_C0012345", "ID"), ("UK_CODE", "CODE"), ("UK_CODE", "PAYS")]
+        keys = fmt.report(obj, [("ID", "NUMBER", "N", None)], [("ID",)], uniques, None)
+        self.assertIn("Cle primaire : ID\nIndex unique `UK_CODE` : CODE, PAYS", keys)
+        self.assertNotIn("SYS_C", keys)

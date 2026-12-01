@@ -26,19 +26,14 @@ PK = """
     WHERE ac.owner = :owner AND ac.table_name = :name AND ac.constraint_type = 'P'
     ORDER BY acc.position
 """
-# Sans l'index qui applique la cle primaire : il la repeterait, sous un nom genere
-# (`SYS_C0012345`) quand la contrainte est declaree sans nom.
 UNIQUE_INDEXES = """
     SELECT ai.index_name, aic.column_name
     FROM all_indexes ai JOIN all_ind_columns aic
       ON aic.index_owner = ai.owner AND aic.index_name = ai.index_name
     WHERE ai.owner = :owner AND ai.table_name = :name AND ai.uniqueness = 'UNIQUE'
-      AND ai.index_name NOT IN (
-        SELECT ac.index_name FROM all_constraints ac
-        WHERE ac.owner = :owner AND ac.table_name = :name AND ac.constraint_type = 'P')
     ORDER BY ai.index_name, aic.column_position
 """
-PARTITIONED = "SELECT partitioned FROM all_tables WHERE owner = :owner AND table_name = :name"
+# Pas de ligne : table non partitionnee.
 PARTITION_KIND = (
     "SELECT partitioning_type FROM all_part_tables WHERE owner = :owner AND table_name = :name"
 )
@@ -127,9 +122,13 @@ def _keys(pk: list[tuple], uniques: list[tuple]) -> list[str]:
     groups: dict[str, list[str]] = {}
     for index, column in uniques:
         groups.setdefault(index, []).append(column)
+    # Sans l'index qui applique la cle primaire : il la repeterait, sous un nom genere
+    # (`SYS_C0012345`) quand la contrainte est declaree sans nom.
+    keys = [c for (c,) in pk]
+    groups = {i: c for i, c in groups.items() if c != keys}
     lines = ["", "### Cles"]
-    if pk:
-        lines.append(f"Cle primaire : {', '.join(c for (c,) in pk)}")
+    if keys:
+        lines.append(f"Cle primaire : {', '.join(keys)}")
     lines += [f"Index unique `{i}` : {', '.join(c)}" for i, c in groups.items()]
     if not pk and not groups:
         lines.append("Aucune cle declaree : etablir le grain avec check_grain.")
@@ -185,11 +184,8 @@ def describe_table(
         raise LookupError(f"{obj} introuvable. Utiliser search_objects pour verifier le nom.")
     pk = client.fetch(PK, params)[1]
     uniques = client.fetch(UNIQUE_INDEXES, params)[1]
-    part = client.fetch(PARTITIONED, params)[1]
-    partition_kind = None
-    if part and part[0][0] == "YES":
-        kind = client.fetch(PARTITION_KIND, params)[1]
-        partition_kind = kind[0][0] if kind else "oui (type inconnu)"
+    part = client.fetch(PARTITION_KIND, params)[1]
+    partition_kind = part[0][0] if part else None
     try:  # le profil enrichit la fiche : sa panne ne doit jamais la faire echouer
         profile = profile_of_the_day(obj.schema, obj.name, tuple((c, t) for c, t, _, _ in cols))
     except oracledb.DatabaseError as err:

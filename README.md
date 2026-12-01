@@ -279,14 +279,15 @@ DSN du conteneur donne `socket.gaierror: Name or service not known`.
 Sans ce conteneur, `tests/test_oracle_explore.py` se saute proprement (`unittest.SkipTest`) ;
 `test_sql_guard.py` et `test_oracle_identifiers.py` tournent sans base.
 
-`describe_table` donne le nombre de lignes (`COUNT(*)` ; estime a partir de l'echantillon si le
-comptage depasse 20 s) et profile chaque colonne sur un echantillon des donnees
-(`oracle/profile.py`), sans les statistiques Oracle (vides) : echantillon aleatoire de 100 000
-lignes au plus, ou les 100 000 premieres lignes si la table est petite ou si SAMPLE est refuse (vue
-complexe) ; la fiche dit lequel. Par colonne : nulls, valeurs distinctes (`APPROX_COUNT_DISTINCT`,
-a 1-2 % pres), bornes, valeurs frequentes des colonnes de codes (30 valeurs ou moins) et valeurs
-sentinelles (`9999-12-31`, `-1`, `N/A`... : liste `SENTINELS`). Aucun parametre. Garde en memoire
-pour la journee ; la retro-doc utilise le meme calcul.
+`describe_table` profile chaque colonne sur un echantillon des donnees (`oracle/profile.py`),
+sans les statistiques Oracle (vides) : une seule requete lit un echantillon aleatoire de 5 000
+lignes au plus, ou les 5 000 premieres lignes si la table est petite ou si SAMPLE est refuse (vue
+complexe) ; la fiche dit lequel. Les mesures sont calculees en Python : la base ne relit jamais
+l'echantillon et ne compte jamais la table entiere. Le nombre de lignes est exact si toute la
+table a ete lue, sinon extrapole de l'echantillon (`COUNT(*)` exact : `run_select`). Par colonne :
+nulls, valeurs distinctes, bornes, valeurs frequentes des colonnes de codes (30 valeurs ou moins)
+et valeurs sentinelles (`9999-12-31`, `-1`, `N/A`... : liste `SENTINELS`). Aucun parametre. Garde
+en memoire pour la journee ; la retro-doc utilise le meme calcul.
 
 ## Lineage SQL
 

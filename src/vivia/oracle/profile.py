@@ -1,10 +1,12 @@
 """Profil d'une table ou vue calcule a la main sur un echantillon : les statistiques Oracle
 (NUM_ROWS, ALL_TAB_COL_STATISTICS) sont vides sur ces tables.
 
-Une requete d'agregats par lot de colonnes (nulls, valeurs distinctes, min, max), puis une seule
-requete GROUPING SETS pour les valeurs frequentes des colonnes de codes.
+Une seule requete lit l'echantillon (MAX_ROWS lignes au plus) ; nulls, valeurs distinctes,
+bornes et valeurs frequentes sont calcules ici. La table n'est jamais comptee en entier : sur
+une grosse table ou une vue, un COUNT(*) coute plus que tout le reste.
 """
 
+from collections import Counter
 from datetime import date
 from functools import lru_cache
 
@@ -12,28 +14,19 @@ import oracledb
 
 from vivia.oracle import client
 
-MAX_ROWS = 100_000  # lignes lues au plus pour le profil
-SAMPLE = f"SELECT * FROM {{obj}} SAMPLE BLOCK (1) SEED (42) FETCH FIRST {MAX_ROWS} ROWS ONLY"
-FIRST = f"SELECT * FROM {{obj}} FETCH FIRST {MAX_ROWS} ROWS ONLY"
-MIN_SAMPLE = 1000  # en dessous, l'echantillon par blocs est maigre : on lit le debut de la table
-BATCH = 120  # colonnes par requete (6 expressions chacune ; Oracle limite a 1000 par requete)
+MAX_ROWS = 5_000  # lignes lues au plus pour le profil
+SAMPLE = "SELECT {cols} FROM {obj} SAMPLE BLOCK (1) SEED (42) FETCH FIRST {n} ROWS ONLY"
+FIRST = "SELECT {cols} FROM {obj} FETCH FIRST {n} ROWS ONLY"
+MIN_SAMPLE = 500  # en dessous, l'echantillon par blocs est maigre : on lit le debut de la table
+PERCENT = 100  # SAMPLE BLOCK (1) : une ligne de l'echantillon vaut ~100 lignes de la table
 MAX_VALUES = 30  # au plus 30 valeurs distinctes : une colonne de codes, dont on liste les valeurs
-MAX_CODES = 40  # colonnes de codes dont on liste les valeurs
-TIMEOUT = 20  # secondes par requete
+TIMEOUT = 10  # secondes par requete
 
 # Valeurs « bouchon » mises a la place d'un NULL (a completer avec celles de la banque).
 SENTINELS = {"N/A", "NA", "ND", "N.D.", "NULL", "INCONNU", "UNKNOWN", "-", "?", "-1"}
 
 _NUMBER = {"NUMBER", "FLOAT", "INTEGER", "BINARY_FLOAT", "BINARY_DOUBLE"}
 _TEXT = {"VARCHAR2", "NVARCHAR2", "CHAR", "NCHAR", "RAW"}
-_EXTRA = {  # 2 mesures par type : negatifs et zeros / dates sentinelles haute et basse
-    "num": ("SUM(CASE WHEN {q} < 0 THEN 1 ELSE 0 END)", "SUM(CASE WHEN {q} = 0 THEN 1 ELSE 0 END)"),
-    "date": (
-        "SUM(CASE WHEN {q} >= DATE '9999-01-01' THEN 1 ELSE 0 END)",
-        "SUM(CASE WHEN {q} <= DATE '1900-01-01' THEN 1 ELSE 0 END)",
-    ),
-    "text": ("NULL", "NULL"),
-}
 
 
 def kind(data_type: str) -> str | None:
@@ -45,80 +38,52 @@ def kind(data_type: str) -> str | None:
     return "text" if data_type in _TEXT else None
 
 
-def _stats(source: str, columns: list[tuple[str, str]]) -> tuple[int, dict]:
-    """(lignes de l'echantillon, {colonne: mesures}) pour un lot de colonnes."""
-    exprs = []
-    for name, k in columns:
-        q = f'"{name}"'
-        exprs += [f"COUNT({q})", f"APPROX_COUNT_DISTINCT({q})", f"MIN({q})", f"MAX({q})"]
-        exprs += [e.format(q=q) for e in _EXTRA[k]]
-    sql = f"SELECT COUNT(*), {', '.join(exprs)} FROM ({source})"
-    row = client.fetch(sql, max_seconds=TIMEOUT)[1][0]
-    stats = {}
-    for i, (name, k) in enumerate(columns):
-        n, distinct, lo, hi, x, y = row[1 + 6 * i : 7 + 6 * i]
-        stats[name] = {
-            "kind": k, "non_null": n or 0, "distinct": distinct or 0, "min": lo, "max": hi,
-            "x": x or 0, "y": y or 0, "values": [],
-        }  # fmt: skip
-    return row[0], stats
-
-
-def _frequent(source: str, codes: list[str]) -> dict[str, list[tuple]]:
-    """Les 5 valeurs les plus frequentes de chaque colonne de `codes`, en une seule passe."""
-    cols = ", ".join(f'"{c}"' for c in codes)
-    sets = ", ".join(f'("{c}")' for c in codes)
-    flags = ", ".join(f'GROUPING("{c}")' for c in codes)
-    sql = f"SELECT {cols}, COUNT(*), {flags} FROM ({source}) GROUP BY GROUPING SETS ({sets})"
-    rows = client.fetch(sql, max_rows=5000, max_seconds=TIMEOUT)[1]
-    found: dict[str, list[tuple]] = {c: [] for c in codes}
-    for row in rows:
-        for i, c in enumerate(codes):
-            if row[len(codes) + 1 + i] == 0 and row[i] is not None:  # ligne du groupe de `c`
-                found[c].append((row[i], row[len(codes)]))
-    return {c: sorted(v, key=lambda x: -x[1])[:5] for c, v in found.items()}
-
-
-def _total(obj: str, rows: int, sampled: bool) -> tuple[int, str]:
-    """(nombre de lignes de `obj`, "exact" | "estime" | "minimum")."""
-    if not sampled and rows < MAX_ROWS:
-        return rows, "exact"  # toute la table a ete lue
-    try:
-        return client.fetch(f"SELECT COUNT(*) FROM {obj}", max_seconds=TIMEOUT)[1][0][0], "exact"
-    except oracledb.DatabaseError:  # delai depasse : a defaut, on extrapole l'echantillon
-        return (rows * 100, "estime") if sampled and rows < MAX_ROWS else (rows, "minimum")
+def stats(values: list, k: str) -> dict:
+    """Les mesures d'une colonne. `x`, `y` : nombres negatifs (num) ; dates en 9999 et
+    <= 1900-01-01 (date)."""
+    present = [v for v in values if v is not None]
+    counts = Counter(present)
+    if k == "num":
+        x, y = sum(v < 0 for v in present), 0
+    elif k == "date":
+        x = sum(v.year == 9999 for v in present)
+        y = sum(v.date() <= date(1900, 1, 1) for v in present)
+    else:
+        x = y = 0
+    frequent = counts.most_common(5) if len(counts) <= MAX_VALUES and k != "date" else []
+    return {
+        "kind": k, "non_null": len(present), "distinct": len(counts),
+        "min": min(present, default=None), "max": max(present, default=None),
+        "x": x, "y": y, "values": frequent,
+    }  # fmt: skip
 
 
 def profile(owner: str, name: str, columns: tuple[tuple[str, str], ...]) -> dict | None:
     """{rows, sampled, total, total_kind, columns} ; None si aucune colonne n'est profilable.
 
-    `rows` : lignes sur lesquelles le profil est calcule (echantillon de blocs, ou 100 000
-    premieres lignes quand l'echantillon est trop petit ou que SAMPLE est refuse sur une vue) ;
-    `total` : nombre de lignes de l'objet (COUNT(*), a defaut estime : `total_kind`).
+    `rows` : lignes sur lesquelles le profil est calcule (echantillon de blocs, ou premieres
+    lignes quand l'echantillon est trop petit ou que SAMPLE est refuse sur une vue) ;
+    `total` : nombre de lignes de l'objet, exact si tout a ete lu, sinon deduit (`total_kind`).
     """
     cols = [(c, k) for c, t in columns if (k := kind(t))]
     if not cols:
         return None
-    batches = [cols[i : i + BATCH] for i in range(0, len(cols), BATCH)]
-    for sampled, template in ((True, SAMPLE), (False, FIRST)):
-        source = template.format(obj=f"{owner}.{name}")
-        try:
-            rows, stats = _stats(source, batches[0])
-        except oracledb.DatabaseError:
-            if not sampled:
-                raise
-            continue  # ex. ORA-01446 : pas de SAMPLE sur cette vue
-        if rows >= MIN_SAMPLE or not sampled:
-            break
-    for batch in batches[1:]:
-        stats |= _stats(source, batch)[1]
-    codes = [c for c, s in stats.items() if 0 < s["distinct"] <= MAX_VALUES and s["kind"] != "date"]
-    if rows and codes:
-        for c, values in _frequent(source, codes[:MAX_CODES]).items():
-            stats[c]["values"] = values
-    total, total_kind = _total(f"{owner}.{name}", rows, sampled)
-    return {"rows": rows, "sampled": sampled, "total": total, "total_kind": total_kind,
-            "columns": stats}  # fmt: skip
+    query = {"cols": ", ".join(f'"{c}"' for c, _ in cols), "obj": f"{owner}.{name}", "n": MAX_ROWS}
+    try:
+        rows, sampled = client.fetch(SAMPLE.format(**query), None, MAX_ROWS, TIMEOUT)[1], True
+    except oracledb.DatabaseError:  # ex. ORA-01446 : pas de SAMPLE sur cette vue
+        rows, sampled = [], True
+    if len(rows) < MIN_SAMPLE:
+        rows, sampled = client.fetch(FIRST.format(**query), None, MAX_ROWS, TIMEOUT)[1], False
+    n, capped = len(rows), len(rows) >= MAX_ROWS
+    if sampled:
+        total, total_kind = n * PERCENT, "minimum" if capped else "estime"
+    else:
+        total, total_kind = n, "minimum" if capped else "exact"
+    by_column = list(zip(*rows, strict=True)) or [() for _ in cols]
+    measures = {c: stats(list(v), k) for (c, k), v in zip(cols, by_column, strict=True)}
+    return {"rows": n, "sampled": sampled, "total": total, "total_kind": total_kind,
+            "columns": measures}  # fmt: skip
 
 
 @lru_cache(maxsize=64)

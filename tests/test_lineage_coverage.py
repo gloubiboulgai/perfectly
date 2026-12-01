@@ -83,7 +83,8 @@ class TracTests(unittest.TestCase):
         trac = {"T": {"P_TIERS", "P_OUBLIEE"}, "SANS_OP": {"P_TIERS"}}
         self.assertEqual(cov.trac_gaps(rows, trac), [
             ("T", "lue_non_declaree", "P_FLUX", ""),  # lue, meme seulement pour filtrer
-            ("T", "declaree_non_lue", "P_OUBLIEE", ""),  # SDESTG.TMP : STG, pas a declarer
+            ("T", "lue_non_declaree", "TMP", ""),  # STG aussi : TRAC declare toutes les tables
+            ("T", "declaree_non_lue", "P_OUBLIEE", ""),
             ("U", "cible_absente_de_trac", "", ""),
             ("SANS_OP", "cible_sans_operation", "", ""),
         ])  # fmt: skip
@@ -118,17 +119,25 @@ class MainTests(unittest.TestCase):
         ):
             cov.main()
         self.assertEqual((out / "colonnes.csv").read_text().splitlines(), [
-            "table,colonne,etat,detail,chaine,rupture,suppose,candidats",
-            # V_P_TIERS, vue non analysee ici : rien ne l'ecrit, hors STG/SDA -> chaine coupee.
+            "table,colonne,etat,detail,chaine,rupture,chaine_filtres,rupture_filtres,suppose,"
+            "candidats",
+            # V_P_TIERS, vue non analysee ici : rien ne l'ecrit, hors SDATRG/SDAINT -> coupee.
             "SDETRG.T,A,source,,coupee,\"SDEINT.V_P_TIERS.ID_TIERS (lue, jamais ecrite : "
+            "ecrivain hors corpus)\",coupee,\"SDEINT.V_P_TIERS.ID_TIERS (lue, jamais ecrite : "
             "ecrivain hors corpus)\",seul_candidat,SDETRG.T (seul candidat)",
             "SDETRG.T,B,source,,coupee,\"SDEINT.V_P_TIERS.NOM (lue, jamais ecrite : "
+            "ecrivain hors corpus)\",coupee,\"SDEINT.V_P_TIERS.NOM (lue, jamais ecrite : "
             "ecrivain hors corpus)\",seul_candidat,SDETRG.T (seul candidat)",
-            "SDETRG.T,C,non_ecrite,,coupee,SDETRG.T.C (non_ecrite),non,",
-            "SDETRG.T_DL,ID,constante,1,complete,,seul_candidat,SDETRG.T_DL (seul candidat)",
-            "SDETRG.T_DL,DL_DATE,constante,SYSDATE,complete,,seul_candidat,"
+            "SDETRG.T,C,non_ecrite,,coupee,SDETRG.T.C (non_ecrite),coupee,"
+            "SDETRG.T.C (non_ecrite),non,",
+            "SDETRG.T_DL,ID,constante,1,complete,,complete,,seul_candidat,"
+            "SDETRG.T_DL (seul candidat)",
+            "SDETRG.T_DL,DL_DATE,constante,SYSDATE,complete,,complete,,seul_candidat,"
             "SDETRG.T_DL (seul candidat)",
         ])  # fmt: skip
+        self.assertEqual((out / "chaines_etl.csv").read_text().splitlines()[1],
+                         "CH,3,0,2,5,80,0,0,80,80,40,40,1 x SDETRG.T.C (non_ecrite),"
+                         "2 x hors corpus ; 1 x CH,,SDEINT.V_P_TIERS")  # fmt: skip
         self.assertEqual((out / "trac_ecarts.csv").read_text().splitlines(), [
             "cible,ecart,table,detail",
             "T,declaree_non_lue,P_FLUX,",
@@ -219,22 +228,23 @@ def edge_row(op: str, *aretes: list[str], suppositions: dict | None = None) -> d
 
 
 class ChainTests(unittest.TestCase):
-    def test_a_chain_is_complete_down_to_a_primary_source_and_carries_its_guesses(self) -> None:
+    def test_a_chain_is_complete_once_it_reaches_sdatrg_or_sdaint(self) -> None:
         rows = [
-            edge_row("VUE.V", ["SDESTG.SRC.X", "SDEINT.V.X", "valeur"]),
+            edge_row("VUE.V", ["SDATRG.SRC.X", "SDEINT.V.X", "valeur"]),
             edge_row("C.F.1", ["SDEINT.V.X", "DMDTRG.F.A", "valeur"],
-                     ["SDETRG.ORPHELINE.Y", "DMDTRG.F.B", "valeur"],
+                     ["SDESTG.ORPHELINE.Y", "DMDTRG.F.B", "valeur"],
                      suppositions={"SDEINT.V": ["SDEINT.V", "DMDINT.V"]}),
         ]  # fmt: skip
-        states = {
+        states: cov.States = {
             "SDEINT.V": {"X": ("source", "")},
             "DMDTRG.F": {"A": ("source", ""), "B": ("source", "")},
         }
-        chain = cov.chains(rows, states)
+        chain = cov.chains(cov.upstream(rows), states)
         guess = frozenset({("SDEINT.V", ("SDEINT.V", "DMDINT.V"))})
-        self.assertEqual(chain["SDEINT.V.X"], ("", frozenset()))  # SDESTG : source primaire
+        self.assertEqual(chain["SDEINT.V.X"], ("", frozenset()))  # SDATRG : donnee brute
         self.assertEqual(chain["DMDTRG.F.A"], ("", guess))
-        rupture = "SDETRG.ORPHELINE.Y (lue, jamais ecrite : ecrivain hors corpus)"
+        # Une table de travail d'un flux que rien n'ecrit coupe la chaine : STG n'est pas une fin.
+        rupture = "SDESTG.ORPHELINE.Y (lue, jamais ecrite : ecrivain hors corpus)"
         self.assertEqual(chain["DMDTRG.F.B"], (rupture, frozenset()))
         self.assertEqual((cov.doubt(guess), cov.describe(guess)),
                          ("oui", "SDEINT.V parmi SDEINT.V, DMDINT.V"))  # fmt: skip
@@ -245,13 +255,44 @@ class ChainTests(unittest.TestCase):
             edge_row("C.F.2", ["SDETRG.B.X", "SDETRG.A.X", "valeur"],
                      ["SDETRG.C.X", "SDETRG.A.X", "valeur"]),
         ]  # fmt: skip
-        states = {
+        states: cov.States = {
             "SDETRG.A": {"X": ("source", "")},
             "SDETRG.B": {"X": ("source", "")},
             "SDETRG.C": {"X": ("echec", "C.F.9 (erreur)")},
         }
-        chain = cov.chains(rows, states)
+        chain = cov.chains(cov.upstream(rows), states)
         self.assertEqual(chain["SDETRG.B.X"][0], "SDETRG.C.X (echec : C.F.9 (erreur))")
+
+    def test_with_filters_the_chain_also_climbs_the_columns_that_choose_the_rows(self) -> None:
+        unfollowed = edge_row("C.F.2", ["SDATRG.S.X", "DMDTRG.G.A", "valeur"])
+        unfollowed["ecrites_sans_source"] = [["DMDTRG.G.*", "non_resolue", "CODE"]]
+        rows = [
+            edge_row("C.F.1", ["SDATRG.S.X", "DMDTRG.F.A", "valeur"],
+                     ["SDESTG.ORPH.K", "DMDTRG.F.*", "filtre"]),
+            unfollowed,
+        ]  # fmt: skip
+        states = {"DMDTRG.F": {"A": ("source", "")}, "DMDTRG.G": {"A": ("source", "")}}
+        graph = cov.upstream(rows)
+        self.assertEqual(cov.chains(graph, states)["DMDTRG.F.A"][0], "")  # ses valeurs suffisent
+        filtered = cov.chains(graph, states, filters=True)
+        self.assertEqual(
+            filtered["DMDTRG.F.A"][0], "SDESTG.ORPH.K (lue, jamais ecrite : ecrivain hors corpus)"
+        )
+        self.assertEqual(filtered["DMDTRG.G.A"][0], "DMDTRG.G.* (filtre non suivi : CODE (C.F.2))")
+
+    def test_a_column_whose_table_has_an_operation_not_analyzed_is_not_proven(self) -> None:
+        build.init(COLUMNS)
+        rows = [
+            analyze(op("INSERT INTO T (A) SELECT ID_TIERS FROM SDEINT.V_P_TIERS")),
+            analyze(op("BEGIN UPDATE T SET A = 1; END;", nr=2)),  # ecrit peut-etre A
+        ]
+        states = cov.column_states(rows, COLUMNS)
+        self.assertEqual(
+            states["SDETRG.T"]["A"], ("source_partielle", "CH.T.2 (non_analysable:plsql)")
+        )
+        self.assertEqual(states["SDETRG.T"]["B"][0], "echec")
+        rupture = cov.chains(cov.upstream(rows), states)["SDETRG.T.A"][0]
+        self.assertEqual(rupture, "SDETRG.T.A (source_partielle : CH.T.2 (non_analysable:plsql))")
 
     def test_metrics_are_compared_to_the_previous_run(self) -> None:
         folder = tempfile.TemporaryDirectory()
@@ -260,6 +301,54 @@ class ChainTests(unittest.TestCase):
             self.assertIn("premier run", cov.write_metrics({"colonnes": 3, "ecarts_trac": 1}))
             text = cov.write_metrics({"colonnes": 4, "ecarts_trac": 1})
         self.assertEqual(text, "Evolution depuis le run precedent :\n  colonnes : 3 -> 4")
+
+
+class EtlChainTests(unittest.TestCase):
+    def test_each_etl_chain_is_measured_on_its_own_then_end_to_end(self) -> None:
+        rows = [
+            edge_row("SDA_X.F.1", ["SDASTG.RAW.X", "SDATRG.S.X", "valeur"]),
+            edge_row("VUE.SDEINT.V_S.0", ["SDATRG.S.X", "SDEINT.V_S.X", "valeur"]),
+            edge_row("SDE_A.F.1", ["SDEINT.V_S.X", "SDESTG.W.X", "valeur"]),
+            edge_row("SDE_A.F.2", ["SDESTG.W.X", "SDETRG.P.X", "valeur"],
+                     ["SDESTG.MANQUE.Y", "SDETRG.P.Y", "valeur"]),  # STG que rien n'ecrit
+            edge_row("DMD_B.F.1", ["SDETRG.P.X", "DMDTRG.F.A", "valeur"],
+                     ["SDETRG.P.Y", "DMDTRG.F.B", "valeur"]),
+            edge_row("DMD_B.FIN_DE_CHAINE.1") | {"statut": "sans_cible"},
+        ]  # fmt: skip
+        source = ("source", "")
+        states: cov.States = {
+            "SDATRG.S": {"X": source},
+            "SDEINT.V_S": {"X": source},
+            "SDESTG.W": {"X": source},
+            "SDETRG.P": {"X": source, "Y": source},
+            "DMDTRG.F": {"A": source, "B": source},
+        }
+        graph = cov.upstream(rows)
+        chain, filtered = cov.chains(graph, states), cov.chains(graph, states, filters=True)
+        writers = cov.writers_of(rows)
+        report = {r["chaine"]: r for r in cov.etl_chains(rows, states, graph, writers, chain,
+                                                          filtered)}  # fmt: skip
+        self.assertEqual(
+            sorted(report), ["DMD_B", "SDA_X", "SDE_A"]
+        )  # une vue n'est pas une chaine
+        rupture = "SDESTG.MANQUE.Y (lue, jamais ecrite : ecrivain hors corpus)"
+        self.assertEqual(report["SDE_A"]["ruptures_internes"], "")  # coupee hors de la chaine
+        self.assertEqual(
+            {k: report["SDE_A"][k] for k in ("tables", "colonnes", "complete", "bout_en_bout",
+                                              "coupee_par", "amont", "entrees_orphelines")},
+            {"tables": 2, "colonnes": 3, "complete": 100, "bout_en_bout": 67,
+             "coupee_par": "1 x hors corpus", "amont": "SDA_X",  # a travers la vue
+             "entrees_orphelines": "SDESTG.MANQUE"},
+        )  # fmt: skip
+        # DMD_B : complete jusqu'a ses entrees (SDETRG.P), coupee en amont, dans SDE_A.
+        self.assertEqual(
+            {k: report["DMD_B"][k] for k in ("operations", "colonnes", "complete",
+                                              "bout_en_bout", "amont")},
+            {"operations": 2, "colonnes": 2, "complete": 100, "bout_en_bout": 50, "amont": "SDE_A"},
+        )  # fmt: skip
+        self.assertEqual(chain["DMDTRG.F.B"][0], rupture)
+        self.assertEqual(cov.owner(rupture, writers), "hors corpus")
+        self.assertEqual(cov.owner("SDETRG.P.Y (sans source connue)", writers), "SDE_A")
 
 
 class DependenciesTests(unittest.TestCase):

@@ -388,7 +388,7 @@ source, derriere un `*` non developpe, ou sans source (constante, `COUNT(*)` ou 
 par operation (une table ecrite par n operations compte n fois, et une colonne qu'une autre
 operation ecrit y est sans source), puis par table sur tout le graphe (chaque colonne une fois) ;
 temps par operation ; raccordement du graphe (tables lues qu'une operation ou une vue alimente,
-les plus lues que rien n'ecrit : sources primaires ou chaines coupees, et part des liens issus
+les plus lues que rien n'ecrit hors SDATRG/SDAINT : chaines coupees, et part des liens issus
 des vues, les seuls qu'`ALL_DEPENDENCIES` puisse voir) ; tables lues absentes du
 dictionnaire ; ecarts avec `V_M_TRAC_DATA`, par cible (toutes ses operations ensemble) et
 dans les deux sens ; tables lues par chaque vue selon le
@@ -415,20 +415,32 @@ Options de `vivia-lineage-build` : tables cibles en arguments, `-n` (nombre d'op
 `vivia-lineage-coverage` dans `artifacts/lineage_coverage/` : `preflight.txt` (forme des cibles,
 types d'instruction, formes non reconnues, ecrit avant de lire le rapport), `colonnes.csv`
 (`table,colonne,etat,detail,chaine,rupture,suppose,candidats` : chaque colonne des tables ecrites,
-une fois. `etat` : `source`, ou la premiere raison sans source qui s'applique : `derriere_etoile`
-(detail : la table du `*` hors dictionnaire), `constante` (l'expression), `non_resolue`
-(l'expression et l'operation), `echec` (les operations de la table non analysees et leur statut),
-`non_ecrite` (aucune operation analysee ne l'ecrit : DEFAULT ou NULL). `chaine` : `complete` si,
-en remontant les liens de valeur, chaque branche finit sur une constante ou une source primaire
-(table que rien n'ecrit, en STG ou en zone SDA), sinon `coupee` et `rupture` dit ou et pourquoi.
+une fois. `etat` : `source`, `source_partielle` (une source, mais une operation de sa table n'est
+pas analysee et l'ecrit peut-etre aussi), ou la premiere raison sans source qui s'applique :
+`derriere_etoile` (detail : la table du `*` hors dictionnaire), `constante` (l'expression),
+`non_resolue` (l'expression et l'operation), `echec` (les operations de la table non analysees et
+leur statut), `non_ecrite` (aucune operation analysee ne l'ecrit : DEFAULT ou NULL). `chaine` :
+`complete` si, en remontant les liens de valeur, chaque branche arrive en SDATRG ou SDAINT (la
+donnee brute) ou sur une constante, sinon `coupee` et `rupture` dit ou et pourquoi : toute autre
+table lue que rien n'ecrit, STG compris, coupe la chaine. `chaine_filtres`, `rupture_filtres` :
+pareil en remontant aussi les colonnes qui choisissent les lignes de chaque table du chemin ; une
+colonne de filtre que le parseur ne suit pas coupe la chaine (`filtre non suivi`).
 `suppose` : `non`, `seul_candidat` (un nom absent du schema d'execution, porte par une seule
 table) ou `oui` (une table choisie parmi plusieurs) sur toute la chaine ; `candidats` les liste),
 `trac_ecarts.csv` (`cible,ecart,table,detail` : `lue_non_declaree`,
 `declaree_non_lue` (detail : operations de la cible non analysees, qui la lisent peut-etre),
-`cible_absente_de_trac`, `cible_sans_operation` ; les vues n'y sont pas, une table STG lue n'a
-pas a etre declaree), `summary.txt` (un extrait du SQL par erreur frequente, colonnes
-techniques `DL_` a part, chaines completes par zone, DMD d'abord, ruptures et suppositions qui
-touchent le plus de colonnes, evolution depuis le run precedent), `metrics.json` (chiffres de tete,
+`cible_absente_de_trac`, `cible_sans_operation` ; les vues n'y sont pas, les tables STG si),
+`chaines_etl.csv` (une ligne par chaine ETL, sur les colonnes des tables qu'elle ecrit :
+operations et operations non analysees, `avec_origine` (source ou constante), `source_partielle`,
+`filtres_non_suivis`, `complete` (chaine propre : remontee jusqu'aux tables qu'elle lit sans les
+ecrire), `bout_en_bout` (jusqu'en SDATRG/SDAINT), chacun aussi filtres compris (`_filtres`),
+`ruptures_internes`, `coupee_par` (chaines ETL ou casse le bout en bout, `VUE` ou `hors corpus`),
+`amont` (chaines ETL lues, a travers les vues) et `entrees_orphelines` (tables lues que rien
+n'ecrit, hors SDATRG/SDAINT)), `summary.txt` (un extrait du SQL par erreur frequente, colonnes
+techniques `DL_` a part, chaines completes par zone, DMD d'abord, filtres compris, ruptures et
+suppositions qui touchent le plus de colonnes, chaines ETL ou elles se trouvent, les 15 chaines
+ETL qui ont le plus de colonnes coupees, evolution depuis le run precedent), `metrics.json`
+(chiffres de tete,
 compares au run suivant), `failures/` (un `.sql` par mode d'echec) et `sample/` (10 operations a
 relire, aretes calculees face aux sources de `V_M_TRAC_DATA`, suppositions).
 

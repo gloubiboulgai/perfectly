@@ -126,6 +126,17 @@ def test_filter_columns_point_at_the_whole_target_table() -> None:
     ]
 
 
+def test_a_filter_column_that_cannot_be_followed_is_reported() -> None:
+    schema = {"S": {"T": {"X": "N"}, "A": {"ID": "N"}, "B": {"ID": "N"}}}
+    sql = (
+        "INSERT INTO S.T (X) SELECT a.ID FROM S.A a, S.B b "
+        "WHERE a.ID = b.ID AND CODE = 'X' AND ROWNUM < 10"
+    )
+    edges = {(e["source"], e["target"], e["kind"]) for e in lineage(sql, True, schema)}
+    assert ("CODE", "S.T.*", "non_resolue") in edges  # deux tables : a qui est CODE ?
+    assert not {e for e in edges if e[0] == "ROWNUM"}  # pseudo-colonne, pas un oubli
+
+
 def test_an_unexpanded_star_is_a_table_level_edge_unless_the_column_is_named() -> None:
     schema = {"S": {"T": {"X": "N", "Y": "N"}, "SRC": {"A": "N"}}}
     star = "INSERT INTO S.T SELECT u.*, s.A FROM S.SRC s, X.INCONNUE u"
@@ -155,6 +166,7 @@ def test_template_as_value() -> None:
         {"source": "'#PNDATE#'", "target": "T.J", "kind": "constante"},
         {"source": "SRC.A", "target": "T.X", "kind": "valeur"},
         {"source": "SRC.B_#X#", "target": "T.C_#X#", "kind": "valeur"},
+        {"source": "SRC.DT", "target": "T.*", "kind": "filtre"},  # seule table : sans prefixe
     ]
 
 

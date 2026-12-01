@@ -2,8 +2,9 @@
 
 Pre-vol du corpus (forme des cibles, type d'instruction), colonnes cibles rattachees a une
 source (par operation, puis par table, avec la raison de chaque colonne sans source), tables
-hors dictionnaire, ecarts avec V_M_TRAC_DATA (par cible) et avec ALL_DEPENDENCIES (par vue),
-modes d'echec et echantillon a relire. Sorties dans `OUT`.
+hors dictionnaire, chaines remontees jusqu'en SDATRG/SDAINT (par colonne, par zone et par
+chaine ETL), ecarts avec V_M_TRAC_DATA (par cible) et avec ALL_DEPENDENCIES (par vue), modes
+d'echec et echantillon a relire. Sorties dans `OUT`.
 """
 
 import csv
@@ -11,7 +12,9 @@ import json
 import re
 import statistics
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 from sqlglot import exp
 
@@ -39,6 +42,15 @@ TRAC_DATA_ALL = (
 )
 
 NOISE = {"DUAL", "ROWNUM", "LEVEL", "ROWID", "SYSDATE"}  # lus par le SQL, jamais dans TRAC_DATA
+
+# Une chaine remonte jusqu'a la donnee brute, en SDATRG ou SDAINT. Toute autre table lue que rien
+# n'ecrit, STG compris (table de travail d'un flux), la coupe : son ecrivain est hors corpus.
+END_SCHEMAS = re.compile(r"^SDA(TRG|INT)$")
+
+
+def is_end(name: str) -> bool:
+    """Table ou colonne en SDATRG ou SDAINT : une chaine qui y arrive est complete."""
+    return bool(END_SCHEMAS.match(name.split(".", 1)[0]))
 
 
 def statement_kind(sql: str) -> str:
@@ -160,8 +172,8 @@ def summarize(rows: list[dict]) -> str:
     slow = sorted((r for r in rows if "secondes" in r), key=lambda r: -r["secondes"])[:5]
     lines += [f"  {r['secondes']:>7} s  {r['lignes']:>5} lignes  {r['op']}" for r in slow]
 
-    # Le graphe se raccorde-t-il ? Une table lue que rien n'ecrit est une source primaire (STG
-    # chargee de l'exterieur) ou une chaine coupee (PL/SQL, echec, hors perimetre).
+    # Le graphe se raccorde-t-il ? Une table lue que rien n'ecrit est la donnee brute (SDATRG,
+    # SDAINT) ou une chaine coupee (PL/SQL, echec, hors perimetre).
     links = [a for r in rows for a in r.get("aretes", ())]
     written = {t.rsplit(".", 1)[0] for _, t, *_ in links}
     read = Counter(s.rsplit(".", 1)[0] for s, *_ in links)
@@ -174,8 +186,8 @@ def summarize(rows: list[dict]) -> str:
     views = sum(len(r.get("aretes", ())) for r in rows if r["op"].startswith(f"{VIEW}."))
     lines.append(f"  issus des vues, seuls visibles par ALL_DEPENDENCIES (niveau table) : "
                  f"{views}/{len(links)} ({views / max(len(links), 1):.0%})")  # fmt: skip
-    cut = [(t, n) for t, n in read.most_common() if t not in written and "STG." not in t + "."]
-    lines.append("  tables hors STG lues mais jamais ecrites (sources ou chaines coupees) :")
+    cut = [(t, n) for t, n in read.most_common() if t not in written and not is_end(t)]
+    lines.append("  tables lues mais jamais ecrites, hors SDATRG/SDAINT (chaines coupees) :")
     lines += [f"  {n:6} x {t}" for t, n in cut[:10]] or ["  aucune"]
 
     failed = [r for r in rows if r["statut"] == "erreur"]
@@ -203,6 +215,7 @@ def summarize(rows: list[dict]) -> str:
 # Etat d'une colonne ecrite, de la mieux a la moins bien connue (colonnes.csv, avec son detail).
 STATES = {
     "source": "avec source",
+    "source_partielle": "avec source, mais une operation de sa table non analysee",
     "derriere_etoile": "derriere un * non developpe (table hors dictionnaire)",
     CONSTANT: "constante (litteral, SYSDATE, sequence, gabarit)",
     UNRESOLVED: "expression non suivie jusqu'a une table",
@@ -211,16 +224,20 @@ STATES = {
 }
 FAILED = ("erreur", "timeout", "non_analysable")
 
+type States = dict[str, dict[str, tuple[str, str]]]  # SCHEMA.TABLE -> colonne -> (etat, detail)
+
 
 def _detail(items: set[str]) -> str:
     return " ; ".join(sorted(items)[:3]) + (" ..." if len(items) > 3 else "")
 
 
-def column_states(rows: list[dict], columns: dict) -> dict[str, dict[str, tuple[str, str]]]:
+def column_states(rows: list[dict], columns: dict) -> States:
     """{SCHEMA.TABLE: {colonne: (etat, detail)}} des tables ecrites par une operation ou une vue,
     analysee ou non, sur tout le graphe : chaque colonne comptee une fois, quel que soit le
     nombre d'operations qui ecrivent sa table. Etat (`STATES`) : le premier qui s'applique ;
-    detail : tables du `*`, expressions ou operations en cause. Etat `build.init` requis."""
+    detail : tables du `*`, expressions ou operations en cause. Une colonne avec source dont la
+    table a une operation non analysee est `source_partielle` : celle-ci l'ecrit peut-etre aussi.
+    Etat `build.init` requis."""
     fed: dict[str, set[str]] = {}  # table ecrite -> colonnes qui ont une source
     star: dict[str, set[str]] = {}  # `T.COL`, ou `T.*` pour toute la table -> tables du `*`
     unsourced: dict[str, dict[str, set[str]]] = {}  # `T.COL` -> {etat: expressions}
@@ -242,7 +259,7 @@ def column_states(rows: list[dict], columns: dict) -> dict[str, dict[str, tuple[
             fed.setdefault(target.rsplit(".", 1)[0], set())
             text = expr if kind == CONSTANT else f"{expr} ({r['op']})"
             unsourced.setdefault(target, {}).setdefault(kind, set()).add(text)
-    states: dict[str, dict[str, tuple[str, str]]] = {}
+    states: States = {}
     for table, known in fed.items():
         owner, _, name = table.partition(".")
         for column in columns.get(owner, {}).get(name, ()):
@@ -250,7 +267,8 @@ def column_states(rows: list[dict], columns: dict) -> dict[str, dict[str, tuple[
             behind = star.get(node, set()) | star.get(f"{table}.*", set())
             found = unsourced.get(node, {})
             state = (
-                ("source", "") if column in known
+                ("source", "") if column in known and table not in failed
+                else ("source_partielle", _detail(failed[table])) if column in known
                 else ("derriere_etoile", _detail(behind)) if behind
                 else (CONSTANT, _detail(found[CONSTANT])) if CONSTANT in found
                 else (UNRESOLVED, _detail(found[UNRESOLVED])) if UNRESOLVED in found
@@ -261,14 +279,17 @@ def column_states(rows: list[dict], columns: dict) -> dict[str, dict[str, tuple[
     return states
 
 
-def table_summary(states: dict[str, dict[str, tuple[str, str]]]) -> str:
+def table_summary(states: States) -> str:
     count = Counter(s for cols in states.values() for s, _ in cols.values())
     total = sum(count.values())
     lines = [f"Colonnes des tables ecrites, chacune comptee une fois : {total} "
              f"({len(states)} tables)"]  # fmt: skip
     for key, label in STATES.items():
-        lines.append(f"  {label:55} {count[key]:7}  {count[key] / max(total, 1):4.0%}")
-    missing = {t: [c for c, (s, _) in cols.items() if s != "source"] for t, cols in states.items()}
+        lines.append(f"  {label:58} {count[key]:7}  {count[key] / max(total, 1):4.0%}")
+    missing = {
+        t: [c for c, (s, _) in cols.items() if s not in ("source", "source_partielle")]
+        for t, cols in states.items()
+    }
     dl = sum(c.startswith("DL_") for cols in missing.values() for c in cols)
     lines.append(f"  dont colonnes DL_ (chargement) sans source : {dl}")
     lines.append("  tables avec le plus de colonnes sans source (toutes, et pourquoi : "
@@ -280,12 +301,18 @@ def table_summary(states: dict[str, dict[str, tuple[str, str]]]) -> str:
     return "\n".join(lines)
 
 
-# Une table que rien n'ecrit est une source primaire si elle est chargee de l'exterieur : en
-# STG, ou en zone SDA (copie des applications sources). Ailleurs, son ecrivain est hors corpus.
-SOURCE_SCHEMAS = re.compile(r"^SDA|STG$")
-
 type Guess = tuple[str, tuple[str, ...]]  # table supposee, candidats (la retenue en premier)
 type Chain = tuple[str, frozenset[Guess]]  # rupture ("" : complete), suppositions de la chaine
+type Links = dict[str, list[tuple[str, frozenset[Guess]]]]
+
+
+class Upstream(NamedTuple):
+    """Le graphe lu depuis l'aval, pour remonter les chaines."""
+
+    values: Links  # `T.COL` -> ses sources (source vide : une constante)
+    filters: Links  # `T` -> colonnes qui choisissent ses lignes
+    unresolved: dict[str, set[str]]  # `T` -> colonnes de filtre non suivies, et leur operation
+    written: set[str]  # tables ecrites par un lien
 
 
 def _guesses(row: dict, *nodes: str) -> frozenset[Guess]:
@@ -295,27 +322,39 @@ def _guesses(row: dict, *nodes: str) -> frozenset[Guess]:
     return frozenset((t, tuple(found[t])) for t in tables if t in found)
 
 
-def chains(rows: list[dict], states: dict[str, dict[str, tuple[str, str]]]) -> dict[str, Chain]:
-    """{`T.COL`: (rupture, suppositions)} de chaque colonne des tables ecrites, en remontant les
-    liens de valeur jusqu'au bout. Complete (rupture vide) si chaque branche finit sur une
-    constante ou une source primaire (`SOURCE_SCHEMAS`) ; sinon, la premiere colonne qui casse
-    la chaine et pourquoi."""
-    up: dict[str, list[tuple[str, frozenset[Guess]]]] = {}  # noeud -> (source, "" : constante)
-    written = set(states)
+def upstream(rows: list[dict]) -> Upstream:
+    graph = Upstream({}, {}, {}, set())
     for r in rows:
         for source, target, kind in r.get("aretes", ()):
-            written.add(target.rsplit(".", 1)[0])
+            table = target.rsplit(".", 1)[0]
+            graph.written.add(table)
             if kind == VALUE and not source.endswith(".*"):
-                up.setdefault(target, []).append((source, _guesses(r, source, target)))
-        for target, kind, _ in r.get("ecrites_sans_source", ()):
-            if kind == CONSTANT:
-                up.setdefault(target, []).append(("", _guesses(r, target)))
+                graph.values.setdefault(target, []).append((source, _guesses(r, source, target)))
+            elif kind == FILTER:
+                graph.filters.setdefault(table, []).append((source, _guesses(r, source, target)))
+        for target, kind, expr in r.get("ecrites_sans_source", ()):
+            if target.endswith(".*"):  # colonne de filtre non suivie
+                graph.unresolved.setdefault(target[:-2], set()).add(f"{expr} ({r['op']})")
+            elif kind == CONSTANT:
+                graph.values.setdefault(target, []).append(("", _guesses(r, target)))
+    return graph
+
+
+def walker(
+    graph: Upstream, states: States, filters: bool = False, stop: Callable[[str], bool] = is_end
+) -> Callable[[str], Chain]:
+    """Remonte la chaine d'une colonne : ses liens de valeur et, avec `filters`, les colonnes qui
+    choisissent les lignes de chaque table du chemin. Complete (rupture vide) si chaque branche
+    arrive a `stop` (par defaut SDATRG/SDAINT) ou a une constante ; sinon, la premiere colonne
+    qui la casse et pourquoi."""
     memo: dict[str, Chain] = {}
     active: set[str] = set()  # noeuds en cours : un cycle s'y arrete
 
     def walk(node: str) -> tuple[str, frozenset[Guess], bool]:
         """(rupture, suppositions, vu un noeud en cours) : un resultat pris dans un cycle n'est
         pas memorise, il serait incomplet."""
+        if stop(node):
+            return "", frozenset(), False
         if node in memo:
             return *memo[node], False
         if node in active:
@@ -324,24 +363,35 @@ def chains(rows: list[dict], states: dict[str, dict[str, tuple[str, str]]]) -> d
         table, column = node.rsplit(".", 1)
         state, detail = states.get(table, {}).get(column, ("", ""))
         rupture, found, cyclic = "", frozenset[Guess](), False
-        if state in ("", "source", CONSTANT) and node in up:
-            for source, guesses in up[node]:
+        if state in ("", "source", CONSTANT) and node in graph.values:
+            links = graph.values[node]
+            if filters:
+                links = links + graph.filters.get(table, [])
+                if table in graph.unresolved:
+                    rupture = f"{table}.* (filtre non suivi : {_detail(graph.unresolved[table])})"
+            for source, guesses in links:
                 found |= guesses
                 if source:
                     broken, more, loop = walk(source)
                     rupture, found, cyclic = rupture or broken, found | more, cyclic or loop
         elif state:
             rupture = f"{node} ({state}{' : ' + detail if detail else ''})"
-        elif table in written:
+        elif table in states or table in graph.written:
             rupture = f"{node} (sans source connue)"
-        elif not SOURCE_SCHEMAS.search(table.split(".")[0] if "." in table else ""):
+        else:
             rupture = f"{node} (lue, jamais ecrite : ecrivain hors corpus)"
         active.discard(node)
         if not cyclic:
             memo[node] = (rupture, found)
         return rupture, found, cyclic
 
-    return {f"{t}.{c}": walk(f"{t}.{c}")[:2] for t, cols in states.items() for c in cols}
+    return lambda node: walk(node)[:2]
+
+
+def chains(graph: Upstream, states: States, filters: bool = False) -> dict[str, Chain]:
+    """{`T.COL`: (rupture, suppositions)} de chaque colonne des tables ecrites (`walker`)."""
+    walk = walker(graph, states, filters)
+    return {f"{t}.{c}": walk(f"{t}.{c}") for t, cols in states.items() for c in cols}
 
 
 def doubt(guesses: frozenset[Guess]) -> str:
@@ -360,37 +410,56 @@ def describe(guesses: frozenset[Guess]) -> str:
     return " ; ".join(t for _, t in texts[:5]) + (" ..." if len(texts) > 5 else "")
 
 
-def write_columns(states: dict[str, dict[str, tuple[str, str]]], chain: dict[str, Chain]) -> None:
-    """colonnes.csv : chaque colonne des tables ecrites, son etat, sa chaine et ses
-    suppositions."""
+def write_columns(states: States, chain: dict[str, Chain], filtered: dict[str, Chain]) -> None:
+    """colonnes.csv : chaque colonne des tables ecrites, son etat, sa chaine (valeurs, puis
+    filtres compris) et ses suppositions."""
     with (OUT / "colonnes.csv").open("w", newline="") as f:
         out = csv.writer(f)
-        out.writerow(("table", "colonne", "etat", "detail", "chaine", "rupture", "suppose",
-                      "candidats"))  # fmt: skip
+        out.writerow(("table", "colonne", "etat", "detail", "chaine", "rupture",
+                      "chaine_filtres", "rupture_filtres", "suppose", "candidats"))  # fmt: skip
         for table, cols in sorted(states.items()):
             for column, (state, detail) in cols.items():
                 rupture, guesses = chain[f"{table}.{column}"]
+                rows_cut = filtered[f"{table}.{column}"][0]
                 out.writerow((table, column, state, detail,
                               "coupee" if rupture else "complete", rupture,
+                              "coupee" if rows_cut else "complete", rows_cut,
                               doubt(guesses), describe(guesses)))  # fmt: skip
 
 
-def chain_summary(chain: dict[str, Chain]) -> str:
-    zones: dict[str, list[Chain]] = {}
-    for node, value in chain.items():
-        zones.setdefault(node.split(".")[0][:3], []).append(value)
-    lines = ["Chaines completes, jusqu'aux sources STG/SDA ou a une constante (toutes : "
+def owner(rupture: str, writers: dict[str, set[str]]) -> str:
+    """Chaines ETL qui ecrivent la table ou une chaine casse (`VUE` : une vue)."""
+    table = rupture.split(" ", 1)[0].rsplit(".", 1)[0]
+    return ", ".join(sorted(writers.get(table, ()))) or "hors corpus"
+
+
+def chain_summary(
+    chain: dict[str, Chain], filtered: dict[str, Chain], writers: dict[str, set[str]]
+) -> str:
+    zones: dict[str, list[str]] = {}
+    for node in chain:
+        zones.setdefault(node.split(".")[0][:3], []).append(node)
+    lines = ["Chaines completes, jusqu'en SDATRG/SDAINT ou a une constante (toutes : "
              "colonnes.csv) :", f"  {'zone':6}{'colonnes':>9}{'completes':>11}"
-             f"{'+ sans supposition':>20}{'+ aucune a plusieurs candidats':>32}"]  # fmt: skip
-    for zone, values in sorted(zones.items(), key=lambda z: (z[0] != "DMD", z[0])):
-        n = len(values)
-        full = [g for rupture, g in values if not rupture]
+             f"{'+ sans supposition':>20}{'+ aucune a plusieurs candidats':>32}"
+             f"{'filtres compris':>17}"]  # fmt: skip
+    for zone, nodes in sorted(zones.items(), key=lambda z: (z[0] != "DMD", z[0])):
+        n = len(nodes)
+        full = [chain[x][1] for x in nodes if not chain[x][0]]
         sure = sum(1 for g in full if not g)
         single = sum(1 for g in full if doubt(g) != "oui")
-        lines.append(f"  {zone:6}{n:9}{len(full) / n:11.0%}{sure / n:20.0%}{single / n:32.0%}")
+        rows_ok = sum(1 for x in nodes if not filtered[x][0])
+        lines.append(f"  {zone:6}{n:9}{len(full) / n:11.0%}{sure / n:20.0%}{single / n:32.0%}"
+                     f"{rows_ok / n:17.0%}")  # fmt: skip
     ruptures = Counter(rupture for rupture, _ in chain.values() if rupture)
     lines.append("  ruptures qui coupent le plus de chaines (colonnes concernees) :")
     lines += [f"  {n:6} x {r}" for r, n in ruptures.most_common(10)] or ["  aucune"]
+    by_owner = Counter(owner(rupture, writers) for rupture, _ in chain.values() if rupture)
+    lines.append("  chaines ETL ou elles se trouvent (colonnes concernees) :")
+    lines += [f"  {n:6} x {o}" for o, n in by_owner.most_common(10)] or ["  aucune"]
+    rows_only = Counter(filtered[x][0] for x in chain if filtered[x][0] and not chain[x][0])
+    lines.append("  ruptures des seuls filtres (colonnes completes par leurs valeurs) :")
+    lines += [f"  {n:6} x {r}" for r, n in rows_only.most_common(10)] or ["  aucune"]
     multiple = Counter(g for _, gs in chain.values() for g in gs if len(g[1]) > 1)
     lines.append("  suppositions a plusieurs candidats (colonnes concernees) :")
     lines += [f"  {n:6} x {t} parmi {', '.join(c)}" for (t, c), n in multiple.most_common(10)] or [
@@ -399,9 +468,152 @@ def chain_summary(chain: dict[str, Chain]) -> str:
     return "\n".join(lines)
 
 
-def metrics(rows: list[dict], chain: dict[str, Chain], gaps: list) -> dict[str, float]:
+def etl_chain(op: str) -> str:
+    """Chaine ETL d'une operation `CHAINE.FLUX.N` ; `VUE` pour une vue."""
+    return op.split(".", 1)[0]
+
+
+def writes(row: dict) -> set[str]:
+    """Tables qu'ecrit une ligne du rapport : celles de ses liens, ou sa cible si elle n'est pas
+    analysee. Etat `build.init` requis."""
+    if row["statut"].startswith(FAILED):
+        table = target_of(row["cible"])
+        return {table} if "." in table else set()
+    targets = [t for _, t, _ in row.get("aretes", ())]
+    targets += [t for t, _, _ in row.get("ecrites_sans_source", ())]
+    return {t.rsplit(".", 1)[0] for t in targets}
+
+
+def reads(row: dict) -> set[str]:
+    """Tables que lit une ligne du rapport, pour ses valeurs comme pour ses filtres."""
+    return {s.rsplit(".", 1)[0] for s, _, _ in row.get("aretes", ())}
+
+
+def writers_of(rows: list[dict]) -> dict[str, set[str]]:
+    """{table: chaines ETL qui l'ecrivent}, `VUE` pour une vue."""
+    found: dict[str, set[str]] = {}
+    for r in rows:
+        for table in writes(r):
+            found.setdefault(table, set()).add(etl_chain(r["op"]))
+    return found
+
+
+def _inside(tables: set[str]) -> Callable[[str], bool]:
+    """Arret de la remontee propre a une chaine ETL : hors de ses tables, ou en SDATRG/SDAINT."""
+    return lambda node: is_end(node) or node.rsplit(".", 1)[0] not in tables
+
+
+def _upstream_chains(
+    tables: set[str], writers: dict[str, set[str]], views: dict[str, set[str]]
+) -> set[str]:
+    """Chaines ETL qui ecrivent ces tables, a travers les vues, qui ne sont d'aucune chaine."""
+    found: set[str] = set()
+    seen: set[str] = set()
+    todo = list(tables)
+    while todo:
+        if (table := todo.pop()) in seen:
+            continue
+        seen.add(table)
+        for name in writers.get(table, ()):
+            if name == VIEW:
+                todo += views.get(table, ())
+            else:
+                found.add(name)
+    return found
+
+
+def _pct(part: int, total: int) -> int:
+    return round(100 * part / total) if total else 0
+
+
+def _top(counter: Counter[str], n: int) -> str:
+    return " ; ".join(f"{v} x {k}" for k, v in counter.most_common(n))
+
+
+def etl_chains(
+    rows: list[dict],
+    states: States,
+    graph: Upstream,
+    writers: dict[str, set[str]],
+    chain: dict[str, Chain],
+    filtered: dict[str, Chain],
+) -> list[dict]:
+    """Une ligne par chaine ETL (les vues n'en sont d'aucune), sur les colonnes des tables
+    qu'elle ecrit. `avec_origine` : source ou constante. `complete` : chaine propre, remontee
+    jusqu'aux tables qu'elle lit sans les ecrire ; `bout_en_bout` : jusqu'en SDATRG/SDAINT,
+    `coupee_par` dit dans quelles chaines ETL elle casse. `_filtres` : les colonnes qui
+    choisissent les lignes comprises. `amont` : chaines ETL lues, a travers les vues ;
+    `entrees_orphelines` : tables lues que rien n'ecrit, hors SDATRG/SDAINT."""
+    ops: dict[str, list[dict]] = {}
+    for r in rows:
+        ops.setdefault(etl_chain(r["op"]), []).append(r)
+    views = {t: reads(r) for r in ops.pop(VIEW, []) for t in writes(r)}
+    report = []
+    for name, own in sorted(ops.items()):
+        tables = set[str]().union(*map(writes, own))
+        cols = [(t, c) for t in sorted(tables) for c in states.get(t, {})]
+        nodes = [f"{t}.{c}" for t, c in cols]
+        kinds = [states[t][c][0] for t, c in cols]
+        walk = walker(graph, states, stop=_inside(tables))
+        walk_rows = walker(graph, states, filters=True, stop=_inside(tables))
+        local = [walk(x)[0] for x in nodes]
+        entries = set[str]().union(*map(reads, own)) - tables
+        cut = Counter(owner(chain[x][0], writers) for x in nodes if chain[x][0])
+        n = len(nodes)
+        report.append(
+            {
+                "chaine": name,
+                "operations": len(own),
+                "non_analysees": sum(r["statut"].startswith(FAILED) for r in own),
+                "tables": len(tables),
+                "colonnes": n,
+                "avec_origine": _pct(sum(k in ("source", CONSTANT) for k in kinds), n),
+                "source_partielle": kinds.count("source_partielle"),
+                "filtres_non_suivis": sum(
+                    t.endswith(".*") for r in own for t, _, _ in r.get("ecrites_sans_source", ())
+                ),
+                "complete": _pct(local.count(""), n),
+                "complete_filtres": _pct(sum(not walk_rows(x)[0] for x in nodes), n),
+                "bout_en_bout": _pct(sum(not chain[x][0] for x in nodes), n),
+                "bout_en_bout_filtres": _pct(sum(not filtered[x][0] for x in nodes), n),
+                "ruptures_internes": _top(Counter(r for r in local if r), 3),
+                "coupee_par": _top(cut, 5),
+                "amont": " ".join(sorted(_upstream_chains(entries, writers, views) - {name})),
+                "entrees_orphelines": " ".join(
+                    sorted(t for t in entries if t not in writers and not is_end(t))
+                ),
+            }
+        )
+    return report
+
+
+def write_etl_chains(report: list[dict]) -> None:
+    with (OUT / "chaines_etl.csv").open("w", newline="") as f:
+        out = csv.writer(f)
+        out.writerows([list(report[0]), *(r.values() for r in report)] if report else [])
+
+
+def etl_summary(report: list[dict]) -> str:
+    worst = sorted(report, key=lambda r: -r["colonnes"] * (100 - r["bout_en_bout"]))
+    lines = [f"Chaines ETL : {len(report)} (toutes : chaines_etl.csv). complete : jusqu'aux "
+             "tables qu'elle lit sans les ecrire ; bout en bout : jusqu'en SDATRG/SDAINT ; "
+             "(f) : filtres compris. Celles qui ont le plus de colonnes coupees de bout en bout :",
+             f"  {'chaine':30}{'ops':>5}{'non anal.':>11}{'colonnes':>10}{'origine':>9}"
+             f"{'complete':>10}{'(f)':>6}{'bout en bout':>14}{'(f)':>6}  coupee par"]  # fmt: skip
+    for r in worst[:15]:
+        lines.append(f"  {r['chaine']:30}{r['operations']:5}{r['non_analysees']:11}"
+                     f"{r['colonnes']:10}{r['avec_origine']:8}%{r['complete']:9}%"
+                     f"{r['complete_filtres']:5}%{r['bout_en_bout']:13}%"
+                     f"{r['bout_en_bout_filtres']:5}%  {r['coupee_par']}")  # fmt: skip
+    return "\n".join(lines)
+
+
+def metrics(
+    rows: list[dict], chain: dict[str, Chain], filtered: dict[str, Chain], gaps: list
+) -> dict[str, float]:
     """Chiffres de tete d'un run, compares au run precedent."""
     dmd = [v for node, v in chain.items() if node.startswith("DMD")]
+    dmd_rows = [v for node, v in filtered.items() if node.startswith("DMD")]
 
     def share(values: list[Chain], sure: bool = False) -> float:
         done = sum(1 for rupture, g in values if not rupture and not (sure and g))
@@ -415,6 +627,8 @@ def metrics(rows: list[dict], chain: dict[str, Chain], gaps: list) -> dict[str, 
         "chaines_completes_pct": share(list(chain.values())),
         "chaines_completes_dmd_pct": share(dmd),
         "chaines_completes_sans_supposition_dmd_pct": share(dmd, sure=True),
+        "chaines_completes_filtres_pct": share(list(filtered.values())),
+        "chaines_completes_filtres_dmd_pct": share(dmd_rows),
         "ecarts_trac": len(gaps),
     }
 
@@ -433,8 +647,8 @@ def write_metrics(values: dict[str, float]) -> str:
 
 def trac_gaps(rows: list[dict], trac: dict[str, set[str]]) -> list[tuple[str, str, str, str]]:
     """(cible, ecart, table, detail) entre les tables que lisent les operations d'une cible,
-    toutes ensemble, et les sources que V_M_TRAC_DATA declare pour elle. Les vues n'y sont pas ;
-    une table STG lue n'a pas a etre declaree."""
+    toutes ensemble, et les sources que V_M_TRAC_DATA declare pour elle, STG comprises. Les vues
+    n'y sont pas."""
     read: dict[str, set[str]] = {}
     failed: Counter[str] = Counter()
     for r in rows:
@@ -452,8 +666,7 @@ def trac_gaps(rows: list[dict], trac: dict[str, set[str]]) -> list[tuple[str, st
         names = {base_name(t) for t in tables} - NOISE - {cible}
         declared = trac[cible]
         detail = f"{n} operation(s) de la cible non analysee(s)" if (n := failed[cible]) else ""
-        unstaged = {base_name(t) for t in tables if not t.split(".")[0].endswith("STG")}
-        gaps += [(cible, "lue_non_declaree", t, "") for t in sorted(unstaged & names - declared)]
+        gaps += [(cible, "lue_non_declaree", t, "") for t in sorted(names - declared)]
         gaps += [(cible, "declaree_non_lue", t, detail) for t in sorted(declared - names)]
     gaps += [(cible, "cible_sans_operation", "", "") for cible in sorted(trac.keys() - read)]
     return gaps
@@ -599,17 +812,22 @@ def main() -> None:
     trac = declared_sources()
     rows = [measure(json.loads(x)) for x in REPORT.read_text().splitlines()]
     states = column_states(rows, columns)
-    chain = chains(rows, states)
-    write_columns(states, chain)
+    graph = upstream(rows)
+    chain, filtered = chains(graph, states), chains(graph, states, filters=True)
+    writers = writers_of(rows)
+    write_columns(states, chain, filtered)
+    report = etl_chains(rows, states, graph, writers, chain, filtered)
+    write_etl_chains(report)
     gaps = trac_gaps(rows, trac)
     write_trac_gaps(gaps)
     summary = "\n\n".join([
         summarize(rows),
         table_summary(states),
-        chain_summary(chain),
+        chain_summary(chain, filtered, writers),
+        etl_summary(report),
         trac_summary(gaps, trac),
         compare_dependencies(rows, view_dependencies()),
-        write_metrics(metrics(rows, chain, gaps)),
+        write_metrics(metrics(rows, chain, filtered, gaps)),
     ])  # fmt: skip
     modes = dump_failures(rows, ops)
     sampled = write_sample(ops, rows, trac)

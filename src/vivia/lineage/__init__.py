@@ -220,9 +220,12 @@ def lineage(
             if not sources and kind == VALUE:
                 text, kind = _unsourced(sel.unalias())
                 edges.setdefault((text, dst), kind)
-        for src in _filter_sources(query, mapping):
+        found, missed = _filter_sources(query, mapping)
+        for src in found:
             if src.rsplit(".", 1)[0] != out:  # MERGE ON / UPDATE WHERE sur la cible elle-meme
                 edges.setdefault((src, f"{out}.*"), FILTER)
+        for text in missed:  # signale, comme une valeur non suivie, jamais perdu en silence
+            edges.setdefault((text, f"{out}.*"), UNRESOLVED)
     result = []
     for (s, t), k in edges.items():
         tables = (s, t) if not columns else (s.rsplit(".", 1)[0], t.rsplit(".", 1)[0])
@@ -255,16 +258,29 @@ def _leaves(node: Node, column: str = "", root: bool = False) -> Iterator[str]:
         yield from _leaves(child, column)
 
 
-def _filter_sources(query: exp.Query, schema: Schema) -> set[str]:
+def _filter_sources(query: exp.Query, schema: Schema) -> tuple[set[str], set[str]]:
     """Colonnes lues pour choisir les lignes (WHERE, ON, GROUP BY, HAVING, QUALIFY, sous-requete
-    d'un EXISTS ou d'un IN), suivies jusqu'aux tables. Un echec ne coute que les filtres."""
+    d'un EXISTS ou d'un IN), suivies jusqu'aux tables ; a part, le texte de celles qu'on ne sait
+    pas suivre. Un echec ne coute que les filtres, et il est signale."""
     found: set[str] = set()
-    with contextlib.suppress(SqlglotError, ValueError, KeyError):
+    missed: set[str] = set()
+    try:
         for scope in traverse_scope(query):
             for col in scope.columns:
-                if col.table and _in_filter(col):
-                    found.update(_column_sources(col, scope, schema))
-    return found
+                if not _in_filter(col) or (not col.table and col.name.upper() in _PSEUDO):
+                    continue
+                # Sans prefixe ni dictionnaire, une colonne d'une requete sur une seule table
+                # est a elle, comme pour les valeurs.
+                only = next(iter(scope.sources)) if len(scope.sources) == 1 else ""
+                table = col.table or only
+                named = exp.column(col.name, table=table)
+                sources = list(_column_sources(named, scope, schema)) if table else []
+                found.update(sources)
+                if not sources:
+                    missed.add(" ".join(MASKED.sub(r"#\1#", col.sql(dialect="oracle")).split()))
+    except (SqlglotError, ValueError, KeyError) as err:
+        missed.add(f"filtres non suivis ({type(err).__name__})")
+    return found, missed
 
 
 def _in_filter(node: exp.Expr) -> bool:

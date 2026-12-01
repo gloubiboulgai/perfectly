@@ -1,5 +1,21 @@
 # Journal des changements
 
+## 01/12/2026 — lignage : chaines jusqu'en SDA, filtres, chaines ETL
+
+- Une chaine colonne est complete quand elle arrive en SDATRG ou SDAINT (la donnee brute). Une
+  table STG que rien n'ecrit n'est plus une source primaire : c'est une table de travail d'un
+  flux, son ecrivain manque, elle coupe la chaine. Le taux de chaines completes baisse d'autant.
+- `V_M_TRAC_DATA` declare aussi les tables STG : une STG lue et non declaree est un ecart.
+- Une colonne de filtre que le parseur ne suit pas n'est plus perdue : elle est signalee
+  (`non_resolue`, cible `TABLE.*`). Sans prefixe, dans une requete sur une seule table, elle est
+  rattachee a cette table, comme les valeurs.
+- Chaines « filtres compris » : on remonte aussi les colonnes qui choisissent les lignes.
+- `source_partielle` : une colonne avec source dont la table a une operation non analysee n'est
+  plus comptee prouvee ; elle coupe la chaine.
+- `chaines_etl.csv` et un bloc du resume : par chaine ETL, la chaine propre (jusqu'a ses entrees)
+  et le bout en bout, avec et sans filtres, ou elle casse, ses chaines amont et ses entrees que
+  rien n'ecrit.
+
 ## 30/11/2026 — operations : trouver, decrire, lire
 
 - `find_operations` ne rend plus qu'une ligne par operation (le titre de `get_operation`) et

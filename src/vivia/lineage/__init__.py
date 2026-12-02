@@ -271,8 +271,7 @@ def _filter_sources(query: exp.Query, schema: Schema) -> tuple[set[str], set[str
                     continue
                 # Sans prefixe ni dictionnaire, une colonne d'une requete sur une seule table
                 # est a elle, comme pour les valeurs.
-                only = next(iter(scope.sources)) if len(scope.sources) == 1 else ""
-                table = col.table or only
+                table = col.table or (next(iter(scope.sources)) if len(scope.sources) == 1 else "")
                 named = exp.column(col.name, table=table)
                 sources = list(_column_sources(named, scope, schema)) if table else []
                 found.update(sources)

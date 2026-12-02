@@ -554,8 +554,8 @@ def etl_chains(
         cols = [(t, c) for t in sorted(tables) for c in states.get(t, {})]
         nodes = [f"{t}.{c}" for t, c in cols]
         kinds = [states[t][c][0] for t, c in cols]
-        walk = walker(graph, states, stop=_inside(tables))
-        walk_rows = walker(graph, states, filters=True, stop=_inside(tables))
+        stop = _inside(tables)
+        walk, walk_rows = walker(graph, states, stop=stop), walker(graph, states, True, stop)
         local = [walk(x)[0] for x in nodes]
         entries = set[str]().union(*map(reads, own)) - tables
         cut = Counter(owner(chain[x][0], writers) for x in nodes if chain[x][0])
@@ -657,7 +657,7 @@ def trac_gaps(rows: list[dict], trac: dict[str, set[str]]) -> list[tuple[str, st
         cible = base_name(r["cible"])
         tables = read.setdefault(cible, set())
         failed[cible] += r["statut"].startswith(FAILED)
-        tables.update(s.rsplit(".", 1)[0] for s, *_ in r.get("aretes", ()))
+        tables.update(reads(r))
     gaps = []
     for cible, tables in sorted(read.items()):
         if cible not in trac:
@@ -701,7 +701,7 @@ def compare_dependencies(rows: list[dict], dependencies: set[tuple[str, str]]) -
     """Tables lues par chaque vue analysee, selon le lignage et selon ALL_DEPENDENCIES : ce que
     le dictionnaire voit et que le parseur rate, et l'inverse."""
     ours = {
-        r["cible"]: {s.rsplit(".", 1)[0] for s, *_ in r["aretes"]}
+        r["cible"]: reads(r)
         for r in rows
         if r["op"].startswith(f"{VIEW}.") and r["statut"] in ("ok", "vide")
     }

@@ -328,9 +328,8 @@ class EtlChainTests(unittest.TestCase):
         writers = cov.writers_of(rows)
         report = {r["chaine"]: r for r in cov.etl_chains(rows, states, graph, writers, chain,
                                                           filtered)}  # fmt: skip
-        self.assertEqual(
-            sorted(report), ["DMD_B", "SDA_X", "SDE_A"]
-        )  # une vue n'est pas une chaine
+        # Une vue n'est d'aucune chaine ETL.
+        self.assertEqual(sorted(report), ["DMD_B", "SDA_X", "SDE_A"])
         rupture = "SDESTG.MANQUE.Y (lue, jamais ecrite : ecrivain hors corpus)"
         self.assertEqual(report["SDE_A"]["ruptures_internes"], "")  # coupee hors de la chaine
         self.assertEqual(
@@ -340,7 +339,7 @@ class EtlChainTests(unittest.TestCase):
              "coupee_par": "1 x hors corpus", "amont": "SDA_X",  # a travers la vue
              "entrees_orphelines": "SDESTG.MANQUE"},
         )  # fmt: skip
-        # DMD_B : complete jusqu'a ses entrees (SDETRG.P), coupee en amont, dans SDE_A.
+        # DMD_B : complete jusqu'a ses entrees (SDETRG.P), coupee plus haut, sur SDESTG.MANQUE.
         self.assertEqual(
             {k: report["DMD_B"][k] for k in ("operations", "colonnes", "complete",
                                               "bout_en_bout", "amont")},

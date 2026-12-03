@@ -11,10 +11,12 @@ SQL. C'est le seul outil que le serveur MCP ne porte pas.
 
 import asyncio
 import json
+import re
 import time
 from functools import cache
 from pathlib import Path
 
+import httpx
 from fastmcp.exceptions import FastMCPError, NotFoundError
 from mcp.types import TextContent
 
@@ -28,6 +30,9 @@ SKILLS = Path("src/openwebui/skills/oracle-elt")
 VIEW_SKILL = "view_skill"
 VIEW_SKILL_DOC = "Charge un skill de la liste pour y lire les regles detaillees du DWH."
 MAX_STEPS = 12
+# Le message varie selon le serveur : vLLM "maximum context length", llama.cpp "context size",
+# LiteLLM "ContextWindowExceededError", OpenAI "context_length_exceeded".
+CONTEXT_OVERFLOW = re.compile(r"context.?(length|size|window)", re.IGNORECASE)
 
 
 @cache
@@ -89,9 +94,17 @@ def ask(question: str, model: str, prompt: str, only: list[str] | None = None) -
     calls: list[dict] = []
     start = time.monotonic()
     for _ in range(MAX_STEPS):
-        message = llm.chat(
-            settings.bench_llm_url, model, messages, settings.bench_api_key, tools=specs
-        )
+        try:
+            message = llm.chat(
+                settings.bench_llm_url, model, messages, settings.bench_api_key, tools=specs
+            )
+        except httpx.HTTPStatusError as err:
+            # Les resultats d'outils ont rempli le contexte : un echec de la question, comme
+            # MAX_STEPS, pas de la campagne. Toute autre erreur (modele absent...) l'arrete.
+            if not CONTEXT_OVERFLOW.search(err.response.text):
+                raise
+            reponse = f"Contexte depasse ({len(calls)} appels d'outils) : {err.response.text}"
+            break
         messages.append(message)
         if not message.get("tool_calls"):
             reponse = message.get("content") or ""

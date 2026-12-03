@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import httpx
+
 from vivia.bench import cli, harness, judge
 
 
@@ -53,6 +55,31 @@ class HarnessTests(unittest.TestCase):
             answer = harness.ask("Q", "m", "p")
         self.assertIn(str(harness.MAX_STEPS), answer["reponse"])
         self.assertEqual(len(answer["outils"]), harness.MAX_STEPS)
+
+    def test_un_contexte_depasse_echoue_la_question_pas_la_campagne(self) -> None:
+        def refus(texte: str) -> httpx.HTTPStatusError:
+            requete = httpx.Request("POST", "http://llm/v1/chat/completions")
+            reponse = httpx.Response(400, text=texte, request=requete)
+            return httpx.HTTPStatusError(texte, request=requete, response=reponse)
+
+        call = {"name": "describe_table", "arguments": "{}"}
+        appel = {"tool_calls": [{"id": "1", "function": call}]}
+        trop_long = refus("This model's maximum context length is 32768 tokens.")
+        with (
+            mock.patch.object(harness, "tools", return_value=self.spec()),
+            mock.patch.object(harness, "call", return_value="## D_TIERS"),
+            mock.patch.object(harness.llm, "chat", side_effect=[appel, trop_long]),
+        ):
+            answer = harness.ask("Q", "m", "p")
+        self.assertIn("Contexte depasse (1 appels d'outils)", answer["reponse"])
+        self.assertIn("maximum context length", answer["reponse"])
+        # Toute autre erreur du serveur (modele absent...) arrete bien la campagne.
+        with (
+            mock.patch.object(harness, "tools", return_value=self.spec()),
+            mock.patch.object(harness.llm, "chat", side_effect=refus('model "m" not found')),
+            self.assertRaises(httpx.HTTPStatusError),
+        ):
+            harness.ask("Q", "m", "p")
 
     def test_une_erreur_d_appel_revient_en_texte_pour_le_modele(self) -> None:
         """Le serveur MCP valide les arguments : le modele lit pourquoi, et peut se corriger."""

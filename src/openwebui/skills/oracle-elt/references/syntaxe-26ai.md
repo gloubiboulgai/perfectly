@@ -1,8 +1,3 @@
----
-name: oracle-elt-syntaxe-26ai
-description: Nouveautés SQL 23ai/26ai (BOOLEAN, UPDATE … FROM, IF EXISTS, annotations…) et leur équivalent classique. À charger avant d'utiliser une syntaxe récente.
----
-
 # Syntaxe récente (23ai / 26ai) : quand l'utiliser
 
 Oracle AI Database 26ai reprend les nouveautés SQL apparues en 23ai. Elles ne sont utilisables

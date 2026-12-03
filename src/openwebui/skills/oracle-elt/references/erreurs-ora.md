@@ -1,8 +1,3 @@
----
-name: oracle-elt-erreurs
-description: Table des erreurs ORA- et PLS- (compilation et exécution) : cause probable et correction. À charger pour corriger une erreur Oracle.
----
-
 # Erreurs ORA- et PLS- : cause probable et correction
 
 Lire d'abord le code et la position (ligne, colonne). La position pointe souvent juste **après**
@@ -24,7 +19,7 @@ la vraie faute : regarder le mot précédent.
 | ORA-00923         | FROM keyword not found where expected                          | Virgule manquante dans le `SELECT`, alias avec espace non quoté, mot réservé comme alias                                            | Corriger la liste du `SELECT`                                                                                               |
 | ORA-00928         | missing SELECT keyword                                         | `WITH … INSERT` (ordre inversé), `INSERT INTO t (cols) VALUES` attendu                                                              | `INSERT INTO t (cols) WITH … SELECT …`                                                                                      |
 | ORA-00932         | inconsistent datatypes                                         | Comparaison ou `CASE`/`NVL`/`DECODE` mélangeant types (DATE vs NUMBER, CLOB dans `DISTINCT`/`GROUP BY`/`=`)                         | Convertir explicitement ; `DBMS_LOB.SUBSTR` ou `TO_CHAR` pour un CLOB                                                       |
-| ORA-00933         | SQL command not properly ended                                 | `AS` devant un alias de table, `LIMIT`, `UPDATE … FROM` avant 23ai, `ORDER BY` mal placé, texte après la fin de requête             | Syntaxe Oracle (skill `oracle-elt`, §2)                                                                                     |
+| ORA-00933         | SQL command not properly ended                                 | `AS` devant un alias de table, `LIMIT`, `UPDATE … FROM` avant 23ai, `ORDER BY` mal placé, texte après la fin de requête             | Syntaxe Oracle (`SKILL.md`, §2)                                                                                             |
 | ORA-00934         | group function is not allowed here                             | Agrégat dans `WHERE` ou dans un `GROUP BY`                                                                                          | Déplacer dans `HAVING` ou une sous-requête                                                                                  |
 | ORA-00936         | missing expression                                             | Virgule en trop, `SELECT` vide, opérande manquant, template non remplacé qui laisse un trou                                         | Supprimer la virgule ; compléter l'expression                                                                               |
 | ORA-00937         | not a single-group group function                              | Agrégat mélangé à une colonne non agrégée sans `GROUP BY`                                                                           | Ajouter le `GROUP BY` ou une fonction analytique `OVER ()`                                                                  |

@@ -1,4 +1,5 @@
-"""Fonctions (filtres, evenements) chargees depuis src/openwebui/functions/."""
+"""Fonctions chargees depuis src/openwebui/functions/ ; Open WebUI deduit leur type (filtre,
+evenement) de la classe du fichier (`Filter`, `Event`)."""
 
 from pathlib import Path
 
@@ -10,7 +11,6 @@ def sync_functions(api: OpenWebUI, functions: list[dict]) -> None:
         payload = {
             "id": fn["id"],
             "name": fn["name"],
-            "type": fn.get("type", "filter"),
             "content": Path(fn["path"]).read_text(encoding="utf-8"),
             "meta": {"description": fn.get("description", ""), "manifest": {}},
         }

@@ -25,14 +25,20 @@ def sync_users(api: OpenWebUI, users: list[dict], groups: list[dict]) -> None:
             for u in users
             if group["name"] in u.get("groups", []) and u["email"] in known
         ]
+        path = f"/api/v1/groups/id/{existing['id']}"
         api.try_call(
             "POST",
-            f"/api/v1/groups/id/{existing['id']}/update",
+            f"{path}/update",
             {
                 "name": group["name"],
                 "description": group.get("description", ""),
                 "permissions": group.get("permissions"),
-                "user_ids": members,
             },
         )
+        # /update ignore les membres : on ajoute les declares et retire les autres.
+        current = {u["id"] for u in api.call("POST", f"{path}/users")}
+        if missing := sorted(set(members) - current):
+            api.try_call("POST", f"{path}/users/add", {"user_ids": missing})
+        if extra := sorted(current - set(members)):
+            api.try_call("POST", f"{path}/users/remove", {"user_ids": extra})
         print(f"  group {group['name']} ({len(members)} membre(s))")

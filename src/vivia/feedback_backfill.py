@@ -1,4 +1,4 @@
-"""Rejoue dans Phoenix les votes 👍/👎 deja presents dans Open WebUI (0.10+). Idempotent.
+"""Rejoue dans Phoenix les votes 👍/👎 deja presents dans Open WebUI. Idempotent.
 
 La fonction `phoenix_feedback` ne voit que les votes donnes pendant qu'elle est active.
 Ici on relit tous les feedbacks via l'API admin et on les poste avec la meme traduction

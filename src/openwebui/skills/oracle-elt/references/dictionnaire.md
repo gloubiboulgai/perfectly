@@ -1,8 +1,3 @@
----
-name: oracle-elt-dictionnaire
-description: Requêtes sur le dictionnaire, grain d'une table, non-régression entre deux versions, standard de documentation (COMMENT, annotations). À charger pour explorer ou documenter.
----
-
 # Explorer le schéma et documenter
 
 Les noms non quotés sont stockés en MAJUSCULES : comparer avec `UPPER(:nom)`.

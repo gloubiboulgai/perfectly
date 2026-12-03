@@ -14,7 +14,7 @@ from vivia.bench import cli, harness, judge
 
 class HarnessTests(unittest.TestCase):
     def setUp(self) -> None:
-        harness.skills.cache_clear()
+        harness.skill.cache_clear()
 
     def spec(self) -> list[dict]:
         return [harness.spec("describe_table", "Decrit une table.", {"type": "object"})]
@@ -122,20 +122,33 @@ class HarnessTests(unittest.TestCase):
         self.assertIn("Describe a table or view", description)
         self.assertIn("\n", description)  # pas tronquee a la premiere section
 
-    def test_les_skills_ne_sont_lus_qu_une_fois(self) -> None:
+    def test_le_skill_n_est_lu_qu_une_fois(self) -> None:
         with mock.patch.object(harness, "read_skill", wraps=harness.read_skill) as lu:
             harness.tools(only=[])
             montage = lu.call_count
-            harness.call("view_skill", '{"skill_id": "oracle-elt"}')
-            harness.call("view_skill", '{"skill_id": "oracle-elt"}')
+            harness.call("view_skill", '{"id": "oracle-elt"}')
+            harness.call("read_skill_file", '{"id": "oracle-elt", "path": "references/plsql.md"}')
         self.assertEqual(lu.call_count, montage)
 
-    def test_view_skill_est_offert_a_cote_des_outils_du_mcp(self) -> None:
+    def test_les_outils_de_skill_sont_offerts_a_cote_des_outils_du_mcp(self) -> None:
         specs = harness.tools(only=["describe_table"])
         self.assertEqual(sorted(s["function"]["name"] for s in specs),
-                         ["describe_table", "view_skill"])  # fmt: skip
-        self.assertIn("oracle-elt", harness.call("view_skill", '{"skill_id": "oracle-elt"}'))
-        self.assertIn("inconnu", harness.call("view_skill", '{"skill_id": "absent"}'))
+                         ["describe_table", "read_skill_file", "view_skill"])  # fmt: skip
+        # Comme Open WebUI : SKILL.md et la liste des fichiers, puis un fichier a la demande.
+        vu = json.loads(harness.call("view_skill", '{"id": "oracle-elt"}'))
+        self.assertTrue(vu["content"].startswith("---\nname: oracle-elt"))
+        self.assertIn("references/plsql.md", [f["path"] for f in vu["files"]])
+        lu = harness.call("read_skill_file", '{"id": "oracle-elt", "path": "references/plsql.md"}')
+        self.assertIn("PL/SQL", json.loads(lu)["content"])
+        self.assertIn("not found", harness.call("view_skill", '{"id": "absent"}'))
+        # Un long fichier se lit par pages de 10 000 caracteres, comme dans Open WebUI.
+        long = '{"id": "oracle-elt", "path": "references/erreurs-ora.md"}'
+        debut = json.loads(harness.call("read_skill_file", long))
+        self.assertEqual((len(debut["content"]), debut["next_offset"]), (10_000, 10_000))
+        suite = long[:-1] + ', "offset": 10000}'
+        self.assertIsNone(json.loads(harness.call("read_skill_file", suite))["next_offset"])
+        absent = '{"id": "oracle-elt", "path": "references/absent.md"}'
+        self.assertIn("not found", harness.call("read_skill_file", absent))
         schema = next(s for s in specs if s["function"]["name"] == "describe_table")
         self.assertIn("table", schema["function"]["parameters"]["properties"])
 

@@ -1,8 +1,3 @@
----
-name: oracle-elt-performance
-description: Diagnostiquer une opération lente : plan réel, causes fréquentes, statistiques, index et partitions, hints. À charger pour optimiser.
----
-
 # Diagnostiquer et optimiser une opération lente
 
 Ne jamais optimiser à l'aveugle : mesurer, lire le plan réel, corriger la première étape où
@@ -15,8 +10,8 @@ L'agent est en lecture seule : pas d'exécution, pas d'`EXPLAIN PLAN`, pas d'AWR
 1. Durées et volumes réels : l'historique d'exécution du framework (durée par opération,
    lignes traitées), pas une estimation.
 2. Volumes et statistiques : `ALL_TABLES.num_rows`, `last_analyzed`, partitions, index
-   (skill `oracle-elt-dictionnaire`).
-3. Analyse statique du SQL avec le tableau §2 et les patterns de `oracle-elt-patterns`.
+   (`references/dictionnaire.md`).
+3. Analyse statique du SQL avec le tableau §2 et les patterns de `references/elt-patterns.md`.
 4. Rendre une proposition **à mesurer** : la requête `DISPLAY_CURSOR` ci-dessous à faire lancer
    par un humain avant/après, et l'hypothèse qu'elle doit confirmer. Ne jamais annoncer un gain
    chiffré non mesuré.
@@ -102,4 +97,4 @@ hérités qui n'apportent plus rien (les tester avec et sans).
 
 Toujours fournir : le temps ou les `buffer_gets` avant/après (ou demander à les mesurer), la
 preuve que le résultat est identique (comptage et somme de contrôle des deux versions, voir
-skill `oracle-elt-dictionnaire`), et la liste des changements de comportement possibles.
+`references/dictionnaire.md`), et la liste des changements de comportement possibles.

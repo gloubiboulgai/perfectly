@@ -32,14 +32,10 @@ url = "http://127.0.0.1:6006"
 [api."users/default/permissions"]
 workspace = { models = false, knowledge = false, prompts = false, tools = false }
 chat = { controls = true, file_upload = false, delete = true, edit = true, temporary = true }
-features = { web_search = false, image_generation = false, code_interpreter = false, direct_tool_servers = false }
+features = { web_search = false, image_generation = false, code_interpreter = false }
 
 [api."configs/models"]
 DEFAULT_MODELS = "qwen3:8b"
-
-# Pas de modele d'arene (comparaison a l'aveugle de deux modeles) : il s'ajouterait a la liste.
-[api."evaluations/config"]
-ENABLE_EVALUATION_ARENA_MODELS = false
 
 [api."configs/tool_servers"]
 TOOL_SERVER_CONNECTIONS = [
@@ -75,14 +71,14 @@ AUTOCOMPLETE_GENERATION_INPUT_MAX_LENGTH = -1
 ENABLE_SEARCH_QUERY_GENERATION = false
 ENABLE_RETRIEVAL_QUERY_GENERATION = false
 QUERY_GENERATION_PROMPT_TEMPLATE = ""
-ENABLE_IMAGE_PROMPT_GENERATION = false
 IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE = ""
 TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE = ""
 
-# Skills : chaque .md du dossier (SKILL.md, references/*.md) devient un skill nomme par son
-# frontmatter. Open WebUI ne montre au modele que leur liste (id + description) et le modele
-# charge le contenu utile avec l'outil integre `view_skill` (function_calling "native" requis).
-# public = true : lisibles par tous les comptes, sinon seul l'admin y aurait acces.
+# Skills : un dossier = un skill, nomme par le frontmatter de son SKILL.md, avec ses fichiers
+# (references/*.md). Open WebUI ne montre au modele que la liste des skills (id + description) ;
+# le modele lit SKILL.md avec l'outil integre `view_skill`, puis le fichier utile avec
+# `read_skill_file` (function_calling "native" requis).
+# public = true : lisible par tous les comptes, sinon seul l'admin y aurait acces.
 [[skills]]
 path = "src/openwebui/skills/oracle-elt"
 public = true
@@ -99,18 +95,7 @@ public = true
 id = "qwen3:8b"
 name = "qwen3:8b"
 is_active = true
-meta = { description = "Qwen3 8B + tools MCP vivia", toolIds = [
-  "server:mcp:vivia",
-], skillIds = [
-  "oracle-elt",
-  "oracle-elt-ecriture",
-  "oracle-elt-erreurs",
-  "oracle-elt-syntaxe-26ai",
-  "oracle-elt-patterns",
-  "oracle-elt-performance",
-  "oracle-elt-plsql",
-  "oracle-elt-dictionnaire",
-] }
+meta = { description = "Qwen3 8B + tools MCP vivia", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt"] }
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/vivia-dwh.md"
 
@@ -120,25 +105,14 @@ system_prompt = "src/openwebui/prompts/vivia-dwh.md"
 id = "qwen/qwen3.8-27b"
 name = "qwen/qwen3.8-27b"
 is_active = true
-meta = { description = "Qwen3.8 27B (OpenRouter) + tools MCP vivia", toolIds = [
-  "server:mcp:vivia",
-], skillIds = [
-  "oracle-elt",
-  "oracle-elt-ecriture",
-  "oracle-elt-erreurs",
-  "oracle-elt-syntaxe-26ai",
-  "oracle-elt-patterns",
-  "oracle-elt-performance",
-  "oracle-elt-plsql",
-  "oracle-elt-dictionnaire",
-] }
+meta = { description = "Qwen3.8 27B (OpenRouter) + tools MCP vivia", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt"] }
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/vivia-dwh.md"
 
 # Modele derive d'un modele de la connexion ci-dessus : son propre id et son nom, le serveur
 # MCP vivia, les skills, et une partie des outils integres d'Open WebUI coupes
 # (meta.builtinTools : une categorie absente reste active ; `skills` doit le rester pour
-# que le modele puisse charger un skill avec view_skill).
+# que le modele puisse lire le skill avec view_skill et read_skill_file).
 # public = true : visible de tous les comptes (sinon seul l'admin le voit).
 [[models]]
 id = "vivia-dwh"
@@ -150,18 +124,9 @@ params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/vivia-dwh.md"
 
 [models.meta]
-description = "Assistant DWH Oracle : tools MCP vivia + skills oracle-elt"
+description = "Assistant DWH Oracle : tools MCP vivia + skill oracle-elt"
 toolIds = ["server:mcp:vivia"]
-skillIds = [
-  "oracle-elt",
-  "oracle-elt-ecriture",
-  "oracle-elt-erreurs",
-  "oracle-elt-syntaxe-26ai",
-  "oracle-elt-patterns",
-  "oracle-elt-performance",
-  "oracle-elt-plsql",
-  "oracle-elt-dictionnaire",
-]
+skillIds = ["oracle-elt"]
 
 [models.meta.builtinTools]
 web_search = false
@@ -179,7 +144,6 @@ notifications = false
 [[functions]]
 id = "phoenix_tracing"
 name = "Phoenix Tracing"
-type = "filter"
 path = "src/openwebui/functions/phoenix_tracing.py"
 description = "Trace les chats et tool calls vers Phoenix"
 active = true
@@ -191,7 +155,6 @@ valves = { endpoint = "http://phoenix:6006", project_name = "open-webui" }
 [[functions]]
 id = "phoenix_feedback"
 name = "Phoenix Feedback"
-type = "event"
 path = "src/openwebui/functions/phoenix_feedback.py"
 description = "Annote dans Phoenix les tours notes 👍/👎"
 active = true

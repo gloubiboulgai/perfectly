@@ -1,13 +1,8 @@
----
-name: oracle-elt-patterns
-description: Formes de chargement ELT : INSERT APPEND, MERGE dédoublonné, échange de partition, rejouabilité, sources de lenteur des vieux flux. À charger pour écrire ou réécrire une opération.
----
-
 # Patterns d'opérations ELT
 
 Principe : **une opération = une instruction ensembliste**. Une boucle qui traite les lignes une
 à une est presque toujours la cause d'une lenteur ; la remplacer par un `INSERT … SELECT`, un
-`MERGE` ou, à défaut, `BULK COLLECT` + `FORALL` (skill `oracle-elt-plsql`).
+`MERGE` ou, à défaut, `BULK COLLECT` + `FORALL` (`references/plsql.md`).
 
 ## Choisir la forme de chargement
 

@@ -4,9 +4,9 @@ La boucle d'appels d'outils tourne ici, mais les outils sont executes par le ser
 meme (`mcp.call_tool`, sans reseau) : le modele recoit la meme validation d'arguments qu'en
 production -- un type errone revient en message lisible, pas en erreur Oracle.
 
-`view_skill` est fourni en plus, comme le fait Open WebUI : sans lui le modele appellerait un
-outil inexistant, puisque le prompt systeme lui demande de charger un skill avant d'ecrire du
-SQL. C'est le seul outil que le serveur MCP ne porte pas.
+`view_skill` et `read_skill_file` sont fournis en plus, comme le fait Open WebUI 0.13.5 : sans
+eux le modele appellerait des outils inexistants, puisque le prompt systeme lui demande de
+charger le skill avant d'ecrire du SQL. Ce sont les seuls outils que le serveur MCP ne porte pas.
 """
 
 import asyncio
@@ -21,14 +21,16 @@ from fastmcp.exceptions import FastMCPError, NotFoundError
 from mcp.types import TextContent
 
 from vivia import llm
-from vivia.configure.skills import read_skill, skill_files
+from vivia.configure.skills import read_skill
 from vivia.mcp import mcp
 from vivia.settings import settings
 
 PROMPT = Path("src/openwebui/prompts/vivia-dwh.md")
-SKILLS = Path("src/openwebui/skills/oracle-elt")
-VIEW_SKILL = "view_skill"
-VIEW_SKILL_DOC = "Charge un skill de la liste pour y lire les regles detaillees du DWH."
+SKILL = Path("src/openwebui/skills/oracle-elt")
+# Les outils de skill d'Open WebUI 0.13.5 (tools/builtin.py) : memes noms, arguments, reponses
+# JSON et pages de `read_skill_file` (10 000 caracteres par defaut, 20 000 au plus).
+VIEW_SKILL, READ_SKILL_FILE = "view_skill", "read_skill_file"
+PAGE, PAGE_MAX = 10_000, 20_000
 # Open WebUI en autorise 1024 (CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS) : ici, un plafond de
 # duree pour la campagne. Atteint, il fait comme Open WebUI : outils coupes, le modele conclut.
 MAX_STEPS = 30
@@ -44,9 +46,59 @@ CONTEXT_OVERFLOW = re.compile(r"context.?(length|size|window)", re.IGNORECASE)
 
 
 @cache
-def skills() -> dict[str, str]:
-    """Les skills du depot par leur id, comme `make configure` les declare a Open WebUI."""
-    return {s["id"]: s["content"] for s in (read_skill(p) for p in skill_files(SKILLS))}
+def skill() -> dict:
+    """Le skill du depot, comme `make configure` le declare a Open WebUI."""
+    return read_skill(SKILL)
+
+
+def skill_tools() -> list[dict]:
+    """`view_skill` et `read_skill_file`. L'enum de `id` tient lieu de la liste des skills
+    qu'Open WebUI donne au modele (<available_skills>)."""
+    skill_id = {"type": "string", "enum": [skill()["id"]], "description": "Skill ID."}
+    file = {
+        "id": skill_id,
+        "path": {"type": "string", "description": "Relative path within the skill."},
+        "offset": {"type": "integer", "description": "Character offset for paging text."},
+        "max_chars": {
+            "type": "integer",
+            "description": "Maximum characters to return, capped by the admin skill content "
+            "limit (default 10000).",
+        },
+    }
+    return [
+        spec(
+            VIEW_SKILL,
+            "Read skill instructions and file list.",
+            {"type": "object", "properties": {"id": skill_id}, "required": ["id"]},
+        ),
+        spec(
+            READ_SKILL_FILE,
+            "Read a skill file from the loaded snapshot.",
+            {"type": "object", "properties": file, "required": ["id", "path"]},
+        ),
+    ]
+
+
+def read_skill_tool(name: str, args: dict) -> str:
+    """La reponse d'Open WebUI a `view_skill` ou `read_skill_file`."""
+    loaded = skill()
+    if args.get("id") != loaded["id"]:
+        return json.dumps({"error": f"Skill '{args.get('id')}' not found"})
+    files = {f["path"]: f["content"] for f in loaded["files"]}
+    if name == VIEW_SKILL:
+        listing = [{"path": p, "size": len(c.encode())} for p, c in files.items()]
+        result = {"id": loaded["id"], "name": loaded["name"], "content": files["SKILL.md"]}
+        return json.dumps(result | {"next_offset": None, "files": listing}, ensure_ascii=False)
+    path = str(args.get("path", ""))
+    if path not in files:
+        return json.dumps({"error": "File not found"})
+    start = max(0, int(args.get("offset") or 0))
+    end = start + min(PAGE_MAX, max(1, int(args.get("max_chars") or PAGE)))
+    page = {
+        "content": files[path][start:end],
+        "next_offset": end if end < len(files[path]) else None,
+    }
+    return json.dumps({"path": path, **page}, ensure_ascii=False)
 
 
 def spec(name: str, description: str, parameters: dict) -> dict:
@@ -58,8 +110,8 @@ def spec(name: str, description: str, parameters: dict) -> dict:
 def tools(only: list[str] | None = None) -> list[dict]:
     """Les outils offerts au modele.
 
-    `only` restreint le jeu d'outils, l'autre axe du bench a cote du prompt ; `view_skill`
-    reste toujours la, le prompt systeme en depend.
+    `only` restreint le jeu d'outils, l'autre axe du bench a cote du prompt ; les outils de
+    skill restent toujours la, le prompt systeme en depend.
     """
     catalogue = asyncio.run(mcp.list_tools())
     # Un nom mal orthographie passerait inapercu : le modele perdrait ses outils en silence,
@@ -70,13 +122,7 @@ def tools(only: list[str] | None = None) -> list[dict]:
 
     chosen = [t for t in catalogue if only is None or t.name in only]
     specs = [spec(t.name, t.description or "", t.parameters) for t in chosen]
-    schema = {
-        "type": "object",
-        "properties": {"skill_id": {"type": "string", "enum": sorted(skills())}},
-        "required": ["skill_id"],
-        "additionalProperties": False,
-    }
-    return [*specs, spec(VIEW_SKILL, VIEW_SKILL_DOC, schema)]
+    return [*specs, *skill_tools()]
 
 
 def parse(text: str) -> object:
@@ -94,9 +140,8 @@ def call(name: str, arguments: str) -> str:
         args = json.loads(arguments or "{}")
     except json.JSONDecodeError as err:
         return f"Erreur : arguments JSON invalides pour {name} ({err})."
-    if name == VIEW_SKILL:
-        skill_id = str(args.get("skill_id", ""))
-        return skills().get(skill_id, f"Skill inconnu : '{skill_id}'.")
+    if name in (VIEW_SKILL, READ_SKILL_FILE):
+        return read_skill_tool(name, args)
     try:
         result = asyncio.run(mcp.call_tool(name, args))
     except (FastMCPError, NotFoundError) as err:  # outil inconnu, arguments invalides

@@ -1,5 +1,24 @@
 # Journal des changements
 
+## 03/12/2026 — Open WebUI 0.13.5 seulement
+
+- `compose.yaml` fige `ghcr.io/open-webui/open-webui:0.13.5` au lieu de `main`.
+- Filtre `phoenix_tracing` (0.8.0) : plus de repli pour 0.10–0.12. `request` ouvre toujours les
+  appels LLM (plus d'`openwebui.llm.input_source`), `outlet` recoit la reponse dans `content`,
+  les outils sont dates par `started_at`/`ended_at` (plus d'`openwebui.tool.timing_source` ni
+  d'intervalle deduit des appels LLM).
+- Skills : `oracle-elt` est un seul skill avec ses fichiers `references/*.md` (format natif de
+  0.13.5) au lieu de huit skills. Le modele lit `SKILL.md` avec `view_skill`, puis un fichier
+  avec `read_skill_file` ; `skillIds = ["oracle-elt"]`, prompt systeme et bench alignes.
+  **A faire une fois** : supprimer dans Open WebUI les anciens skills `oracle-elt-*` (Open WebUI
+  0.13.5 montre au modele tous les skills lisibles, pas seulement ceux du modele) : Espace de
+  travail > Skills, ou `DELETE /api/v1/skills/id/<id>/delete`.
+- `make configure` : les membres d'un groupe passent par `users/add` et `users/remove` (`/update`
+  les ignore en 0.13.5) ; les droits d'un skill par `access/update` (idem) ;
+  `[api."evaluations/config"]` retire (l'arene est devenue un routeur, desactive comme tout
+  modele non declare) ; `features.direct_tool_servers` et `ENABLE_IMAGE_PROMPT_GENERATION`
+  retires (absents de 0.13.5) ; `type` des fonctions retire (deduit de la classe).
+
 ## 03/12/2026 — bench : arrets, UTF-8
 
 - A la limite d'etapes, le candidat conclut au lieu de s'arreter sans reponse : un dernier appel

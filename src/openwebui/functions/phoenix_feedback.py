@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 log = logging.getLogger(__name__)
 
 # Doit rester identique au `scope` du filtre `phoenix_tracing` : c'est le seul couplage
-# entre les deux, et `tests/test_annotate.py` echoue si l'un des deux change seul.
+# entre les deux, et `tests/test_phoenix_feedback.py` echoue si l'un des deux change seul.
 NAMESPACE = "vivia.phoenix.v1"
 ANNOTATION_NAME = "user_rating"
 
@@ -78,7 +78,7 @@ def post(endpoint: str, item: dict) -> int:
 
 
 class Event:
-    """Fonction d'evenement Open WebUI (0.10+) : appelee a chaque `feedback.created/updated`."""
+    """Fonction d'evenement Open WebUI : appelee a chaque `feedback.created/updated`."""
 
     class Valves(BaseModel):
         endpoint: str = Field(default="http://phoenix:6006", description="Base URL Phoenix")

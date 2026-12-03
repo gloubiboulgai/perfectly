@@ -1,11 +1,6 @@
----
-name: oracle-elt-ecriture
-description: Méthode pour écrire du SQL Oracle juste du premier coup (vérifier, écrire, compiler, comparer), pièges silencieux qui donnent un résultat faux, et règles de style (lisible, court, maintenable). À charger avant d'écrire ou de réécrire une requête.
----
-
 # Écrire du SQL Oracle juste et propre
 
-Complète `oracle-elt` (dialecte, checklist) : ce skill donne la **méthode** et les pièges qui
+Complète `SKILL.md` (dialecte, checklist) : ce fichier donne la **méthode** et les pièges qui
 **compilent mais donnent un résultat faux**, les plus dangereux.
 
 ## 1. Méthode : ne jamais écrire de mémoire
@@ -47,7 +42,7 @@ plutôt que deviner.
 | `ORDER BY` dans une sous-requête ou une vue | L'ordre n'est pas garanti au niveau supérieur | `ORDER BY` uniquement dans la requête finale, avec un critère départageant les ex aequo |
 | `ROW_NUMBER() … ORDER BY` non unique | Ligne choisie au hasard, change d'une exécution à l'autre | Compléter l'`ORDER BY` jusqu'à une clé unique |
 
-## 3. Pièges de compilation en plus de `oracle-elt` §2
+## 3. Pièges de compilation en plus de `SKILL.md` §2
 
 - **Alias de colonne du `SELECT` dans le `WHERE`** : interdit (ORA-00904). Répéter l'expression
   ou passer par une CTE.

@@ -1,8 +1,3 @@
----
-name: oracle-elt-plsql
-description: PL/SQL du framework : exceptions, BULK COLLECT/FORALL, SQL dynamique, qualité et maintenabilité. À charger pour écrire ou relire du PL/SQL.
----
-
 # PL/SQL du framework ELT
 
 ## Structure d'un bloc

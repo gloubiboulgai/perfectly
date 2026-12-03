@@ -60,8 +60,8 @@ def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False)
     declared = {m["id"] for m in models} | bases
     # /api/models ne liste que les modeles actifs : un modele deja desactive n'y est plus.
     for model in (api.get("/api/models") or {}).get("data", []):
-        if model["id"] in declared or model.get("owned_by") == "arena":
-            continue  # l'arene se coupe par sa config (evaluations/config)
+        if model["id"] in declared:
+            continue
         base = {
             "id": model["id"],
             "name": model.get("name") or model["id"],

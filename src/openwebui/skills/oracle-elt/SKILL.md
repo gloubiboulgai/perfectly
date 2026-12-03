@@ -33,7 +33,7 @@ Zones du DWH :
    et garder le style du code existant (jointures, alias, casse). Dire ce qui a changé et pourquoi.
 4. **Rester sémantiquement identique** lors d'une optimisation : mêmes lignes, mêmes valeurs,
    mêmes doublons. Signaler tout cas où le résultat pourrait différer (NULL, doublons, arrondis).
-5. **Vérifier avant de rendre** (méthode complète : `oracle-elt-ecriture`) : appliquer la checklist §4, puis compiler avec l'outil de
+5. **Vérifier avant de rendre** (méthode complète : `references/ecriture-sql.md`) : appliquer la checklist §4, puis compiler avec l'outil de
    validation s'il existe. Ne jamais présenter comme « testé » un SQL qui n'a pas été compilé.
 
 ## 2. Dialecte Oracle : ce qui casse la compilation
@@ -55,7 +55,7 @@ Zones du DWH :
 
 Les nouveautés 23ai/26ai (BOOLEAN, `SELECT` sans `FROM`, `IF NOT EXISTS`, `UPDATE … FROM`,
 `GROUP BY` sur un alias…) ne sont utilisables que si la base est réellement en 23 ou plus :
-voir `oracle-elt-syntaxe-26ai`. Dans le doute, écrire en syntaxe classique, qui marche partout.
+voir `references/syntaxe-26ai.md`. Dans le doute, écrire en syntaxe classique, qui marche partout.
 
 ## 3. Pièges de logique fréquents
 
@@ -83,25 +83,25 @@ voir `oracle-elt-syntaxe-26ai`. Dans le doute, écrire en syntaxe classique, qui
 4. `GROUP BY` complet, colonnes ambiguës préfixées, `UNION` alignés en nombre et type.
 5. Templates `#…#` tous présents et inchangés.
 6. Pas de `;` dans un SQL dynamique ; `/` après chaque bloc PL/SQL dans un script SQL*Plus.
-7. Pour une optimisation : résultat identique (cf. règle 4) et plan vérifié (`oracle-elt-performance`).
+7. Pour une optimisation : résultat identique (cf. règle 4) et plan vérifié (`references/performance.md`).
 
 ## 5. Lire une erreur ORA
 
 Lire le code complet et la position (ligne/colonne) avant de corriger. `ORA-06550` n'est qu'une
 enveloppe : la vraie cause est le `PLS-xxxxx` qui suit. `ORA-06512` indique seulement la ligne.
-Table des erreurs de compilation et corrections : `oracle-elt-erreurs`.
+Table des erreurs de compilation et corrections : `references/erreurs-ora.md`.
 
-## 6. Skills complémentaires (à charger avec `view_skill` seulement si la tâche le demande)
+## 6. Fichiers de référence (à lire avec `read_skill_file` seulement si la tâche le demande)
 
-| Tâche | Skill |
+| Tâche | Fichier |
 |---|---|
-| Écrire ou réécrire une requête : méthode, pièges silencieux, style | `oracle-elt-ecriture` |
-| Corriger une erreur ORA- / PLS- | `oracle-elt-erreurs` |
-| Savoir si une syntaxe récente est permise | `oracle-elt-syntaxe-26ai` |
-| Écrire ou réécrire une opération de chargement (MERGE, APPEND, partitions, reprise) | `oracle-elt-patterns` |
-| Opération lente, plan d'exécution, statistiques, index | `oracle-elt-performance` |
-| PL/SQL : exceptions, bulk, SQL dynamique, qualité | `oracle-elt-plsql` |
-| Explorer le schéma, retrouver des dépendances, documenter (commentaires, grain) | `oracle-elt-dictionnaire` |
+| Écrire ou réécrire une requête : méthode, pièges silencieux, style | `references/ecriture-sql.md` |
+| Corriger une erreur ORA- / PLS- | `references/erreurs-ora.md` |
+| Savoir si une syntaxe récente est permise | `references/syntaxe-26ai.md` |
+| Écrire ou réécrire une opération de chargement (MERGE, APPEND, partitions, reprise) | `references/elt-patterns.md` |
+| Opération lente, plan d'exécution, statistiques, index | `references/performance.md` |
+| PL/SQL : exceptions, bulk, SQL dynamique, qualité | `references/plsql.md` |
+| Explorer le schéma, retrouver des dépendances, documenter (commentaires, grain) | `references/dictionnaire.md` |
 
 ---
 Sources : synthèse de `github.com/oracle/skills` (domaine `db`, commit 0779f03, licence UPL 1.0),

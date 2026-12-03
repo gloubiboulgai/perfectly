@@ -35,7 +35,6 @@ class OnlyDeclaredModelsTests(unittest.TestCase):
                 {"id": "qwen3:8b", "owned_by": "ollama"},
                 {"id": "nomic-embed-text:latest", "name": "nomic", "owned_by": "ollama"},
                 {"id": "mon-assistant", "owned_by": "ollama"},
-                {"id": "arena-model", "owned_by": "arena"},
             ],
             entries or {},
         )
@@ -56,7 +55,6 @@ class OnlyDeclaredModelsTests(unittest.TestCase):
         path, body = posts["mon-assistant"]
         self.assertEqual(path, "/api/v1/models/model/update")
         self.assertEqual(body, {"id": "mon-assistant", "base_model_id": "x", "is_active": False})
-        self.assertNotIn("arena-model", posts)
 
     def test_base_model_is_reactivated_and_kept_active(self) -> None:
         derived = {"id": "vivia", "base_model_id": "gw.m", "name": "Vivia"}
@@ -81,38 +79,48 @@ class OnlyDeclaredModelsTests(unittest.TestCase):
 
 
 class SkillsTests(unittest.TestCase):
-    def test_every_markdown_file_is_a_skill_attached_to_the_model(self) -> None:
+    def test_the_folder_is_one_skill_with_its_files_attached_to_every_model(self) -> None:
         cfg = tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))
-        files = skills.skill_files(Path(cfg["skills"][0]["path"]))
-        declared = [skills.read_skill(f) for f in files]
-        ids = [s["id"] for s in declared]
-        self.assertEqual(ids[0], "oracle-elt")
-        for skill in declared:
-            self.assertTrue(skill["description"] and not skill["content"].startswith("---"))
-        self.assertEqual(sorted(ids), sorted(cfg["models"][0]["meta"]["skillIds"]))
-        # Chaque skill cite par un autre existe.
-        for skill in declared:
-            for cited in re.findall(r"`(oracle-elt[\w-]*)`", skill["content"]):
-                self.assertIn(cited, ids, f"{skill['id']} cite {cited}")
+        skill = skills.read_skill(Path(cfg["skills"][0]["path"]))
+        self.assertEqual(skill["id"], "oracle-elt")
+        self.assertTrue(skill["description"])
+        paths = [f["path"] for f in skill["files"]]
+        self.assertIn("SKILL.md", paths)
+        self.assertIn("references/plsql.md", paths)
+        for model in cfg["models"]:
+            self.assertEqual(model["meta"]["skillIds"], ["oracle-elt"], model["id"])
+        # Chaque fichier cite par un autre existe.
+        for file in skill["files"]:
+            for cited in re.findall(r"`(references/[\w.-]+)`", file["content"]):
+                self.assertIn(cited, paths, f"{file['path']} cite {cited}")
 
-    def test_sync_creates_then_updates_with_public_read(self) -> None:
+    def test_sync_creates_then_updates_and_sets_public_read(self) -> None:
         class Api:
-            def __init__(self, known: set[str]) -> None:
-                self.known, self.posts = known, []
+            def __init__(self, current: dict | None) -> None:
+                self.current, self.posts = current, []
 
             def get(self, path: str) -> dict | None:
-                return {} if path.rsplit("/", 1)[1] in self.known else None
+                return self.current
 
             def try_call(self, method: str, path: str, body: dict) -> None:
                 self.posts.append((path, body))
 
-        api = Api({"oracle-elt"})
-        configure.sync_skills(
-            cast(OpenWebUI, api), [{"path": "src/openwebui/skills/oracle-elt", "public": True}]
-        )
-        self.assertEqual(api.posts[0][0], "/api/v1/skills/id/oracle-elt/update")
-        self.assertTrue(all(p == "/api/v1/skills/create" for p, _ in api.posts[1:]))
-        self.assertEqual(api.posts[0][1]["access_grants"][0]["principal_id"], "*")
+        entry = {"path": "src/openwebui/skills/oracle-elt", "public": True}
+        api = Api(None)
+        configure.sync_skills(cast(OpenWebUI, api), [entry])
+        (create, body), (access, grants) = api.posts
+        self.assertEqual(create, "/api/v1/skills/create")
+        self.assertIn("references/plsql.md", [f["path"] for f in body["files"]])
+        self.assertEqual(access, "/api/v1/skills/id/oracle-elt/access/update")
+        self.assertEqual(grants, {"access_grants": skills.PUBLIC_READ})
+
+        # Existant : les fichiers sont remplaces a partir de la version lue.
+        api = Api({"id": "oracle-elt", "version_id": "v1"})
+        configure.sync_skills(cast(OpenWebUI, api), [entry | {"public": False}])
+        (update, body), (_, grants) = api.posts
+        self.assertEqual(update, "/api/v1/skills/id/oracle-elt/update")
+        self.assertEqual(body["expected_version_id"], "v1")
+        self.assertEqual(grants, {"access_grants": []})
 
 
 if __name__ == "__main__":
@@ -154,6 +162,32 @@ class ConnectionsTests(unittest.TestCase):
         conn = {"url": "https://gw/v1", "api_key_env": "ABSENT_KEY"}
         with self.assertRaises(SystemExit):
             configure.sync_connections(mock.Mock(get=lambda path: {}), [conn])
+
+
+class GroupsTests(unittest.TestCase):
+    def test_group_members_follow_the_declared_users(self) -> None:
+        class Api:
+            def __init__(self) -> None:
+                self.posts = []
+
+            def call(self, method: str, path: str, body: dict | None = None) -> object:
+                return {
+                    "/api/v1/users/?page=1": {"users": [{"email": "a@x", "id": "ua"},
+                                                        {"email": "b@x", "id": "ub"}]},
+                    "/api/v1/groups/": [{"name": "dwh", "id": "g1"}],
+                    "/api/v1/groups/id/g1/users": [{"id": "ub"}, {"id": "uc"}],
+                }[path]  # fmt: skip
+
+            def try_call(self, method: str, path: str, body: dict) -> None:
+                self.posts.append((path, body))
+
+        api = Api()
+        users = [{"email": "a@x", "groups": ["dwh"]}, {"email": "b@x", "groups": ["dwh"]}]
+        configure.sync_users(cast(OpenWebUI, api), users, [{"name": "dwh"}])
+        posts = dict(api.posts)
+        self.assertNotIn("user_ids", posts["/api/v1/groups/id/g1/update"])
+        self.assertEqual(posts["/api/v1/groups/id/g1/users/add"], {"user_ids": ["ua"]})
+        self.assertEqual(posts["/api/v1/groups/id/g1/users/remove"], {"user_ids": ["uc"]})
 
 
 class DerivedModelTests(unittest.TestCase):

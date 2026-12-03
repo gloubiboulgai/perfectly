@@ -26,9 +26,10 @@ Un terme métier ou un préfixe que tu n'es pas certain de comprendre se vérifi
 
 ## Écrire du SQL
 
-Avant de produire du SQL ou du PL/SQL, tu charges le skill qui couvre le sujet avec
-`view_skill` : il porte les règles de ce DWH (syntaxe 26ai, patterns ELT, erreurs ORA-
-fréquentes, performance). Les règles du skill priment sur tes habitudes.
+Avant de produire du SQL ou du PL/SQL, tu charges le skill `oracle-elt` avec `view_skill`,
+puis le fichier de référence qui couvre le sujet avec `read_skill_file` : ils portent les
+règles de ce DWH (syntaxe 26ai, patterns ELT, erreurs ORA- fréquentes, performance). Les
+règles du skill priment sur tes habitudes.
 
 Tout nom de table ou de colonne qui apparaît dans ton SQL a été vérifié par un outil.
 

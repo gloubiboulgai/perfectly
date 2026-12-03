@@ -1,6 +1,7 @@
 # vivia
 
-Stack LLM locale : Ollama + Open WebUI + serveur MCP + Arize Phoenix.
+Stack LLM locale : Ollama + Open WebUI 0.13.5 + serveur MCP + Arize Phoenix. La version
+d'Open WebUI est figee dans `compose.yaml` : filtres, skills et `make configure` suivent son API.
 Seul Open WebUI est publie (`:3000`) ; Phoenix est sur la loopback (`127.0.0.1:6006`),
 Ollama et le serveur MCP restent sur le reseau interne du projet.
 
@@ -33,11 +34,10 @@ Les noms de cles sont documentes dans
 
 Avec `only_declared_models = true` (section `[openwebui]`), seuls les modeles declares
 dans `[[models]]` (ici `qwen3:8b`) restent proposes : tout autre modele liste par Open WebUI
-(Ollama dont `nomic-embed-text`, connexions, modeles du workspace) recoit une entree
+(Ollama dont `nomic-embed-text`, connexions, modeles du workspace, routeurs) recoit une entree
 `is_active = false`, qui le retire de la liste pour tous les comptes. Un modele tire plus tard
-dans Ollama est desactive au `make configure` suivant. Le modele d'arene est coupe par
-`[api."evaluations/config"]`. Desactiver `nomic-embed-text` ici ne touche pas aux embeddings
-RAG, qui l'appellent directement.
+dans Ollama est desactive au `make configure` suivant. Desactiver `nomic-embed-text` ici ne
+touche pas aux embeddings RAG, qui l'appellent directement.
 
 ### Connexions et modeles derives
 
@@ -55,15 +55,18 @@ modele derive, qui route directement vers la connexion.
 
 ### Skills
 
-`[[skills]]` pointe un dossier : chaque `.md` (`SKILL.md`, `references/*.md`) devient un skill
-Open WebUI nomme par son frontmatter (`name`, `description`), car Open WebUI 0.10 ne gere
-qu'un contenu par skill. Les ids listes dans `meta.skillIds` d'un modele lui sont attaches :
-le modele recoit leur liste (id + description) et charge le contenu dont il a besoin avec
-l'outil integre `view_skill`, ce qui demande `function_calling = "native"`.
+`[[skills]]` pointe un dossier : il devient un skill Open WebUI nomme par le frontmatter de son
+`SKILL.md` (`name`, `description`), avec ses autres `.md` (`references/*.md`) comme fichiers du
+skill. Le modele recoit la liste des skills (id + description), lit `SKILL.md` avec l'outil
+integre `view_skill`, puis le fichier dont il a besoin avec `read_skill_file`, ce qui demande
+`function_calling = "native"`. `make configure` remplace les fichiers du skill a chaque passage
+(une nouvelle version seulement s'ils ont change) et applique `public` par
+`/skills/id/<id>/access/update`, que `/update` ignore.
 
 `src/openwebui/skills/oracle-elt/` aide a ecrire du SQL et du PL/SQL Oracle (26ai) qui compile :
 regles et pieges du dialecte dans `SKILL.md`, puis erreurs ORA, syntaxe 23ai/26ai, patterns
-de chargement ELT, performance, PL/SQL et dictionnaire en skills separes. Synthese filtree de
+de chargement ELT, performance, PL/SQL et dictionnaire dans `references/`, que `SKILL.md` §6
+indique selon la tache. Synthese filtree de
 <https://github.com/oracle/skills> (licence UPL 1.0), completee sur ce que ce depot couvre peu.
 
 Les generations auxiliaires (titre de conversation, tags, questions de suivi, autocompletion,
@@ -131,14 +134,12 @@ utilise pour regrouper les conversations. Les identifiants, derives du projet, d
 l'utilisateur, du `chat_id` et du `message_id`, restent les memes apres un rechargement du
 filtre : Phoenix ignore un tour deja recu.
 
-Compatible avec le format `output` d'Open WebUI 0.10 a 0.13 : seuls les `function_call` du
-message courant sont traces, avec leur `function_call_output` associe par `call_id`,
-leurs arguments, leur statut et leurs horaires d'execution. Open WebUI < 0.13 ne date pas
-les appels d'outils : le span outil est alors place entre la fin de l'appel LLM qui l'a
-demande et le debut du suivant (`openwebui.tool.timing_source=llm_calls`,
-`openwebui.tool.timing_available=false`), ce qui garde l'ordre LLM -> outil -> LLM ; sa duree
-est majoree (elle inclut le traitement d'Open WebUI). Sans aucun repere, il a une duree nulle
-a la fin du tour (`timing_source=none`).
+Seuls les `function_call` du message courant (`output` du message, format d'Open WebUI 0.13.5)
+sont traces, avec leur `function_call_output` associe par `call_id`, leurs arguments, leur
+statut et leurs horaires d'execution (`started_at`, `ended_at`). Un appel sans horaires (refuse,
+arguments illisibles, ou contexte qu'Open WebUI injecte lui-meme comme
+`list_available_skills`) a une duree nulle a la fin du tour
+(`openwebui.tool.timing_available=false`).
 
 `request` photographie le contexte et les schemas d'outils avant chaque appel au modele.
 `stream` reassemble sa reponse (texte, raisonnement expose, appels d'outils), sa raison
@@ -148,25 +149,14 @@ OpenInference. Les compteurs restent sur les spans LLM pour eviter de les compte
 Le raisonnement expose est distingue du texte de reponse dans les contenus `reasoning`.
 
 Les snapshots d'entree refletent le hook `request`, avant les derniers ajustements du
-routeur fournisseur (par exemple le system prompt du modele workspace). Les timestamps
-mesurent du hook de requete a l'evenement terminal, sans inclure l'execution des outils.
-Les usages recus apres l'evenement terminal sont conserves sans prolonger la duree.
+routeur fournisseur (par exemple le system prompt du modele workspace) ; au premier appel,
+avant aussi le contexte cache ajoute ensuite par Open WebUI (`list_available_skills`).
+Les timestamps mesurent du hook de requete a l'evenement terminal, sans inclure l'execution
+des outils. Les usages recus apres l'evenement terminal sont conserves sans prolonger la duree.
 Un flux sans evenement terminal reste incomplet (statut UNSET). Sans streaming, seul
 l'appel final observable est renseigne depuis `outlet` ; sa duree inclut le post-traitement.
-Sans hooks de capture (ancien historique ou appel `/api/chat/completed` seul), aucun
-appel LLM intermediaire n'est invente. Un tour abandonne avant `outlet` n'est pas exporte.
-
-Open WebUI 0.10 et 0.11 n'ont pas de hook `request` (il apparait en 0.12). Le filtre le
-detecte (aucun appel a `request` pendant le tour) et se replie sur `inlet` et `stream` :
-chaque nouvelle reponse du fournisseur ouvre un span LLM, qui commence a son premier
-evenement recu. Le premier appel reprend l'entree vue par `inlet`
-(`openwebui.llm.input_source=inlet_filter`, avant ajout des outils et du system prompt) ;
-les suivants, apres execution des outils, n'ont pas d'entree
-(`input_source=unavailable`). Sans streaming, l'appel unique est reconstruit depuis `inlet`
-et `outlet`. Tours, outils, sorties, raisons de fin et compteurs de tokens sont identiques.
-Ces versions n'enregistrent cote serveur que l'`output` du message assistant : `outlet` le
-recoit avec un `content` vide, la reponse du tour est donc reprise des items `message` de
-`output`, comme le fait Open WebUI 0.13.
+Sans hooks de capture (appel `/api/chat/completed` seul), aucun appel LLM intermediaire
+n'est invente. Un tour abandonne avant `outlet` n'est pas exporte.
 
 Les spans sont emis dans `outlet`. `inlet` conserve le debut du tour dans le dictionnaire
 `__metadata__` partage par les hooks inline ; a defaut, le timestamp du message est utilise.
@@ -177,8 +167,8 @@ migrees : le regroupement s'applique aux tours emis avec cette version du filtre
 
 Chaque vote 👍/👎 devient une annotation Phoenix `user_rating` sur le span du tour note
 (`up`/`down`, score 1/0, commentaire en explication), des qu'il est donne : la fonction
-d'evenement `src/openwebui/functions/phoenix_feedback.py` (installee par `make configure`,
-Open WebUI 0.10+) recoit `feedback.created` et `feedback.updated`, relit le vote et l'envoie
+d'evenement `src/openwebui/functions/phoenix_feedback.py` (installee par `make configure`)
+recoit `feedback.created` et `feedback.updated`, relit le vote et l'envoie
 a Phoenix. Le filtre derivant ses identifiants par hachage de (projet, utilisateur,
 `chat_id`, `message_id`), la fonction rejoue ce calcul sans etat partage ;
 `tests/test_phoenix_feedback.py` echoue si les deux divergent, et `project_name` doit etre
@@ -194,9 +184,8 @@ rejoue ; idempotent, et les votes sur des tours non traces sont comptes `sans_sp
 Les spans LLM portent `openwebui.llm.time_to_first_token_ms`, mesure du hook `request` au
 premier fragment reellement emis par le modele — texte, raisonnement ou arguments d'outil.
 Les evenements de role, d'usage ou d'ouverture d'item n'en sont pas un. OpenInference n'ayant
-pas de convention de TTFT, l'attribut reste dans le namespace `openwebui`. Sans streaming,
-ou avant Open WebUI 0.12 (pas de hook `request`, donc pas de debut d'appel), il est absent
-plutot qu'estime.
+pas de convention de TTFT, l'attribut reste dans le namespace `openwebui`. Sans streaming, il
+est absent plutot qu'estime.
 
 ## Bench
 

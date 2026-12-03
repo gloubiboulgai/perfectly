@@ -11,6 +11,8 @@ Tout se lance depuis la racine du depot. Avant de pousser : `make lint`, `make t
 - Toutes les fonctions sont typees, `-> None` compris (regle ruff `ANN`).
 - Configuration : `from vivia.settings import settings`, jamais `os.getenv`/`os.environ`.
 - Chemins relatifs a la racine (`Path("vivia.toml")`), jamais calcules depuis `__file__`.
+- Fichiers texte : `encoding="utf-8"` explicite (`read_text`, `write_text`, `open`). Sans lui,
+  Windows lit et ecrit en cp1252 : un accent ou un `→` casse la lecture ou l'ecriture.
 
 ## Ajouter un outil MCP
 

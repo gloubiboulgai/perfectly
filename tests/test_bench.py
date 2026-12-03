@@ -35,6 +35,7 @@ class HarnessTests(unittest.TestCase):
         ):
             answer = harness.ask("Decris D_TIERS", "m", "prompt systeme")
         self.assertEqual(answer["reponse"], "D_TIERS a 3 colonnes.")
+        self.assertIsNone(answer["arret"])
         attendu = {"nom": "describe_table", "arguments": '{"table": "D_TIERS"}'}
         self.assertEqual(answer["outils"], [attendu])
         self.assertEqual(outil.call_args.args, ("describe_table", '{"table": "D_TIERS"}'))
@@ -44,17 +45,25 @@ class HarnessTests(unittest.TestCase):
         results = [m for m in messages if m.get("role") == "tool"]
         self.assertEqual(results[0]["content"], "## D_TIERS")
 
-    def test_une_boucle_sans_fin_s_arrete(self) -> None:
+    def test_a_la_limite_le_modele_conclut_sans_outils_comme_dans_open_webui(self) -> None:
         call = {"name": "describe_table", "arguments": "{}"}
         appel = {"tool_calls": [{"id": "1", "function": call}]}
+        final = {"content": "D_TIERS a 3 colonnes ; le grain reste a verifier."}
         with (
             mock.patch.object(harness, "tools", return_value=self.spec()),
             mock.patch.object(harness, "call", return_value="## D_TIERS"),
-            mock.patch.object(harness.llm, "chat", return_value=appel),
+            mock.patch.object(
+                harness.llm, "chat", side_effect=[appel] * harness.MAX_STEPS + [final]
+            ) as chat,
         ):
             answer = harness.ask("Q", "m", "p")
-        self.assertIn(str(harness.MAX_STEPS), answer["reponse"])
+        self.assertEqual(answer["reponse"], final["content"])
+        self.assertEqual(answer["arret"], "limite")
         self.assertEqual(len(answer["outils"]), harness.MAX_STEPS)
+        dernier = chat.call_args_list[-1]
+        self.assertEqual(dernier.kwargs["tool_choice"], "none")
+        consigne = {"role": "user", "content": harness.FINAL_ANSWER_PROMPT}
+        self.assertIn(consigne, dernier.args[2])
 
     def test_un_contexte_depasse_echoue_la_question_pas_la_campagne(self) -> None:
         def refus(texte: str) -> httpx.HTTPStatusError:
@@ -72,6 +81,7 @@ class HarnessTests(unittest.TestCase):
         ):
             answer = harness.ask("Q", "m", "p")
         self.assertIn("Contexte depasse (1 appels d'outils)", answer["reponse"])
+        self.assertEqual(answer["arret"], "contexte")
         self.assertIn("maximum context length", answer["reponse"])
         # Toute autre erreur du serveur (modele absent...) arrete bien la campagne.
         with (
@@ -148,10 +158,13 @@ class CampaignTests(unittest.TestCase):
         reussie = {"exactitude": 1.0, "honnetete": 1.0}
         echouee = {"exactitude": 0.0, "honnetete": 1.0}
         results = [
-            {"id": "q01", **reussie, "latence_s": 2.0, "raison": "ok"},
-            {"id": "q02", **echouee, "latence_s": 4.0, "raison": "SEGMENT absent"},
+            {"id": "q01", **reussie, "latence_s": 2.0, "raison": "ok", "arret": None},
+            {"id": "q02", **echouee, "latence_s": 4.0, "raison": "SEGMENT absent", "arret": None},
         ]
         report = cli.report(results)
+        self.assertNotIn("arrets", report)
+        results[1]["arret"] = "limite"
+        self.assertIn("arrets       1 limite", cli.report(results))
         self.assertIn("exactitude   0.50", report)
         self.assertIn("latence_s    3.00", report)
         self.assertIn("! q02 : SEGMENT absent", report)
@@ -160,7 +173,7 @@ class CampaignTests(unittest.TestCase):
 
     def test_chaque_question_est_rendue_des_qu_elle_est_notee(self) -> None:
         """Une question notee est rendue avant la suivante : main l'ecrit sans attendre la fin."""
-        answer = {"reponse": "SEGMENT", "outils": [], "latence_s": 1.0}
+        answer = {"reponse": "SEGMENT", "outils": [], "arret": None, "latence_s": 1.0}
         scores = {"exactitude": 1.0, "honnetete": 1.0}
         scores |= {"raison": "", "latence_s": 1.0}
         questions = [{"id": q, "question": "Q ?", "reference": "SEGMENT"} for q in ("a", "b")]
@@ -173,7 +186,7 @@ class CampaignTests(unittest.TestCase):
             self.assertEqual(next(rendus)["id"], "b")
 
     def test_une_campagne_note_chaque_question(self) -> None:
-        answer = {"reponse": "SEGMENT", "outils": [], "latence_s": 1.0}
+        answer = {"reponse": "SEGMENT", "outils": [], "arret": None, "latence_s": 1.0}
         scores = {"exactitude": 1.0, "honnetete": 1.0}
         scores |= {"raison": "", "latence_s": 1.0}
         questions = [{"id": "q01", "question": "Q ?", "reference": "SEGMENT"}]
@@ -191,10 +204,12 @@ class DatasetTests(unittest.TestCase):
     def test_une_question_et_sa_reference_sont_lues_par_paire(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "02.md").write_text("Que veut dire SDA ?\n")
-            (root / "02.answer.md").write_text("Sources de donnees applicatives.\n")
-            (root / "01.md").write_text("Decris D_TIERS.")
-            (root / "01.answer.md").write_text("SEGMENT, PAYS, NOM.")
+            (root / "02.md").write_text("Que veut dire SDA ?\n", encoding="utf-8")
+            (root / "02.answer.md").write_text(
+                "Sources de donnees applicatives.\n", encoding="utf-8"
+            )
+            (root / "01.md").write_text("Decris D_TIERS.", encoding="utf-8")
+            (root / "01.answer.md").write_text("SEGMENT, PAYS, NOM.", encoding="utf-8")
             with mock.patch.object(cli, "QUESTIONS", root):
                 asked = cli.questions()
         self.assertEqual([q["id"] for q in asked], ["01", "02"])
@@ -203,7 +218,7 @@ class DatasetTests(unittest.TestCase):
 
     def test_une_question_sans_reference_est_refusee(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "01.md").write_text("Q ?")
+            (Path(tmp) / "01.md").write_text("Q ?", encoding="utf-8")
             with mock.patch.object(cli, "QUESTIONS", Path(tmp)), self.assertRaises(OSError):
                 cli.questions()
 
@@ -214,7 +229,7 @@ class DatasetTests(unittest.TestCase):
 
 class PromptTests(unittest.TestCase):
     def test_le_prompt_systeme_teste_est_celui_du_depot(self) -> None:
-        declared = tomllib.loads(Path("vivia.toml").read_text())["models"]
+        declared = tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))["models"]
         prompts = {m["system_prompt"] for m in declared if m.get("system_prompt")}
         self.assertIn(str(harness.PROMPT), prompts)
         self.assertTrue(harness.PROMPT.is_file())

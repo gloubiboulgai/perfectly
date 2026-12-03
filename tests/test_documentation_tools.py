@@ -70,7 +70,9 @@ class DocumentationTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         for chain in chains:
-            (Path(folder.name) / f"{chain['name']}.json").write_text(json.dumps(chain))
+            (Path(folder.name) / f"{chain['name']}.json").write_text(
+                json.dumps(chain), encoding="utf-8"
+            )
         patch = mock.patch.object(documentation, "DOCS", Path(folder.name))
         patch.start()
         self.addCleanup(patch.stop)
@@ -122,7 +124,7 @@ class DocumentationTests(unittest.TestCase):
     def test_un_nouveau_json_est_lu_sans_redemarrer(self) -> None:
         folder = self.use(RISK)
         self.assertIn("Aucune operation", find_operations(["historise"]))
-        (folder / "SDE_LOAD.json").write_text(json.dumps(TIERS))
+        (folder / "SDE_LOAD.json").write_text(json.dumps(TIERS), encoding="utf-8")
         self.assertIn("| P_TIERS | 3 |", find_operations(["historise"]))
 
     def test_sans_documentation_l_outil_dit_ou_la_deposer(self) -> None:

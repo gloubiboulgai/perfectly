@@ -27,7 +27,7 @@ class GraphTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / "edges.csv"
         if edges is not None:
-            with path.open("w", newline="") as f:
+            with path.open("w", newline="", encoding="utf-8") as f:
                 csv.writer(f).writerows([graph.Edge._fields, *edges])
         patch = mock.patch.object(graph, "GRAPH", path)
         patch.start()

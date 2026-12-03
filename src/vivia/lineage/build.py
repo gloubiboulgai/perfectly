@@ -243,7 +243,7 @@ def write_graph(rows: list[dict], ops: list[tuple]) -> int:
     tmp = GRAPH.with_suffix(".tmp")
     tmp.parent.mkdir(parents=True, exist_ok=True)
     count = 0
-    with tmp.open("w", newline="") as f:
+    with tmp.open("w", newline="", encoding="utf-8") as f:
         out = csv.writer(f)
         out.writerow(Edge._fields)
         for row in rows:
@@ -289,7 +289,7 @@ def main() -> None:
     ops, columns = load([c.upper() for c in args.cibles], args.n)
     print(f"{len(ops)} operations, {sum(map(len, columns.values()))} tables au dictionnaire")
     kept = (
-        [json.loads(x) for x in REPORT.read_text().splitlines()]
+        [json.loads(x) for x in REPORT.read_text(encoding="utf-8").splitlines()]
         if args.resume and REPORT.exists()
         else []
     )
@@ -300,7 +300,7 @@ def main() -> None:
     print(f"{len(jobs)} a analyser, {len(done)} deja faites", file=sys.stderr)
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     pool = ProcessPoolExecutor(args.j, initializer=init, initargs=(columns,))
-    with REPORT.open("w") as out, pool:
+    with REPORT.open("w", encoding="utf-8") as out, pool:
         for row in rows:
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
         for i, row in enumerate(pool.map(analyze, jobs, chunksize=1), 1):

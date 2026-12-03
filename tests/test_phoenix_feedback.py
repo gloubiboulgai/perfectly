@@ -199,7 +199,7 @@ class AnnotationTests(unittest.TestCase):
 class ConfigTests(unittest.TestCase):
     def test_feedback_targets_the_tracing_project(self) -> None:
         # Le projet entre dans le hachage du span : un ecart rendrait tous les votes orphelins.
-        cfg = tomllib.loads((Path("vivia.toml")).read_text())
+        cfg = tomllib.loads((Path("vivia.toml")).read_text(encoding="utf-8"))
         valves = {f["id"]: f.get("valves", {}) for f in cfg["functions"]}
         self.assertEqual(
             valves["phoenix_feedback"]["project_name"], valves["phoenix_tracing"]["project_name"]

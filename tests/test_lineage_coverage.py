@@ -118,7 +118,7 @@ class MainTests(unittest.TestCase):
             mock.patch.object(cov, "view_dependencies", lambda: set()),
         ):
             cov.main()
-        self.assertEqual((out / "colonnes.csv").read_text().splitlines(), [
+        self.assertEqual((out / "colonnes.csv").read_text(encoding="utf-8").splitlines(), [
             "table,colonne,etat,detail,chaine,rupture,chaine_filtres,rupture_filtres,suppose,"
             "candidats",
             # V_P_TIERS, vue non analysee ici : rien ne l'ecrit, hors SDATRG/SDAINT -> coupee.
@@ -135,22 +135,23 @@ class MainTests(unittest.TestCase):
             "SDETRG.T_DL,DL_DATE,constante,SYSDATE,complete,,complete,,seul_candidat,"
             "SDETRG.T_DL (seul candidat)",
         ])  # fmt: skip
-        self.assertEqual((out / "chaines_etl.csv").read_text().splitlines()[1],
+        self.assertEqual((out / "chaines_etl.csv").read_text(encoding="utf-8").splitlines()[1],
                          "CH,3,0,2,5,80,0,0,80,80,40,40,1 x SDETRG.T.C (non_ecrite),"
                          "2 x hors corpus ; 1 x CH,,SDEINT.V_P_TIERS")  # fmt: skip
-        self.assertEqual((out / "trac_ecarts.csv").read_text().splitlines(), [
+        self.assertEqual((out / "trac_ecarts.csv").read_text(encoding="utf-8").splitlines(), [
             "cible,ecart,table,detail",
             "T,declaree_non_lue,P_FLUX,",
             "T_DL,cible_absente_de_trac,,",
         ])  # fmt: skip
-        summary = (out / "summary.txt").read_text()
+        summary = (out / "summary.txt").read_text(encoding="utf-8")
         self.assertIn("chacune comptee une fois : 5 (2 tables)", summary)
         self.assertIn("2 x SDETRG.T_DL : ID, DL_DATE", summary)
         self.assertIn("T <- P_FLUX", summary)
         self.assertIn("  SDE           5        40%", summary)
         self.assertIn("premier run", summary)
         self.assertEqual(
-            json.loads((out / "metrics.json").read_text())["chaines_completes_pct"], 40
+            json.loads((out / "metrics.json").read_text(encoding="utf-8"))["chaines_completes_pct"],
+            40,
         )
         self.assertTrue((out / "preflight.txt").exists())
 

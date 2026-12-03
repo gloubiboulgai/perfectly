@@ -413,7 +413,7 @@ def describe(guesses: frozenset[Guess]) -> str:
 def write_columns(states: States, chain: dict[str, Chain], filtered: dict[str, Chain]) -> None:
     """colonnes.csv : chaque colonne des tables ecrites, son etat, sa chaine (valeurs, puis
     filtres compris) et ses suppositions."""
-    with (OUT / "colonnes.csv").open("w", newline="") as f:
+    with (OUT / "colonnes.csv").open("w", newline="", encoding="utf-8") as f:
         out = csv.writer(f)
         out.writerow(("table", "colonne", "etat", "detail", "chaine", "rupture",
                       "chaine_filtres", "rupture_filtres", "suppose", "candidats"))  # fmt: skip
@@ -588,7 +588,7 @@ def etl_chains(
 
 
 def write_etl_chains(report: list[dict]) -> None:
-    with (OUT / "chaines_etl.csv").open("w", newline="") as f:
+    with (OUT / "chaines_etl.csv").open("w", newline="", encoding="utf-8") as f:
         out = csv.writer(f)
         out.writerows([list(report[0]), *(r.values() for r in report)] if report else [])
 
@@ -636,8 +636,8 @@ def metrics(
 def write_metrics(values: dict[str, float]) -> str:
     """metrics.json, et l'evolution depuis le run precedent."""
     path = OUT / "metrics.json"
-    before = json.loads(path.read_text()) if path.exists() else None
-    path.write_text(json.dumps(values, indent=1) + "\n")
+    before = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    path.write_text(json.dumps(values, indent=1) + "\n", encoding="utf-8")
     if before is None:
         return "Evolution : premier run (metrics.json ecrit)."
     changed = [f"  {k} : {before.get(k, '-')} -> {v}" for k, v in values.items()
@@ -691,7 +691,7 @@ def trac_summary(gaps: list[tuple[str, str, str, str]], trac: dict[str, set[str]
 
 
 def write_trac_gaps(gaps: list[tuple[str, str, str, str]]) -> None:
-    with (OUT / "trac_ecarts.csv").open("w", newline="") as f:
+    with (OUT / "trac_ecarts.csv").open("w", newline="", encoding="utf-8") as f:
         out = csv.writer(f)
         out.writerow(("cible", "ecart", "table", "detail"))
         out.writerows(gaps)
@@ -762,7 +762,9 @@ def dump_failures(rows: list[dict], ops: list[tuple]) -> int:
             f"-- formes non reconnues : {row.get('templates') or 'aucune'}\n"
             f"-- contexte : {row.get('contexte') or '-'}\n\n"
         )
-        (out / f"{rank:02d}_{count:04d}_{slug}.sql").write_text(header + sql_of.get(row["op"], ""))
+        (out / f"{rank:02d}_{count:04d}_{slug}.sql").write_text(
+            header + sql_of.get(row["op"], ""), encoding="utf-8"
+        )
     return len(modes)
 
 
@@ -796,7 +798,7 @@ def write_sample(ops: list[tuple], rows: list[dict], trac: dict[str, set[str]]) 
             sql.strip(),
             "```",
         ]
-        (out / f"{row['op']}.md").write_text("\n".join(lines))
+        (out / f"{row['op']}.md").write_text("\n".join(lines), encoding="utf-8")
     return len(good)
 
 
@@ -804,13 +806,13 @@ def main() -> None:
     ops, columns = build.load([], None)
     OUT.mkdir(parents=True, exist_ok=True)
     before = preflight(ops, columns)
-    (OUT / "preflight.txt").write_text(before + "\n")
+    (OUT / "preflight.txt").write_text(before + "\n", encoding="utf-8")
     print(before)
     if not REPORT.exists():
         raise SystemExit(f"\n{REPORT} absent : lancer d'abord vivia-lineage-build.")
     build.init(columns)
     trac = declared_sources()
-    rows = [measure(json.loads(x)) for x in REPORT.read_text().splitlines()]
+    rows = [measure(json.loads(x)) for x in REPORT.read_text(encoding="utf-8").splitlines()]
     states = column_states(rows, columns)
     graph = upstream(rows)
     chain, filtered = chains(graph, states), chains(graph, states, filters=True)
@@ -836,5 +838,5 @@ def main() -> None:
         f"\n{modes} mode(s) d'echec distinct(s) dans {OUT / 'failures'} (un .sql chacun)."
         f"\n{sampled} operation(s) a relire dans {OUT / 'sample'}."
     )
-    (OUT / "summary.txt").write_text(summary + "\n")
+    (OUT / "summary.txt").write_text(summary + "\n", encoding="utf-8")
     print(summary)

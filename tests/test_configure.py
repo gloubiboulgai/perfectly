@@ -82,7 +82,7 @@ class OnlyDeclaredModelsTests(unittest.TestCase):
 
 class SkillsTests(unittest.TestCase):
     def test_every_markdown_file_is_a_skill_attached_to_the_model(self) -> None:
-        cfg = tomllib.loads(Path("vivia.toml").read_text())
+        cfg = tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))
         files = skills.skill_files(Path(cfg["skills"][0]["path"]))
         declared = [skills.read_skill(f) for f in files]
         ids = [s["id"] for s in declared]
@@ -176,7 +176,7 @@ class SystemPromptTests(unittest.TestCase):
         api = FakeOpenWebUI([], {})
         configure.sync_models(cast(OpenWebUI, api), [model])
         body = api.posts[0][1]
-        expected = Path(model["system_prompt"]).read_text().strip()
+        expected = Path(model["system_prompt"]).read_text(encoding="utf-8").strip()
         self.assertEqual(body["params"], {"function_calling": "native", "system": expected})
         self.assertNotIn("system_prompt", body)  # chemin local, pas un champ de l'API
 
@@ -187,7 +187,7 @@ class SystemPromptTests(unittest.TestCase):
         self.assertEqual(api.posts[0][1]["params"], {"function_calling": "native"})
 
     def test_chaque_modele_declare_pointe_un_fichier_existant(self) -> None:
-        cfg = tomllib.loads(Path("vivia.toml").read_text())
+        cfg = tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))
         paths = [m["system_prompt"] for m in cfg["models"] if m.get("system_prompt")]
         self.assertTrue(paths)
         for path in paths:

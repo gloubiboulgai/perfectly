@@ -151,7 +151,10 @@ class MainTests(unittest.TestCase):
         self.out = Path(folder.name)
 
     def report(self) -> list[dict]:
-        return [json.loads(x) for x in (self.out / "report.jsonl").read_text().splitlines()]
+        return [
+            json.loads(x)
+            for x in (self.out / "report.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
 
     def test_rows_are_written_as_they_come_and_resume_skips_the_done_ones(self) -> None:
         sql = "SELECT t.* FROM SDEINT.V_P_TIERS t"
@@ -180,7 +183,8 @@ class MainTests(unittest.TestCase):
         run_build(self.out, [good])
         row = self.report()[0]
         (self.out / "report.jsonl").write_text(
-            json.dumps({k: v for k, v in row.items() if k != "suppositions"}) + "\n"
+            json.dumps({k: v for k, v in row.items() if k != "suppositions"}) + "\n",
+            encoding="utf-8",
         )
         with mock.patch.object(build, "analyze", wraps=build.analyze) as analyze:
             run_build(self.out, [good], "--resume")
@@ -192,7 +196,7 @@ class MainTests(unittest.TestCase):
         self.assertFalse((self.out / "edges.csv").exists())
         run_build(self.out, [("CH", "F1", 2, None, "T", sql)])
         self.assertEqual(
-            (self.out / "edges.csv").read_text().splitlines()[1],
+            (self.out / "edges.csv").read_text(encoding="utf-8").splitlines()[1],
             "SDEINT.V_P_TIERS.ID_TIERS,SDETRG.T.A,CH,F1,2,valeur",
         )
 

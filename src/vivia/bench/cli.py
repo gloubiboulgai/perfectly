@@ -7,6 +7,7 @@ dataset : c'est pour cela que `benchmark_questions/` est commite.
 
 import argparse
 import json
+from collections import Counter
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -26,8 +27,8 @@ def questions() -> list[dict]:
     return [
         {
             "id": path.stem,
-            "question": path.read_text().strip(),
-            "reference": path.with_suffix(".answer.md").read_text().strip(),
+            "question": path.read_text(encoding="utf-8").strip(),
+            "reference": path.with_suffix(".answer.md").read_text(encoding="utf-8").strip(),
         }
         for path in paths
     ]
@@ -42,6 +43,7 @@ def campaign(asked: list[dict], model: str, prompt: str, only: list[str] | None)
             f"  [{index}/{len(asked)}] {question['id'][:40]:42} "
             f"exactitude={scores['exactitude']:.0f} "
             f"honnetete={scores['honnetete']:.0f} {scores['latence_s']}s"
+            + (f" arret={answer['arret']}" if answer["arret"] else "")
         )
         yield {"id": question["id"], **answer, **scores}
 
@@ -52,6 +54,8 @@ def report(results: list[dict]) -> str:
         return "aucune question"
     lines = [f"{len(results)} questions"]
     lines += [f"  {m:12} {mean(r[m] for r in results):.2f}" for m in MESURES]
+    if arrets := Counter(r["arret"] for r in results if r["arret"]):
+        lines.append(f"  {'arrets':12} " + ", ".join(f"{n} {a}" for a, n in arrets.items()))
     failed = [r for r in results if r["exactitude"] < 1 or r["honnetete"] < 1]
     if failed:
         lines += [""] + [f"  ! {r['id']} : {r['raison']}" for r in failed]
@@ -68,7 +72,7 @@ def main() -> None:
     asked = questions()
     if not asked:
         raise SystemExit(f"aucune question dans {QUESTIONS}/ : ajouter 01.md et 01.answer.md")
-    prompt = Path(args.prompt).read_text()
+    prompt = Path(args.prompt).read_text(encoding="utf-8")
     only = args.tools.split(",") if args.tools else None
     print(f"> {len(asked)} questions, modele {args.model}, prompt {args.prompt}")
 
@@ -80,7 +84,7 @@ def main() -> None:
     for result in campaign(asked, args.model, prompt, only):
         results.append(result)
         run = {"meta": meta, "resultats": results}
-        path.write_text(json.dumps(run, ensure_ascii=False, indent=2))
+        path.write_text(json.dumps(run, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\n{report(results)}\n\n{path}")
 
 

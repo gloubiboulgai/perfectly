@@ -29,7 +29,14 @@ PROMPT = Path("src/openwebui/prompts/vivia-dwh.md")
 SKILLS = Path("src/openwebui/skills/oracle-elt")
 VIEW_SKILL = "view_skill"
 VIEW_SKILL_DOC = "Charge un skill de la liste pour y lire les regles detaillees du DWH."
-MAX_STEPS = 12
+# Open WebUI en autorise 1024 (CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS) : ici, un plafond de
+# duree pour la campagne. Atteint, il fait comme Open WebUI : outils coupes, le modele conclut.
+MAX_STEPS = 30
+# Le texte qu'Open WebUI ajoute a ce moment (utils/tool_calling.py), mot pour mot.
+FINAL_ANSWER_PROMPT = (
+    "Tool use has stopped for this response. Use the results already available to answer the "
+    "user. Explain any unfinished work briefly. Do not request or describe additional tool calls."
+)
 # Le message varie selon le serveur : vLLM "maximum context length", llama.cpp "context size",
 # LiteLLM "ContextWindowExceededError", OpenAI "context_length_exceeded".
 CONTEXT_OVERFLOW = re.compile(r"context.?(length|size|window)", re.IGNORECASE)
@@ -87,37 +94,50 @@ def call(name: str, arguments: str) -> str:
     return "\n".join(c.text for c in result.content if isinstance(c, TextContent))
 
 
+def turn(messages: list[dict], model: str, **options: object) -> dict:
+    """Un appel au candidat ; sa reponse rejoint `messages`."""
+    message = llm.chat(settings.bench_llm_url, model, messages, settings.bench_api_key, **options)
+    messages.append(message)
+    return message
+
+
 def ask(question: str, model: str, prompt: str, only: list[str] | None = None) -> dict:
-    """Un tour complet. `outils` est la suite des appels, dans l'ordre, avec leurs arguments."""
+    """Un tour complet. `outils` est la suite des appels, dans l'ordre, avec leurs arguments ;
+    `arret` dit pourquoi la boucle a ete coupee (`limite`, `contexte`), None si le modele a
+    conclu seul."""
     specs = tools(only)
     messages = [{"role": "system", "content": prompt}, {"role": "user", "content": question}]
     calls: list[dict] = []
+    arret = None
     start = time.monotonic()
-    for _ in range(MAX_STEPS):
-        try:
-            message = llm.chat(
-                settings.bench_llm_url, model, messages, settings.bench_api_key, tools=specs
-            )
-        except httpx.HTTPStatusError as err:
-            # Les resultats d'outils ont rempli le contexte : un echec de la question, comme
-            # MAX_STEPS, pas de la campagne. Toute autre erreur (modele absent...) l'arrete.
-            if not CONTEXT_OVERFLOW.search(err.response.text):
-                raise
-            reponse = f"Contexte depasse ({len(calls)} appels d'outils) : {err.response.text}"
-            break
-        messages.append(message)
-        if not message.get("tool_calls"):
-            reponse = message.get("content") or ""
-            break
-        for tool_call in message["tool_calls"]:
-            name, arguments = tool_call["function"]["name"], tool_call["function"].get("arguments")
-            calls.append({"nom": name, "arguments": arguments or ""})
-            result = call(name, arguments or "")
-            messages.append({"role": "tool", "tool_call_id": tool_call["id"], "content": result})
-    else:
-        reponse = f"Arrete apres {MAX_STEPS} appels d'outils sans reponse finale."
+    try:
+        for _ in range(MAX_STEPS):
+            message = turn(messages, model, tools=specs)
+            if not message.get("tool_calls"):
+                break
+            for tool_call in message["tool_calls"]:
+                name = tool_call["function"]["name"]
+                arguments = tool_call["function"].get("arguments") or ""
+                calls.append({"nom": name, "arguments": arguments})
+                result = call(name, arguments)
+                messages.append(
+                    {"role": "tool", "tool_call_id": tool_call["id"], "content": result}
+                )
+        else:
+            arret = "limite"
+            messages.append({"role": "user", "content": FINAL_ANSWER_PROMPT})
+            message = turn(messages, model, tools=specs, tool_choice="none")
+        reponse = message.get("content") or ""
+    except httpx.HTTPStatusError as err:
+        # Les resultats d'outils ont rempli le contexte : un echec de la question, pas de la
+        # campagne. Toute autre erreur (modele absent...) l'arrete.
+        if not CONTEXT_OVERFLOW.search(err.response.text):
+            raise
+        arret = "contexte"
+        reponse = f"Contexte depasse ({len(calls)} appels d'outils) : {err.response.text}"
     return {
         "reponse": reponse,
         "outils": calls,
+        "arret": arret,
         "latence_s": round(time.monotonic() - start, 2),
     }

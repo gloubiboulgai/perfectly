@@ -15,7 +15,7 @@ PUBLIC_READ = [{"principal_type": "user", "principal_id": "*", "permission": "re
 
 def read_skill(path: Path) -> dict:
     """Frontmatter `cle: valeur` entre deux `---`, puis le corps Markdown."""
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     head, sep, body = text.removeprefix("---\n").partition("\n---\n")
     if not text.startswith("---\n") or not sep:
         raise ValueError(f"{path}: frontmatter --- name/description --- manquant")

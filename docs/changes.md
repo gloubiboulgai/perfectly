@@ -1,5 +1,16 @@
 # Journal des changements
 
+## 03/12/2026 — bench : arrets, UTF-8
+
+- A la limite d'etapes, le candidat conclut au lieu de s'arreter sans reponse : un dernier appel
+  sans outils (`tool_choice: none`) avec le texte qu'Open WebUI ajoute a sa propre limite. La
+  limite passe de 12 a 30 etapes (Open WebUI : 1024).
+- Un contexte depasse fait echouer la question, pas la campagne ; toute autre erreur du serveur
+  l'arrete toujours.
+- `arret` (`limite`, `contexte`, ou rien) dans chaque resultat ; le rapport compte les arrets.
+- Tous les fichiers texte sont lus et ecrits en UTF-8 explicite : sous Windows, l'encodage par
+  defaut est cp1252.
+
 ## 01/12/2026 — lignage : chaines jusqu'en SDA, filtres, chaines ETL
 
 - Une chaine colonne est complete quand elle arrive en SDATRG ou SDAINT (la donnee brute). Une

@@ -368,10 +368,10 @@ def main() -> None:
         "-t", "--target", help="cible des SELECT seuls (defaut : nom du fichier sans extension)"
     )
     args = parser.parse_args()
-    sql = args.script.read_text() if args.script else sys.stdin.read()
+    sql = args.script.read_text(encoding="utf-8") if args.script else sys.stdin.read()
     target = args.target or (args.script.stem if args.script else None)
     edges = lineage(sql, columns=args.columns, target=target)
     if args.md:
-        args.md.write_text(to_mermaid(edges, args.columns))
+        args.md.write_text(to_mermaid(edges, args.columns), encoding="utf-8")
     for e in edges:
         print(f"{e['source']} -> {e['target']}")

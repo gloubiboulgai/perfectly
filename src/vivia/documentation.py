@@ -126,7 +126,7 @@ def _index(files: tuple[tuple[Path, float], ...]) -> tuple[sqlite3.Connection, l
             _tables(op.get("source_tables")),
             op,
         )
-        for doc in (json.loads(path.read_text()) for path, _ in files)
+        for doc in (json.loads(path.read_text(encoding="utf-8")) for path, _ in files)
         for flow in doc["flows"]
         for op in flow["operations"]
     ]

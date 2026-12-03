@@ -22,12 +22,12 @@ PROMPTS = "src/vivia/retrodoc/prompts"
 
 
 def load(path: Path, default: Json = None) -> Json:
-    return json.loads(path.read_text()) if path.exists() else default
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
 
 
 def save(path: Path, data: Json) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
 
 
 def document(table: str, fw: dict) -> None:

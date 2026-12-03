@@ -11,7 +11,7 @@ def sync_functions(api: OpenWebUI, functions: list[dict]) -> None:
             "id": fn["id"],
             "name": fn["name"],
             "type": fn.get("type", "filter"),
-            "content": Path(fn["path"]).read_text(),
+            "content": Path(fn["path"]).read_text(encoding="utf-8"),
             "meta": {"description": fn.get("description", ""), "manifest": {}},
         }
         current = api.get(f"/api/v1/functions/id/{fn['id']}")

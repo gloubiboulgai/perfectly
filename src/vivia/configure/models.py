@@ -26,7 +26,7 @@ def system_prompt(model: dict) -> dict:
     path = model.get("system_prompt")
     if not path:
         return {}
-    return {"params": {"system": Path(path).read_text().strip()}}
+    return {"params": {"system": Path(path).read_text(encoding="utf-8").strip()}}
 
 
 def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False) -> None:

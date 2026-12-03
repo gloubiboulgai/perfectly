@@ -16,7 +16,9 @@ def load_config() -> dict:
     users = Path("vivia.users.toml")
     if not users.exists():
         raise SystemExit(f"{users} absent (copier vivia.users.toml.example)")
-    return tomllib.loads(Path("vivia.toml").read_text()) | tomllib.loads(users.read_text())
+    return tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8")) | tomllib.loads(
+        users.read_text(encoding="utf-8")
+    )
 
 
 def deep_merge(base: object, patch: dict) -> dict:

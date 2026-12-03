@@ -217,6 +217,12 @@ posée telle quelle, `01.answer.md` la réponse de référence. Elles sont écri
 commitées : le dataset ne bouge que par un commit, sinon deux campagnes ne sont pas
 comparables. Une question sans sa référence arrête la campagne.
 
+La boucle s'arrête quand le modèle répond sans appeler d'outil. Au-delà de 30 étapes
+(`MAX_STEPS`, Open WebUI en autorise 1024), elle fait comme Open WebUI à sa limite : outils
+coupés, le modèle conclut avec ce qu'il a. Un contexte dépassé fait échouer la question, pas la
+campagne. Dans les deux cas, `arret` (`limite`, `contexte`) le note dans le JSON, et le rapport
+compte les arrêts.
+
 Chaque réponse reçoit deux notes, `exactitude` et `honnêteté`, tranchées en binaire par un juge
 LLM (`bench_judge_model`, plus fort que le candidat) qui voit la question, la réponse de
 référence, les appels d'outils et la réponse — ni la latence, ni les résultats des outils.

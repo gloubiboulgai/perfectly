@@ -72,7 +72,7 @@ def _read(path: Path, mtime: float) -> Graph:
     up: Index = defaultdict(list)
     down: Index = defaultdict(list)
     tables: dict[str, set[str]] = defaultdict(set)
-    with path.open(newline="") as f:
+    with path.open(encoding="utf-8", newline="") as f:
         for row in list(csv.reader(f))[1:]:
             source, target, chain, flow, nr, *kind = row  # sans nature : graphe d'avant les filtres
             edge = Edge(source, target, chain, flow, int(nr), *kind)

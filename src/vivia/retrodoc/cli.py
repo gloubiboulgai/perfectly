@@ -39,14 +39,14 @@ def document(table: str, fw: dict) -> None:
     if draft.get("meta", {}).get("empreinte") != key:
         text = llm.structured(
             Redaction,
-            settings.retrodoc_llm_url,
-            settings.retrodoc_model,
+            settings.RETRODOC_LLM_URL,
+            settings.RETRODOC_MODEL,
             llm.render(PROMPTS, "system.j2"),
             llm.render(PROMPTS, "table.j2", **facts),
         )
         meta = {
             "empreinte": key,
-            "modele": settings.retrodoc_model,
+            "modele": settings.RETRODOC_MODEL,
             "date": date.today().isoformat(),
         }
         draft = {"meta": meta, "redaction": text.model_dump()}

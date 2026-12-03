@@ -13,6 +13,8 @@
   le rapport donne, par outil, appels, taille moyenne et maximale, duree moyenne.
 - Le JSON de campagne n'enchasse plus de JSON dans des chaines : arguments et reponse d'erreur du
   serveur (`erreur`) sont parses, `meta.outils` est la liste des outils offerts.
+- Les champs de `vivia.settings` sont en majuscules, comme leur variable d'environnement
+  (`settings.BENCH_MODEL` pour `BENCH_MODEL`).
 - Tous les fichiers texte sont lus et ecrits en UTF-8 explicite : sous Windows, l'encodage par
   defaut est cp1252.
 

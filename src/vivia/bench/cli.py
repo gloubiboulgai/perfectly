@@ -38,7 +38,7 @@ def campaign(asked: list[dict], model: str, prompt: str, only: list[str] | None)
     """Chaque question : une reponse du candidat, puis sa note. Rendue des qu'elle est notee."""
     for index, question in enumerate(asked, 1):
         answer = harness.ask(question["question"], model, prompt, only)
-        scores = judge.score(answer, question, settings.bench_judge_model)
+        scores = judge.score(answer, question, settings.BENCH_JUDGE_MODEL)
         print(
             f"  [{index}/{len(asked)}] {question['id'][:40]:42} "
             f"exactitude={scores['exactitude']:.0f} "
@@ -84,7 +84,7 @@ def report(results: list[dict]) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="vivia-bench", description=__doc__)
-    parser.add_argument("--model", default=settings.bench_model, help="le candidat evalue")
+    parser.add_argument("--model", default=settings.BENCH_MODEL, help="le candidat evalue")
     parser.add_argument("--prompt", default=str(harness.PROMPT), help="prompt systeme a tester")
     parser.add_argument("--tools", help="outils offerts, separes par des virgules (defaut : tous)")
     args = parser.parse_args()

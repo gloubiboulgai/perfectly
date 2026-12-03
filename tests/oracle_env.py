@@ -11,9 +11,9 @@ import oracledb
 from vivia.oracle import client, framework
 from vivia.settings import settings
 
-settings.oracle_dsn = settings.oracle_dsn or "localhost:1521/FREEPDB1"
-settings.oracle_user = settings.oracle_user or "AGENT"
-settings.oracle_password = settings.oracle_password or "Welcome_1"
+settings.ORACLE_DSN = settings.ORACLE_DSN or "localhost:1521/FREEPDB1"
+settings.ORACLE_USER = settings.ORACLE_USER or "AGENT"
+settings.ORACLE_PASSWORD = settings.ORACLE_PASSWORD or "Welcome_1"
 
 # Les vues du framework : sans elles, aucun test d'integration n'a de sens.
 VIEWS = (framework.OPERATIONS, framework.TRAC_DATA, framework.FLOW_DATA)

@@ -18,7 +18,7 @@ def sync_connections(api: OpenWebUI, connections: list[dict]) -> None:
     keys += [""] * (len(urls) - len(keys))
     configs = dict(current.get("OPENAI_API_CONFIGS") or {})
     for conn in connections:
-        key = getattr(settings, conn["api_key_env"].lower(), "")
+        key = getattr(settings, conn["api_key_env"], "")
         if not key:
             raise SystemExit(f"{conn['api_key_env']} vide ou absente de vivia.settings (voir .env)")
         url = conn["url"].rstrip("/")

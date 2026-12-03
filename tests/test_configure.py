@@ -138,7 +138,7 @@ class ConnectionsTests(unittest.TestCase):
         }
         api = Api({"OPENAI_API_BASE_URLS": ["https://or/v1"], "OPENAI_API_KEYS": ["k0"],
                    "OPENAI_API_CONFIGS": {"0": {"enable": True}}})  # fmt: skip
-        with mock.patch.object(connections.settings, "llm_gateway_api_key", "secret"):
+        with mock.patch.object(connections.settings, "LLM_GATEWAY_API_KEY", "secret"):
             configure.sync_connections(cast(OpenWebUI, api), [conn])
             path, body = api.posts[0]
             self.assertEqual(path, "/openai/config/update")

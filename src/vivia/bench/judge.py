@@ -34,11 +34,11 @@ def score(answer: dict, question: dict, model: str) -> dict:
                       reponse=answer["reponse"])  # fmt: skip
     seen = llm.structured(
         Verdict,
-        settings.bench_llm_url,
+        settings.BENCH_LLM_URL,
         model,
         llm.render(PROMPTS, "judge.j2"),
         user,
-        settings.bench_api_key,
+        settings.BENCH_API_KEY,
     )
     return {
         "exactitude": float(seen.exactitude),

@@ -26,7 +26,7 @@ def connection(max_seconds: float | None = None) -> Generator[oracledb.Connectio
     sciemment une operation longue plutot que la couper au bout de 30s par defaut).
     """
     conn = oracledb.connect(
-        dsn=settings.oracle_dsn, user=settings.oracle_user, password=settings.oracle_password
+        dsn=settings.ORACLE_DSN, user=settings.ORACLE_USER, password=settings.ORACLE_PASSWORD
     )
     conn.call_timeout = int(max_seconds * 1000) if max_seconds is not None else CALL_TIMEOUT_MS
     try:

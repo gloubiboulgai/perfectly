@@ -106,7 +106,7 @@ def call(name: str, arguments: str) -> str:
 
 def turn(messages: list[dict], model: str, **options: object) -> dict:
     """Un appel au candidat ; sa reponse rejoint `messages`."""
-    message = llm.chat(settings.bench_llm_url, model, messages, settings.bench_api_key, **options)
+    message = llm.chat(settings.BENCH_LLM_URL, model, messages, settings.BENCH_API_KEY, **options)
     messages.append(message)
     return message
 

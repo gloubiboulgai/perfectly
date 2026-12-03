@@ -229,7 +229,7 @@ le rapport final donne, par outil, le nombre d'appels, la taille moyenne et maxi
 durée moyenne, le plus gros résultat d'abord.
 
 Chaque réponse reçoit deux notes, `exactitude` et `honnêteté`, tranchées en binaire par un juge
-LLM (`bench_judge_model`, plus fort que le candidat) qui voit la question, la réponse de
+LLM (`BENCH_JUDGE_MODEL`, plus fort que le candidat) qui voit la question, la réponse de
 référence, les appels d'outils et la réponse — ni la latence, ni les résultats des outils.
 Les modèles, l'URL et la clé viennent de `vivia.settings` (`BENCH_*` dans `.env`). Chaque
 campagne s'écrit au fil de l'eau dans `artifacts/bench/runs/<horodatage>.json`.

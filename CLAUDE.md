@@ -9,7 +9,8 @@ Tout se lance depuis la racine du depot. Avant de pousser : `make lint`, `make t
   est utile, s'il peut etre plus simple, s'il peut avoir moins d'options, et s'il existe une
   facon plus simple de resoudre le probleme.
 - Toutes les fonctions sont typees, `-> None` compris (regle ruff `ANN`).
-- Configuration : `from vivia.settings import settings`, jamais `os.getenv`/`os.environ`.
+- Configuration : `from vivia.settings import settings`, jamais `os.getenv`/`os.environ`. Les
+  champs portent le nom de leur variable d'environnement, en majuscules (`settings.ORACLE_DSN`).
 - Chemins relatifs a la racine (`Path("vivia.toml")`), jamais calcules depuis `__file__`.
 - Fichiers texte : `encoding="utf-8"` explicite (`read_text`, `write_text`, `open`). Sans lui,
   Windows lit et ecrit en cp1252 : un accent ou un `→` casse la lecture ou l'ecriture.

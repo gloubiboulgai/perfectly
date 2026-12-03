@@ -223,6 +223,11 @@ coupés, le modèle conclut avec ce qu'il a. Un contexte dépassé fait échouer
 campagne. Dans les deux cas, `arret` (`limite`, `contexte`) le note dans le JSON, et le rapport
 compte les arrêts.
 
+Chaque appel d'outil garde ses arguments (en JSON), la taille de son résultat en caractères, sa
+durée et les 300 premiers caractères du résultat. La console les affiche sous chaque question ;
+le rapport final donne, par outil, le nombre d'appels, la taille moyenne et maximale, et la
+durée moyenne, le plus gros résultat d'abord.
+
 Chaque réponse reçoit deux notes, `exactitude` et `honnêteté`, tranchées en binaire par un juge
 LLM (`bench_judge_model`, plus fort que le candidat) qui voit la question, la réponse de
 référence, les appels d'outils et la réponse — ni la latence, ni les résultats des outils.

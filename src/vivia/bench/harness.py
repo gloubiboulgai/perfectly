@@ -37,6 +37,7 @@ FINAL_ANSWER_PROMPT = (
     "Tool use has stopped for this response. Use the results already available to answer the "
     "user. Explain any unfinished work briefly. Do not request or describe additional tool calls."
 )
+EXTRAIT = 300  # caracteres du resultat d'un outil gardes dans le JSON de campagne
 # Le message varie selon le serveur : vLLM "maximum context length", llama.cpp "context size",
 # LiteLLM "ContextWindowExceededError", OpenAI "context_length_exceeded".
 CONTEXT_OVERFLOW = re.compile(r"context.?(length|size|window)", re.IGNORECASE)
@@ -78,6 +79,15 @@ def tools(only: list[str] | None = None) -> list[dict]:
     return [*specs, spec(VIEW_SKILL, VIEW_SKILL_DOC, schema)]
 
 
+def parse(text: str) -> object:
+    """`text` en JSON, ou tel quel s'il n'en est pas : le JSON de campagne n'enchasse pas de
+    JSON dans des chaines."""
+    try:
+        return json.loads(text or "{}")
+    except json.JSONDecodeError:
+        return text
+
+
 def call(name: str, arguments: str) -> str:
     """Execute un appel d'outil ; une erreur devient du texte, pour que le modele la lise."""
     try:
@@ -102,13 +112,14 @@ def turn(messages: list[dict], model: str, **options: object) -> dict:
 
 
 def ask(question: str, model: str, prompt: str, only: list[str] | None = None) -> dict:
-    """Un tour complet. `outils` est la suite des appels, dans l'ordre, avec leurs arguments ;
-    `arret` dit pourquoi la boucle a ete coupee (`limite`, `contexte`), None si le modele a
-    conclu seul."""
+    """Un tour complet. `outils` : les appels dans l'ordre, avec leurs arguments, la taille et
+    la duree du resultat, et son debut. `arret` : pourquoi la boucle a ete coupee (`limite`,
+    `contexte`), None si le modele a conclu seul ; `erreur` : la reponse du serveur dans le
+    second cas."""
     specs = tools(only)
     messages = [{"role": "system", "content": prompt}, {"role": "user", "content": question}]
     calls: list[dict] = []
-    arret = None
+    arret, erreur = None, None
     start = time.monotonic()
     try:
         for _ in range(MAX_STEPS):
@@ -118,8 +129,17 @@ def ask(question: str, model: str, prompt: str, only: list[str] | None = None) -
             for tool_call in message["tool_calls"]:
                 name = tool_call["function"]["name"]
                 arguments = tool_call["function"].get("arguments") or ""
-                calls.append({"nom": name, "arguments": arguments})
+                debut = time.monotonic()
                 result = call(name, arguments)
+                calls.append(
+                    {
+                        "nom": name,
+                        "arguments": parse(arguments),
+                        "caracteres": len(result),
+                        "duree_s": round(time.monotonic() - debut, 2),
+                        "extrait": result[:EXTRAIT],
+                    }
+                )
                 messages.append(
                     {"role": "tool", "tool_call_id": tool_call["id"], "content": result}
                 )
@@ -133,11 +153,12 @@ def ask(question: str, model: str, prompt: str, only: list[str] | None = None) -
         # campagne. Toute autre erreur (modele absent...) l'arrete.
         if not CONTEXT_OVERFLOW.search(err.response.text):
             raise
-        arret = "contexte"
-        reponse = f"Contexte depasse ({len(calls)} appels d'outils) : {err.response.text}"
+        arret, erreur = "contexte", parse(err.response.text)
+        reponse = f"Contexte depasse apres {len(calls)} appels d'outils."
     return {
         "reponse": reponse,
         "outils": calls,
         "arret": arret,
+        "erreur": erreur,
         "latence_s": round(time.monotonic() - start, 2),
     }

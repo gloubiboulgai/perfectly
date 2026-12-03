@@ -8,6 +8,11 @@
 - Un contexte depasse fait echouer la question, pas la campagne ; toute autre erreur du serveur
   l'arrete toujours.
 - `arret` (`limite`, `contexte`, ou rien) dans chaque resultat ; le rapport compte les arrets.
+- Chaque appel d'outil : arguments en JSON (le texte du modele s'il n'en est pas), taille du
+  resultat en caracteres, duree, et ses 300 premiers caracteres. Affiches sous chaque question ;
+  le rapport donne, par outil, appels, taille moyenne et maximale, duree moyenne.
+- Le JSON de campagne n'enchasse plus de JSON dans des chaines : arguments et reponse d'erreur du
+  serveur (`erreur`) sont parses, `meta.outils` est la liste des outils offerts.
 - Tous les fichiers texte sont lus et ecrits en UTF-8 explicite : sous Windows, l'encodage par
   defaut est cp1252.
 

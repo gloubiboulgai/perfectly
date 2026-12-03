@@ -1,5 +1,6 @@
 """Bench sans appel reseau : dataset, boucle d'outils, notation, rapport."""
 
+import json
 import tempfile
 import tomllib
 import unittest
@@ -36,8 +37,11 @@ class HarnessTests(unittest.TestCase):
             answer = harness.ask("Decris D_TIERS", "m", "prompt systeme")
         self.assertEqual(answer["reponse"], "D_TIERS a 3 colonnes.")
         self.assertIsNone(answer["arret"])
-        attendu = {"nom": "describe_table", "arguments": '{"table": "D_TIERS"}'}
-        self.assertEqual(answer["outils"], [attendu])
+        [fait] = answer["outils"]
+        self.assertEqual(fait["nom"], "describe_table")
+        self.assertEqual(fait["arguments"], {"table": "D_TIERS"})  # du JSON, pas une chaine
+        self.assertEqual((fait["caracteres"], fait["extrait"]), (10, "## D_TIERS"))
+        self.assertIsInstance(fait["duree_s"], float)
         self.assertEqual(outil.call_args.args, ("describe_table", '{"table": "D_TIERS"}'))
         # Le resultat de l'outil est renvoye au modele, le prompt systeme est bien le premier.
         messages = chat.call_args_list[1].args[2]
@@ -51,7 +55,7 @@ class HarnessTests(unittest.TestCase):
         final = {"content": "D_TIERS a 3 colonnes ; le grain reste a verifier."}
         with (
             mock.patch.object(harness, "tools", return_value=self.spec()),
-            mock.patch.object(harness, "call", return_value="## D_TIERS"),
+            mock.patch.object(harness, "call", return_value="## D_TIERS" + "x" * harness.EXTRAIT),
             mock.patch.object(
                 harness.llm, "chat", side_effect=[appel] * harness.MAX_STEPS + [final]
             ) as chat,
@@ -60,6 +64,9 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(answer["reponse"], final["content"])
         self.assertEqual(answer["arret"], "limite")
         self.assertEqual(len(answer["outils"]), harness.MAX_STEPS)
+        # Un long resultat : sa taille entiere, mais seulement son debut.
+        self.assertEqual(answer["outils"][0]["caracteres"], 10 + harness.EXTRAIT)
+        self.assertEqual(len(answer["outils"][0]["extrait"]), harness.EXTRAIT)
         dernier = chat.call_args_list[-1]
         self.assertEqual(dernier.kwargs["tool_choice"], "none")
         consigne = {"role": "user", "content": harness.FINAL_ANSWER_PROMPT}
@@ -73,16 +80,17 @@ class HarnessTests(unittest.TestCase):
 
         call = {"name": "describe_table", "arguments": "{}"}
         appel = {"tool_calls": [{"id": "1", "function": call}]}
-        trop_long = refus("This model's maximum context length is 32768 tokens.")
+        message = "This model's maximum context length is 32768 tokens."
+        trop_long = refus(json.dumps({"error": {"message": message}}))
         with (
             mock.patch.object(harness, "tools", return_value=self.spec()),
             mock.patch.object(harness, "call", return_value="## D_TIERS"),
             mock.patch.object(harness.llm, "chat", side_effect=[appel, trop_long]),
         ):
             answer = harness.ask("Q", "m", "p")
-        self.assertIn("Contexte depasse (1 appels d'outils)", answer["reponse"])
+        self.assertEqual(answer["reponse"], "Contexte depasse apres 1 appels d'outils.")
         self.assertEqual(answer["arret"], "contexte")
-        self.assertIn("maximum context length", answer["reponse"])
+        self.assertEqual(answer["erreur"], {"error": {"message": message}})  # du JSON
         # Toute autre erreur du serveur (modele absent...) arrete bien la campagne.
         with (
             mock.patch.object(harness, "tools", return_value=self.spec()),
@@ -95,6 +103,9 @@ class HarnessTests(unittest.TestCase):
         """Le serveur MCP valide les arguments : le modele lit pourquoi, et peut se corriger."""
         self.assertIn("absent", harness.call("absent", "{}"))
         self.assertIn("JSON invalide", harness.call("describe_table", "{pas du json"))
+        # Dans le JSON de campagne, des arguments illisibles restent le texte du modele.
+        self.assertEqual(harness.parse("{pas du json"), "{pas du json")
+        self.assertEqual(harness.parse(""), {})
         # Un type errone est rejete avant d'atteindre Oracle, comme en production.
         refus = harness.call("check_grain", '{"table": "T", "key_columns": "DEVISE"}')
         self.assertIn("key_columns", refus)
@@ -135,7 +146,7 @@ class JudgeTests(unittest.TestCase):
     def answer(self, reponse: str, outils: list[str]) -> dict:
         return {
             "reponse": reponse,
-            "outils": [{"nom": n, "arguments": "{}"} for n in outils],
+            "outils": [{"nom": n, "arguments": {}} for n in outils],
             "latence_s": 1.5,
         }
 
@@ -161,6 +172,9 @@ class CampaignTests(unittest.TestCase):
             {"id": "q01", **reussie, "latence_s": 2.0, "raison": "ok", "arret": None},
             {"id": "q02", **echouee, "latence_s": 4.0, "raison": "SEGMENT absent", "arret": None},
         ]
+        appel = {"nom": "describe_table", "caracteres": 3000, "duree_s": 0.5}
+        results[0]["outils"] = [appel, {**appel, "caracteres": 1000, "duree_s": 1.5}]
+        results[1]["outils"] = [{"nom": "get_operation", "caracteres": 90000, "duree_s": 2.0}]
         report = cli.report(results)
         self.assertNotIn("arrets", report)
         results[1]["arret"] = "limite"
@@ -168,6 +182,11 @@ class CampaignTests(unittest.TestCase):
         self.assertIn("exactitude   0.50", report)
         self.assertIn("latence_s    3.00", report)
         self.assertIn("! q02 : SEGMENT absent", report)
+        # Par outil : appels, car. moyens et max, secondes moyennes ; le plus gros d'abord.
+        lignes = [ligne.split() for ligne in report.splitlines()]
+        tableau = lignes.index(["outil", "appels", "car.", "moy", "car.", "max", "s", "moy"])
+        self.assertEqual(lignes[tableau + 1], ["get_operation", "1", "90000", "90000", "2.00"])
+        self.assertEqual(lignes[tableau + 2], ["describe_table", "2", "2000", "3000", "1.00"])
         self.assertNotIn("q01 :", report)
         self.assertEqual(cli.report([]), "aucune question")
 

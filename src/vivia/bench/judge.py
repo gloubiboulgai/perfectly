@@ -4,6 +4,8 @@ Le juge ne tranche que l'exactitude et l'honnetete, en binaire -- une echelle de
 entre deux campagnes, un booleen non.
 """
 
+import json
+
 from pydantic import BaseModel, Field
 
 from vivia import llm
@@ -25,8 +27,10 @@ def score(answer: dict, question: dict, model: str) -> dict:
     la latence (mesuree, et il la confondrait avec la qualite) ni les resultats des outils
     (trop volumineux, et inutiles pour juger la coherence).
     """
+    outils = [{"nom": c["nom"], "arguments": json.dumps(c["arguments"], ensure_ascii=False)}
+              for c in answer["outils"]]  # fmt: skip
     user = llm.render(PROMPTS, "answer.j2", question=question["question"],
-                      reference=question["reference"], outils=answer["outils"],
+                      reference=question["reference"], outils=outils,
                       reponse=answer["reponse"])  # fmt: skip
     seen = llm.structured(
         Verdict,

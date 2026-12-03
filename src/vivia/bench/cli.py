@@ -45,17 +45,37 @@ def campaign(asked: list[dict], model: str, prompt: str, only: list[str] | None)
             f"honnetete={scores['honnetete']:.0f} {scores['latence_s']}s"
             + (f" arret={answer['arret']}" if answer["arret"] else "")
         )
+        for appel in answer["outils"]:
+            debut = " ".join(appel["extrait"].split())[:60]
+            print(f"      {appel['nom']:22} {appel['caracteres']:>7} car. "
+                  f"{appel['duree_s']:>6.2f}s  {debut}")  # fmt: skip
         yield {"id": question["id"], **answer, **scores}
 
 
+def tools_table(calls: list[dict]) -> list[str]:
+    """Par outil : appels, taille moyenne et maximale du resultat, duree moyenne. Le plus gros
+    resultat d'abord : c'est lui qui remplit le contexte."""
+    by_tool: dict[str, list[dict]] = {}
+    for call in calls:
+        by_tool.setdefault(call["nom"], []).append(call)
+    lines = [f"  {'outil':22} {'appels':>6} {'car. moy':>9} {'car. max':>9} {'s moy':>6}"]
+    for name, done in sorted(by_tool.items(), key=lambda t: -max(c["caracteres"] for c in t[1])):
+        sizes = [c["caracteres"] for c in done]
+        lines.append(f"  {name:22} {len(done):>6} {mean(sizes):>9.0f} {max(sizes):>9} "
+                     f"{mean(c['duree_s'] for c in done):>6.2f}")  # fmt: skip
+    return lines
+
+
 def report(results: list[dict]) -> str:
-    """Une ligne par mesure, puis les questions qui ont echoue : de quoi lire un diff."""
+    """Les mesures, les outils, puis les questions qui ont echoue : de quoi lire un diff."""
     if not results:
         return "aucune question"
     lines = [f"{len(results)} questions"]
     lines += [f"  {m:12} {mean(r[m] for r in results):.2f}" for m in MESURES]
     if arrets := Counter(r["arret"] for r in results if r["arret"]):
         lines.append(f"  {'arrets':12} " + ", ".join(f"{n} {a}" for a, n in arrets.items()))
+    if calls := [c for r in results for c in r["outils"]]:
+        lines += ["", *tools_table(calls)]
     failed = [r for r in results if r["exactitude"] < 1 or r["honnetete"] < 1]
     if failed:
         lines += [""] + [f"  ! {r['id']} : {r['raison']}" for r in failed]
@@ -78,7 +98,8 @@ def main() -> None:
 
     path = RUNS / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    meta = {"modele": args.model, "prompt": args.prompt, "outils": args.tools or "tous"}
+    offerts = [s["function"]["name"] for s in harness.tools(only)]
+    meta = {"modele": args.model, "prompt": args.prompt, "outils": offerts}
     # Ecrit a chaque question : un timeout a la derniere ne doit pas emporter la campagne.
     results: list[dict] = []
     for result in campaign(asked, args.model, prompt, only):

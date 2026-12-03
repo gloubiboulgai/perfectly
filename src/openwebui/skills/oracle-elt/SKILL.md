@@ -102,6 +102,7 @@ Table des erreurs de compilation et corrections : `oracle-elt-erreurs`.
 | Opération lente, plan d'exécution, statistiques, index | `oracle-elt-performance` |
 | PL/SQL : exceptions, bulk, SQL dynamique, qualité | `oracle-elt-plsql` |
 | Explorer le schéma, retrouver des dépendances, documenter (commentaires, grain) | `oracle-elt-dictionnaire` |
+| Connaître le DWH : zones, conventions, framework, métadonnées SQMINT, logs | `dwh` |
 
 ---
 Sources : synthèse de `github.com/oracle/skills` (domaine `db`, commit 0779f03, licence UPL 1.0),

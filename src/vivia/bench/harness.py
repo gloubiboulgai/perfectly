@@ -24,7 +24,7 @@ from vivia.mcp import mcp
 from vivia.settings import settings
 
 PROMPT = Path("src/openwebui/prompts/vivia-dwh.md")
-SKILLS = Path("src/openwebui/skills/oracle-elt")
+SKILLS = Path("src/openwebui/skills")  # tous les dossiers de skills : oracle-elt, dwh
 VIEW_SKILL = "view_skill"
 VIEW_SKILL_DOC = "Charge un skill de la liste pour y lire les regles detaillees du DWH."
 MAX_STEPS = 12

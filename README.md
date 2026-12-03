@@ -66,6 +66,14 @@ regles et pieges du dialecte dans `SKILL.md`, puis erreurs ORA, syntaxe 23ai/26a
 de chargement ELT, performance, PL/SQL et dictionnaire en skills separes. Synthese filtree de
 <https://github.com/oracle/skills> (licence UPL 1.0), completee sur ce que ce depot couvre peu.
 
+`src/openwebui/skills/dwh/SKILL.md` decrit le DWH lui-meme : zones et schemas, conventions de
+nommage, framework ELT (chaines, flux, operations, gabarits, versions), metadonnees agregees
+dans SQMINT, methodes en SQL (qui ecrit ou lit une table, dependances recursives, origine d'une
+colonne), pieges. Les sections `[a completer]` (execution et logs) se remplissent au fil de
+l'eau ; un sujet qui grossit peut sortir dans `dwh/references/<sujet>.md`, qui devient un skill
+de plus a declarer dans `meta.skillIds`. Le bench (`vivia-bench`) offre tous les skills du
+dossier `src/openwebui/skills/`.
+
 Les generations auxiliaires (titre de conversation, tags, questions de suivi, autocompletion,
 reformulation de requete) sont desactivees via `[api."tasks/config/update"]` : le modele ne
 recoit que la question posee.

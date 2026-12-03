@@ -87,6 +87,11 @@ TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE = ""
 path = "src/openwebui/skills/oracle-elt"
 public = true
 
+# Le DWH lui-meme : zones, conventions, framework, metadonnees SQMINT, logs.
+[[skills]]
+path = "src/openwebui/skills/dwh"
+public = true
+
 # Entrees de modele : attache les tools au modele pour qu'ils soient toujours
 # disponibles, sans que l'utilisateur ait a les cocher dans le chat.
 # L'id d'un tool server est "server:<type>:<info.id>", d'ou "server:mcp:vivia".
@@ -110,6 +115,7 @@ meta = { description = "Qwen3 8B + tools MCP vivia", toolIds = [
   "oracle-elt-performance",
   "oracle-elt-plsql",
   "oracle-elt-dictionnaire",
+  "dwh",
 ] }
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/vivia-dwh.md"
@@ -131,6 +137,7 @@ meta = { description = "Qwen3.8 27B (OpenRouter) + tools MCP vivia", toolIds = [
   "oracle-elt-performance",
   "oracle-elt-plsql",
   "oracle-elt-dictionnaire",
+  "dwh",
 ] }
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/vivia-dwh.md"

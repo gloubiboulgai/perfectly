@@ -1,5 +1,14 @@
 # Journal des changements
 
+## 03/12/2026 — skill `dwh` : ce qu'on sait du DWH
+
+- `src/openwebui/skills/dwh/SKILL.md` : zones et schemas, nommage (vues `V_X$C`, tables de
+  travail `C0$`, glossaire, sentinelles), framework (chaines, flux, operations, `#PNDATE#`,
+  versions), metadonnees `V_M_*` des `*INT` agregees dans SQMINT, methodes en SQL, pieges.
+  Execution et logs : a completer.
+- Declare dans `vivia.toml` et attache aux deux modeles ; le bench offre tous les skills du
+  depot, plus seulement `oracle-elt`.
+
 ## 01/12/2026 — lignage : chaines jusqu'en SDA, filtres, chaines ETL
 
 - Une chaine colonne est complete quand elle arrive en SDATRG ou SDAINT (la donnee brute). Une

@@ -83,10 +83,11 @@ class OnlyDeclaredModelsTests(unittest.TestCase):
 class SkillsTests(unittest.TestCase):
     def test_every_markdown_file_is_a_skill_attached_to_the_model(self) -> None:
         cfg = tomllib.loads(Path("vivia.toml").read_text())
-        files = skills.skill_files(Path(cfg["skills"][0]["path"]))
+        files = [f for entry in cfg["skills"] for f in skills.skill_files(Path(entry["path"]))]
         declared = [skills.read_skill(f) for f in files]
         ids = [s["id"] for s in declared]
         self.assertEqual(ids[0], "oracle-elt")
+        self.assertIn("dwh", ids)
         for skill in declared:
             self.assertTrue(skill["description"] and not skill["content"].startswith("---"))
         self.assertEqual(sorted(ids), sorted(cfg["models"][0]["meta"]["skillIds"]))

@@ -6,7 +6,7 @@ services:
     # Version figee : filtres, skills et `make configure` suivent l'API de cette version.
     image: ghcr.io/open-webui/open-webui:0.13.5
     ports: ["${VIVIA_PORT:-3000}:8080"]
-    environment:
+    environment: &open-webui-env
       OLLAMA_BASE_URL: http://ollama:11434
       # Connexion OpenAI-compatible vers OpenRouter, pour les modeles distants
       # declares dans vivia.toml (en plus des modeles Ollama locaux).
@@ -31,6 +31,27 @@ services:
     restart: unless-stopped
     # Une connexion (Ollama...) sur l'hote : http://host.docker.internal:<port>. Sous Linux, ce
     # nom n'existe pas sans cette ligne ; localhost designe le conteneur, pas l'hote.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+  # Test de migration d'Open WebUI sur une copie des donnees : docs/migration-openwebui.md.
+  # Profil `test` : ni `make up` ni `docker compose up -d` ne le demarrent.
+  # Copie le volume de prod dans `open-webui-test`, seulement si celui-ci est vide.
+  open-webui-test-seed:
+    image: ghcr.io/open-webui/open-webui:0.13.5
+    profiles: [test]
+    entrypoint: ["sh", "-c", "[ -e /to/webui.db ] || cp -a /from/. /to/"]
+    volumes: ["open-webui:/from:ro", "open-webui-test:/to"]
+
+  # Jamais sur le volume `open-webui` : la migration convertirait la base de prod.
+  open-webui-test:
+    image: ghcr.io/open-webui/open-webui:0.13.5
+    profiles: [test]
+    ports: ["127.0.0.1:3001:8080"]
+    environment: *open-webui-env
+    volumes: ["open-webui-test:/app/backend/data"]
+    depends_on:
+      ollama: { condition: service_started }
+      open-webui-test-seed: { condition: service_completed_successfully }
     extra_hosts: ["host.docker.internal:host-gateway"]
 
   ollama:
@@ -80,5 +101,6 @@ services:
 
 volumes:
   open-webui:
+  open-webui-test:
   ollama:
   phoenix:

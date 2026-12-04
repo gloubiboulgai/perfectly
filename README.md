@@ -14,6 +14,10 @@ make up                                # pull du modele inclus (service ollama-p
 make configure                         # applique vivia.toml a Open WebUI
 ```
 
+Donnees d'une version anterieure d'Open WebUI (0.10...) : tester la migration sur une copie
+(service `open-webui-test`, profil `test`, `127.0.0.1:3001`) avant de migrer la prod, en
+suivant [docs/migration-openwebui.md](docs/migration-openwebui.md).
+
 ## Configuration
 
 Tout passe par `vivia.toml` (permissions par defaut, modeles, tool servers MCP, skills,

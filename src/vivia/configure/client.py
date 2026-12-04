@@ -10,6 +10,8 @@ import httpx
 # un dict ou une liste selon l'appel.
 type Json = Any
 
+PUBLIC_READ = [{"principal_type": "user", "principal_id": "*", "permission": "read"}]
+
 
 def load_config() -> dict:
     """`vivia.toml` + `vivia.users.toml` (comptes et mots de passe, non commite)."""
@@ -63,3 +65,17 @@ class OpenWebUI:
         except httpx.HTTPStatusError as err:
             print(f"  ! {method} {path} -> {err.response.status_code} {err.response.text[:160]}")
             return None
+
+
+def read_grants(api: OpenWebUI, entry: dict) -> list[dict]:
+    """Qui lit `entry` : tous (`public = true`) et ses `groups` (noms) ; sans rien, l'admin seul."""
+    grants = PUBLIC_READ if entry.get("public") else []
+    if not entry.get("groups"):
+        return grants
+    ids = {g["name"]: g["id"] for g in api.call("GET", "/api/v1/groups/")}
+    if unknown := sorted(set(entry["groups"]) - set(ids)):
+        raise SystemExit(f"groupe(s) {unknown} absent(s) d'Open WebUI ; groupes : {sorted(ids)}")
+    return grants + [
+        {"principal_type": "group", "principal_id": ids[name], "permission": "read"}
+        for name in entry["groups"]
+    ]

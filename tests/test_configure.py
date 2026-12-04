@@ -9,11 +9,17 @@ from unittest import mock
 
 from vivia import configure
 from vivia.configure import OpenWebUI, connections, skills
+from vivia.configure.client import PUBLIC_READ
 
 
 class FakeOpenWebUI:
     def __init__(self, available: list[dict], entries: dict[str, dict]) -> None:
         self.available, self.entries, self.posts = available, entries, []
+        self.groups = [{"name": "dwh", "id": "g1"}, {"name": "rh", "id": "g2"}]
+
+    def call(self, method: str, path: str) -> list[dict]:
+        assert path == "/api/v1/groups/"
+        return self.groups
 
     def get(self, path: str) -> dict | None:
         if path == "/api/models":
@@ -112,7 +118,7 @@ class SkillsTests(unittest.TestCase):
         self.assertEqual(create, "/api/v1/skills/create")
         self.assertIn("references/plsql.md", [f["path"] for f in body["files"]])
         self.assertEqual(access, "/api/v1/skills/id/oracle-elt/access/update")
-        self.assertEqual(grants, {"access_grants": skills.PUBLIC_READ})
+        self.assertEqual(grants, {"access_grants": PUBLIC_READ})
 
         # Existant : les fichiers sont remplaces a partir de la version lue.
         api = Api({"id": "oracle-elt", "version_id": "v1"})
@@ -199,8 +205,34 @@ class DerivedModelTests(unittest.TestCase):
         path, body = api.posts[0]
         self.assertEqual(path, "/api/v1/models/create")
         self.assertEqual(body["base_model_id"], "gw.m")
-        self.assertEqual(body["access_grants"], skills.PUBLIC_READ)
+        self.assertEqual(body["access_grants"], PUBLIC_READ)
         self.assertNotIn("public", body)
+
+    def test_groups_are_resolved_to_their_ids_and_replace_the_current_grants(self) -> None:
+        api = FakeOpenWebUI([], {"m": {"id": "m", "access_grants": PUBLIC_READ}})
+        models = [{"id": "m", "name": "m", "groups": ["dwh"]}, {"id": "n", "name": "n"}]
+        configure.sync_models(cast(OpenWebUI, api), models)
+        (_, m), (_, n) = api.posts
+        group = {"principal_type": "group", "principal_id": "g1", "permission": "read"}
+        self.assertEqual(m["access_grants"], [group])  # le partage public d'avant est retire
+        self.assertNotIn("groups", m)
+        self.assertEqual(n["access_grants"], [])  # ni public ni groups : l'admin seul
+
+    def test_an_unknown_group_stops_the_run(self) -> None:
+        api = FakeOpenWebUI([], {})
+        with self.assertRaises(SystemExit) as stop:
+            configure.sync_models(cast(OpenWebUI, api), [{"id": "m", "groups": ["dhw"]}])
+        self.assertIn("dhw", str(stop.exception))
+        self.assertIn("dwh", str(stop.exception))
+
+
+class ToolServerTests(unittest.TestCase):
+    def test_the_mcp_server_is_readable_by_every_account(self) -> None:
+        # Sans access_grants, Open WebUI reserve le serveur a l'admin : les autres comptes
+        # recoivent le modele sans ses outils, sans erreur.
+        cfg = tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))
+        for server in cfg["api"]["configs/tool_servers"]["TOOL_SERVER_CONNECTIONS"]:
+            self.assertEqual(server["config"]["access_grants"], PUBLIC_READ, server["url"])
 
 
 class SystemPromptTests(unittest.TestCase):

@@ -14,11 +14,15 @@ password = "tester123"
 role = "user"
 groups = ["testers"]
 
+# Un groupe se nomme dans `groups` d'un [[models]] ou d'un [[skills]] de vivia.toml pour lui en
+# donner l'acces.
 [[groups]]
 name = "testers"
-description = "Comptes de test, acces lecture seule au workspace"
+description = "Comptes de test"
 
+# Droits AJOUTES aux droits par defaut ([api."users/default/permissions"] de vivia.toml). Un
+# compte a un droit si le defaut ou l'un de ses groupes le donne : avec plusieurs groupes, le plus
+# permissif l'emporte, et un `false` ici ne retire rien. Pour reserver un droit a un groupe, le
+# mettre a false par defaut et a true dans ce groupe. Ici : seuls les testers joignent des fichiers.
 [groups.permissions]
-workspace = { models = false, knowledge = false, prompts = false, tools = false }
-chat = { file_upload = false, delete = true, edit = true, temporary = true }
-features = { web_search = false, image_generation = false, code_interpreter = false }
+chat = { file_upload = true }

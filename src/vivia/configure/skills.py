@@ -8,9 +8,7 @@ le fichier de reference utile avec `read_skill_file`.
 
 from pathlib import Path
 
-from vivia.configure.client import OpenWebUI
-
-PUBLIC_READ = [{"principal_type": "user", "principal_id": "*", "permission": "read"}]
+from vivia.configure.client import OpenWebUI, read_grants
 
 
 def read_skill(folder: Path) -> dict:
@@ -45,6 +43,5 @@ def sync_skills(api: OpenWebUI, entries: list[dict]) -> None:
             version = {"expected_version_id": current.get("version_id")}
             api.try_call("POST", f"{path}/update", skill | version)
         # /update ignore les droits : ils ont leur endpoint, appele dans les deux cas.
-        grants = PUBLIC_READ if entry.get("public", False) else []
-        api.try_call("POST", f"{path}/access/update", {"access_grants": grants})
+        api.try_call("POST", f"{path}/access/update", {"access_grants": read_grants(api, entry)})
         print(f"  skill {skill['id']} ({len(skill['files'])} fichiers)")

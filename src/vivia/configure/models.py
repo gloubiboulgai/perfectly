@@ -3,11 +3,10 @@
 from pathlib import Path
 from urllib.parse import quote
 
-from vivia.configure.client import OpenWebUI, deep_merge
-from vivia.configure.skills import PUBLIC_READ
+from vivia.configure.client import OpenWebUI, deep_merge, read_grants
 
 # Clefs de `[[models]]` qui pilotent `sync_models` au lieu d'etre postees telles quelles.
-LOCAL_KEYS = ("public", "system_prompt")
+LOCAL_KEYS = ("public", "groups", "system_prompt")
 
 
 def upsert_model(api: OpenWebUI, model: dict, default: dict | None = None) -> None:
@@ -32,8 +31,9 @@ def system_prompt(model: dict) -> dict:
 def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False) -> None:
     """Entrees de modele : porte les toolIds et les params de function calling.
 
-    `base_model_id` cree un modele derive (nom, tools, skills a soi) ; `public = true` le
-    rend visible de tous les comptes, sinon seul l'admin le voit.
+    `base_model_id` cree un modele derive (nom, tools, skills a soi). Les droits de lecture sont
+    remplaces a chaque passage : `public = true` (tous) et `groups` (ces groupes) ; sans eux,
+    seul l'admin voit le modele.
 
     `only_declared` desactive tout autre modele (Ollama, connexions, modeles du workspace) :
     une entree `is_active=false` de meme id le retire de la liste, pour tous les comptes. Un
@@ -47,8 +47,8 @@ def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False)
     for base in bases - set(available):
         print(f"  ! base_model_id {base} absent d'Open WebUI ; modeles disponibles : {available}")
     for model in models:
-        grants = {"access_grants": PUBLIC_READ} if model.get("public") else {}
-        entry = {k: v for k, v in model.items() if k not in LOCAL_KEYS} | grants
+        entry = {k: v for k, v in model.items() if k not in LOCAL_KEYS}
+        entry["access_grants"] = read_grants(api, model)
         upsert_model(api, deep_merge(entry, system_prompt(model)))
         meta = model.get("meta") or {}
         tools = ", ".join(meta.get("toolIds") or []) or "aucun"

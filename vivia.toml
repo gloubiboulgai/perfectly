@@ -37,9 +37,12 @@ features = { web_search = false, image_generation = false, code_interpreter = fa
 [api."configs/models"]
 DEFAULT_MODELS = "qwen3:8b"
 
+# access_grants : sans eux, Open WebUI reserve le serveur a l'admin, et un modele qui l'attache
+# (toolIds) n'a aucun outil pour les autres comptes, sans erreur. Lisible par tous : qui s'en
+# sert se regle par modele ([[models]] public / groups). Le serveur est en lecture seule.
 [api."configs/tool_servers"]
 TOOL_SERVER_CONNECTIONS = [
-  { url = "http://mcp:8000/mcp", type = "mcp", auth_type = "none", key = "", path = "", info = { id = "vivia", name = "vivia", description = "Exploration du DWH Oracle et lineage SQL" }, config = { enable = true } },
+  { url = "http://mcp:8000/mcp", type = "mcp", auth_type = "none", key = "", path = "", info = { id = "vivia", name = "vivia", description = "Exploration du DWH Oracle et lineage SQL" }, config = { enable = true, access_grants = [{ principal_type = "user", principal_id = "*", permission = "read" }] } },
 ]
 
 # ---------------------------------------------------------------------------
@@ -78,7 +81,8 @@ TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE = ""
 # (references/*.md). Open WebUI ne montre au modele que la liste des skills (id + description) ;
 # le modele lit SKILL.md avec l'outil integre `view_skill`, puis le fichier utile avec
 # `read_skill_file` (function_calling "native" requis).
-# public = true : lisible par tous les comptes, sinon seul l'admin y aurait acces.
+# Acces, comme pour [[models]] : public = true (tous les comptes), groups = ["dwh", ...] (les
+# groupes de vivia.users.toml) ; ni l'un ni l'autre : l'admin seul.
 [[skills]]
 path = "src/openwebui/skills/oracle-elt"
 public = true
@@ -91,6 +95,11 @@ public = true
 # system_prompt : chemin d'un Markdown poste comme `params.system`. Le prompt vit hors du TOML
 # pour se relire et se diffe ; il porte la conduite (interroger plutot que supposer, charger un
 # skill avant d'ecrire du SQL), le savoir Oracle restant dans les skills.
+#
+# Qui voit le modele : public = true (tous les comptes), groups = ["dwh", ...] (les groupes de
+# vivia.users.toml, cumulables avec public) ; ni l'un ni l'autre : l'admin seul. Les droits sont
+# remplaces a chaque `make configure` : un partage fait a la main dans l'UI est perdu.
+# Le modele doit aussi avoir ses skills lisibles par les memes comptes ([[skills]]).
 [[models]]
 id = "qwen3:8b"
 name = "qwen3:8b"
@@ -113,7 +122,7 @@ system_prompt = "src/openwebui/prompts/vivia-dwh.md"
 # MCP vivia, les skills, et une partie des outils integres d'Open WebUI coupes
 # (meta.builtinTools : une categorie absente reste active ; `skills` doit le rester pour
 # que le modele puisse lire le skill avec view_skill et read_skill_file).
-# public = true : visible de tous les comptes (sinon seul l'admin le voit).
+# public = true : visible de tous les comptes ; pour quelques groupes : groups = ["dwh"].
 [[models]]
 id = "vivia-dwh"
 base_model_id = "gw.qwen3.6-35b"  # A RENSEIGNER : "<prefix_id>.<id du modele distant>"

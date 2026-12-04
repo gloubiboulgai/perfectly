@@ -1,5 +1,20 @@
 # Journal des changements
 
+## 04/12/2026 — acces par groupe, serveur MCP ouvert aux comptes
+
+- Le serveur MCP `vivia` recoit `access_grants` (lecture pour tous) dans
+  `[api."configs/tool_servers"]`. Sans eux, Open WebUI 0.13.5 le reservait a l'admin : un compte
+  `user` avait les modeles sans aucun outil vivia, sans erreur (seul un `Access denied to MCP
+  server` dans les logs d'Open WebUI).
+- `[[models]]` et `[[skills]]` acceptent `groups = ["dwh", ...]` en plus de `public = true` : les
+  noms des groupes de `vivia.users.toml` deviennent des droits de lecture par groupe. Un groupe
+  inconnu arrete `make configure`.
+- Les droits d'un modele sont remplaces a chaque passage, comme ceux d'un skill : un modele sans
+  `public` ni `groups` redevient visible de l'admin seul, meme s'il avait ete partage dans l'UI.
+- `vivia.users.toml.example` : `[groups.permissions]` montre un droit ajoute (`file_upload`),
+  les `false` qui ne retiraient rien sont enleves. Avec plusieurs groupes, le plus permissif
+  l'emporte, defaut compris.
+
 ## 03/12/2026 — Open WebUI 0.13.5 seulement
 
 - `compose.yaml` fige `ghcr.io/open-webui/open-webui:0.13.5` au lieu de `main`.

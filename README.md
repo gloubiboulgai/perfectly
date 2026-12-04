@@ -49,9 +49,26 @@ ses modeles apparaissent en `gw.<id distant>`.
 Un `[[models]]` avec `base_model_id` cree un modele derive : son propre id et nom, ses tools
 (`toolIds`, dont le serveur MCP `server:mcp:vivia`), ses skills, et des outils integres
 d'Open WebUI coupes via `meta.builtinTools` (`web_search = false`, ...; une categorie absente
-reste active, garder `skills` pour `view_skill`). `public = true` le rend visible de tous les
-comptes. Le modele de base, non declare, est masque par `only_declared_models` sans gener le
-modele derive, qui route directement vers la connexion.
+reste active, garder `skills` pour `view_skill`). Le modele de base, non declare, est masque par
+`only_declared_models` sans gener le modele derive, qui route directement vers la connexion.
+
+### Acces par groupe
+
+Un `[[models]]` ou un `[[skills]]` est lisible par tous les comptes avec `public = true`, par
+des groupes avec `groups = ["dwh", ...]` (noms des `[[groups]]` de `vivia.users.toml`, cumulables
+avec `public`), par l'admin seul sans l'un ni l'autre. `make configure` traduit les noms en
+identifiants (un groupe inconnu l'arrete) et remplace les droits a chaque passage : un partage
+fait a la main dans l'UI est perdu. Un groupe qui voit un modele doit aussi lire ses skills.
+
+Le serveur MCP `vivia` est lisible par tous (`access_grants` de sa connexion, dans
+`[api."configs/tool_servers"]`) : sans eux, Open WebUI 0.13.5 le reserve a l'admin, et les autres
+comptes recoivent le modele sans aucun outil, sans erreur. L'acces aux outils se regle donc par
+modele.
+
+`[groups.permissions]` (fonctionnalites : workspace, chat, features) s'ajoute aux droits par
+defaut (`[api."users/default/permissions"]`) : un compte a un droit si le defaut ou l'un de ses
+groupes le donne, le plus permissif l'emporte. Un `false` de groupe ne retire rien ; pour
+reserver un droit a un groupe, le refuser par defaut et le donner dans ce groupe.
 
 ### Skills
 
@@ -60,7 +77,7 @@ modele derive, qui route directement vers la connexion.
 skill. Le modele recoit la liste des skills (id + description), lit `SKILL.md` avec l'outil
 integre `view_skill`, puis le fichier dont il a besoin avec `read_skill_file`, ce qui demande
 `function_calling = "native"`. `make configure` remplace les fichiers du skill a chaque passage
-(une nouvelle version seulement s'ils ont change) et applique `public` par
+(une nouvelle version seulement s'ils ont change) et applique `public` et `groups` par
 `/skills/id/<id>/access/update`, que `/update` ignore.
 
 `src/openwebui/skills/oracle-elt/` aide a ecrire du SQL et du PL/SQL Oracle (26ai) qui compile :

@@ -25,6 +25,9 @@
 - `[[connections]]` accepte `type = "ollama"` : la connexion va dans l'API Ollama d'Open WebUI
   (`/ollama/config/update`, cle dans sa config) au lieu de l'API OpenAI. `api_key_env` devient
   facultatif (Ollama local sans cle). Un autre `type` arrete `make configure`.
+- `compose.yaml` : `open-webui` resout `host.docker.internal` (`extra_hosts`), comme `mcp`.
+  Sans lui, sous Linux, une connexion vers un service de l'hote (un Ollama hors compose) echoue
+  depuis le conteneur alors que l'URL marche depuis l'hote.
 - `vivia.users.toml.example` : groupe `osiria` (espace de travail modeles, knowledge, prompts,
   skills, partage entre membres) ; `testers` montre un droit ajoute (`file_upload`), les `false`
   qui ne retiraient rien sont enleves. Avec plusieurs groupes, le plus permissif l'emporte,

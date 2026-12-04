@@ -29,6 +29,9 @@ services:
       interval: 15s
     depends_on: [ollama]
     restart: unless-stopped
+    # Une connexion (Ollama...) sur l'hote : http://host.docker.internal:<port>. Sous Linux, ce
+    # nom n'existe pas sans cette ligne ; localhost designe le conteneur, pas l'hote.
+    extra_hosts: ["host.docker.internal:host-gateway"]
 
   ollama:
     image: ollama/ollama:latest

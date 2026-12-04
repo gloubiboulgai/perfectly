@@ -12,8 +12,8 @@ et convertit l'historique des chats (un enregistrement par message). La base mig
 pas en arriere : seule la sauvegarde de l'etape 4 le permet. `WEBUI_SECRET_KEY` (`.env`) reste la
 meme, sinon toutes les sessions sont invalidees.
 
-**Tant que l'etape 4 n'est pas lancee, ni `make up` ni `docker compose up -d` sans nom de
-service** : ils recreent `open-webui` avec l'image 0.13.5 de `compose.yaml`, donc migrent la prod.
+**Tant que l'etape 4 n'est pas lancee, pas de `docker compose up -d` sans nom de service** : il
+recree `open-webui` avec l'image 0.13.5 de `compose.yaml`, donc migre la prod.
 `docker compose stop open-webui` et `start open-webui` gardent le conteneur et son image.
 
 ## 1. Version en place
@@ -37,7 +37,8 @@ docker compose start open-webui
 `open-webui-test-seed` copie le volume de prod dans `open-webui-test` (une seule fois, tant que
 celui-ci est vide), puis `open-webui-test` demarre en 0.13.5 sur cette copie et la migre. La prod
 est arretee le temps de la copie, pour une base SQLite coherente, et seulement lue. Nommer le
-service suffit : le profil `test` s'active seul, et `make up` ne demarre jamais le test.
+service suffit : le profil `test` s'active seul, et `docker compose up -d` sans nom de service ne
+demarre jamais le test.
 
 ## 3. Verifier le test
 
@@ -48,8 +49,8 @@ l'historique peut etre longue, et reprend ou elle s'est arretee si elle est inte
 - connexion avec quelques comptes, dont un absent de `vivia.users.toml` ;
 - les anciens chats s'ouvrent, les longs compris ;
 - modeles, prompts, skills et knowledge du groupe `osiria` presents ;
-- `make configure` passe : `url = "http://localhost:3001"` dans `[openwebui]` de `vivia.toml` le
-  temps du passage, puis remettre l'URL. Surveiller les membres retires des groupes (comptes non
+- la configuration passe : `url = "http://localhost:3001"` dans `[openwebui]` de `vivia.toml`,
+  `uv run --env-file .env --group ops vivia-configure`, puis remettre l'URL. Surveiller les membres retires des groupes (comptes non
   declares dans `vivia.users.toml`), les modeles du workspace desactives
   (`only_declared_models`) et les ecarts de droits signales.
 
@@ -74,9 +75,9 @@ et empecherait le retour arriere. Puis :
 ```sh
 docker compose stop open-webui
 docker cp vivia-open-webui-1:/app/backend/data ../owui-backup
-make up
+docker compose up --build -d
 docker compose logs -f open-webui
-make configure
+uv run --env-file .env --group ops vivia-configure
 ```
 
 `../owui-backup` est hors du depot (mots de passe chiffres, chats) et ne doit pas exister avant
@@ -99,7 +100,7 @@ docker cp ../owui-backup/. vivia-open-webui-1:/app/backend/data
 docker compose start open-webui
 ```
 
-Le volume repart vide, donc identique a la sauvegarde. `make configure` ne vise plus que la
+Le volume repart vide, donc identique a la sauvegarde. `vivia-configure` ne vise plus que la
 0.13.5 (commit `af411e9`) : ne pas le relancer sur l'ancienne version.
 
 ## Pourquoi pas les exports de l'interface
@@ -111,4 +112,4 @@ Admin > Reglages > Base de donnees ne suffit pas a migrer des comptes :
 - « Exporter tous les chats » : un import se fait dans le compte de celui qui importe, les chats
   ne reviennent pas a leurs auteurs ;
 - « Telecharger la base » : `webui.db` seul, sans `uploads/` ni `vector_db/` ;
-- « Exporter la config » : `vivia.toml` et `make configure` la recreent deja.
+- « Exporter la config » : `vivia.toml` et `vivia-configure` la recreent deja.

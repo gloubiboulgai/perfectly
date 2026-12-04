@@ -1,5 +1,21 @@
 # Journal des changements
 
+## 04/12/2026 — revue de `make configure`
+
+- Connexion OpenAI sans `api_key_env` : la cle en place (saisie dans l'UI) est gardee. Depuis que
+  `api_key_env` etait facultatif, elle etait remplacee par une cle vide a chaque passage, et la
+  connexion repondait 401.
+- `GET /openai/config`, `/ollama/config` et la relecture des `[api."..."]` : un echec arrete
+  `make configure`. Avant, le formulaire renvoye ne contenait que le declare et effacait le
+  reste (connexions non declarees, reglages de la section).
+- Comptes lus par `/users/all` : `/users/?page=1` s'arretait a 30, et un membre au-dela etait
+  retire de ses groupes a chaque passage.
+- Un `base_model_id` doit etre declare dans `[[models]]`, sinon `make configure` s'arrete : non
+  declare, Open WebUI refusait le derive aux comptes non admin. La reactivation des bases non
+  declarees disparait ; une base declaree absente des connexions est signalee apres les mises
+  a jour (avant, une base desactivee etait signalee a tort).
+- `compose.yaml` : `open-webui` resout `host.docker.internal` (`extra_hosts`), comme `mcp`.
+
 ## 04/12/2026 — acces par groupe, groupe osiria, serveur MCP ouvert aux comptes
 
 - Le serveur MCP `vivia` recoit `access_grants` (lecture pour tous) dans
@@ -25,9 +41,6 @@
 - `[[connections]]` accepte `type = "ollama"` : la connexion va dans l'API Ollama d'Open WebUI
   (`/ollama/config/update`, cle dans sa config) au lieu de l'API OpenAI. `api_key_env` devient
   facultatif (Ollama local sans cle). Un autre `type` arrete `make configure`.
-- `compose.yaml` : `open-webui` resout `host.docker.internal` (`extra_hosts`), comme `mcp`.
-  Sans lui, sous Linux, une connexion vers un service de l'hote (un Ollama hors compose) echoue
-  depuis le conteneur alors que l'URL marche depuis l'hote.
 - `vivia.users.toml.example` : groupe `osiria` (espace de travail modeles, knowledge, prompts,
   skills, partage entre membres) ; `testers` montre un droit ajoute (`file_upload`), les `false`
   qui ne retiraient rien sont enleves. Avec plusieurs groupes, le plus permissif l'emporte,

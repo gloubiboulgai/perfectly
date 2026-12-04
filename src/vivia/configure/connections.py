@@ -5,7 +5,7 @@ from vivia.settings import settings
 
 
 def api_key(conn: dict) -> str:
-    """La cle nommee par `api_key_env` (.env, champ de `vivia.settings`) ; sans lui, aucune."""
+    """La cle nommee par `api_key_env` (.env, champ de `vivia.settings`) ; sans lui, ""."""
     if "api_key_env" not in conn:
         return ""
     key = getattr(settings, conn["api_key_env"], "")
@@ -28,10 +28,10 @@ def place(urls: list[str], configs: dict, conn: dict) -> int:
 def sync_connections(api: OpenWebUI, connections: list[dict]) -> None:
     """Ajoute ou met a jour chaque connexion, reperee par son URL ; les autres restent intactes.
 
-    La cle n'est jamais dans le .toml : `api_key_env` nomme la variable qui la contient.
-    OpenAI range les cles dans une liste a part, Ollama dans la config de la connexion. La liste
-    renvoyee remplace celle d'Open WebUI : une lecture ratee arrete tout, sans quoi les connexions
-    non declarees seraient effacees.
+    La liste renvoyee remplace celle d'Open WebUI : une lecture ratee arrete tout, sans quoi les
+    connexions non declarees seraient effacees. La cle n'est jamais dans le .toml : `api_key_env`
+    nomme la variable qui la contient ; sans lui, la cle en place (saisie dans l'UI) est gardee.
+    OpenAI range les cles dans une liste a part, Ollama dans la config de la connexion.
     """
     openai = [c for c in connections if c.get("type", "openai") == "openai"]
     ollama = [c for c in connections if c.get("type") == "ollama"]
@@ -44,8 +44,9 @@ def sync_connections(api: OpenWebUI, connections: list[dict]) -> None:
         configs = dict(current.get("OPENAI_API_CONFIGS") or {})
         for conn in openai:
             i = place(urls, configs, conn)
-            keys += [""] * (len(urls) - len(keys))
-            keys[i] = api_key(conn)
+            if key := api_key(conn):
+                keys += [""] * (len(urls) - len(keys))
+                keys[i] = key
         body = {"ENABLE_OPENAI_API": True, "OPENAI_API_BASE_URLS": urls,
                 "OPENAI_API_KEYS": keys, "OPENAI_API_CONFIGS": configs}  # fmt: skip
         api.try_call("POST", "/openai/config/update", body)

@@ -36,17 +36,16 @@ def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False)
     knowledge, tools) aux `editors`. Les droits sont remplaces a chaque passage : `public = true`
     (tous), `groups` (lisent), `editors` (lisent et modifient) ; sans eux, l'admin seul.
 
+    Un modele de base doit etre declare (avec `meta.hidden = true`) : Open WebUI refuse un modele
+    derive a qui ne lit pas sa base, et `only_declared` desactiverait une base non declaree.
+
     `only_declared` desactive tout autre modele (Ollama, connexions, modeles du workspace) :
-    une entree `is_active=false` de meme id le retire de la liste, pour tous les comptes. Un
-    `base_model_id` reste actif : sans lui, le modele derive est introuvable.
+    une entree `is_active=false` de meme id le retire de la liste, pour tous les comptes.
     """
+    declared = {m["id"] for m in models}
     bases = {m["base_model_id"] for m in models if m.get("base_model_id")}
-    for base in bases:  # reactive un modele de base desactive par un `make configure` passe
-        if api.get(f"/api/v1/models/model?id={quote(base, safe='')}"):
-            upsert_model(api, {"id": base, "is_active": True})
-    available = [m["id"] for m in (api.get("/api/models") or {}).get("data", [])]
-    for base in bases - set(available):
-        print(f"  ! base_model_id {base} absent d'Open WebUI ; modeles disponibles : {available}")
+    if undeclared := sorted(bases - declared):
+        raise SystemExit(f"modele(s) de base {undeclared} a declarer dans [[models]] (hidden)")
     for model in models:
         entry = {k: v for k, v in model.items() if k not in LOCAL_KEYS}
         upsert_model(api, deep_merge(entry, system_prompt(model)), {"meta": {}, "params": {}})
@@ -58,11 +57,14 @@ def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False)
         skills = ", ".join(meta.get("skillIds") or []) or "aucun"
         prompt = model.get("system_prompt") or "aucun"
         print(f"  model {model['id']} (tools: {tools} ; skills: {skills} ; prompt: {prompt})")
+    # Modeles actifs, ceux des connexions compris (un modele desactive n'y est plus).
+    active = api.call("GET", "/api/models")["data"]
+    ids = [m["id"] for m in active]
+    for base in sorted(bases - set(ids)):
+        print(f"  ! modele de base {base} absent des connexions ; modeles actifs : {ids}")
     if not only_declared:
         return
-    declared = {m["id"] for m in models} | bases
-    # /api/models ne liste que les modeles actifs : un modele deja desactive n'y est plus.
-    for model in (api.get("/api/models") or {}).get("data", []):
+    for model in active:
         if model["id"] in declared:
             continue
         base = {

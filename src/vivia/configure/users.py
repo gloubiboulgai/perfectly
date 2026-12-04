@@ -4,7 +4,8 @@ from vivia.configure.client import OpenWebUI
 
 
 def sync_users(api: OpenWebUI, users: list[dict], groups: list[dict]) -> None:
-    known = {u["email"]: u for u in api.call("GET", "/api/v1/users/?page=1")["users"]}
+    # /users/ s'arrete a 30 comptes par page : un membre au-dela serait retire de ses groupes.
+    known = {u["email"]: u for u in api.call("GET", "/api/v1/users/all")["users"]}
     for user in users:
         if user["email"] not in known:
             payload = {k: v for k, v in user.items() if k != "groups"}

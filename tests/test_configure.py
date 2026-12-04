@@ -20,13 +20,10 @@ class FakeOpenWebUI:
         self.access: dict[str, list[dict]] = {}
         self.groups = [{"name": "dwh", "id": "g1"}, {"name": "rh", "id": "g2"}]
 
-    def call(self, method: str, path: str) -> list[dict]:
-        assert path == "/api/v1/groups/"
-        return self.groups
+    def call(self, method: str, path: str) -> object:
+        return {"/api/v1/groups/": self.groups, "/api/models": {"data": self.available}}[path]
 
     def get(self, path: str) -> dict | None:
-        if path == "/api/models":
-            return {"data": self.available}
         return self.entries.get(path.split("id=")[1].replace("%3A", ":"))
 
     def try_call(self, method: str, path: str, body: dict) -> None:
@@ -68,21 +65,19 @@ class OnlyDeclaredModelsTests(unittest.TestCase):
         self.assertEqual(path, "/api/v1/models/model/update")
         self.assertEqual(body, {"id": "mon-assistant", "base_model_id": "x", "is_active": False})
 
-    def test_base_model_is_reactivated_and_kept_active(self) -> None:
+    def test_an_undeclared_base_stops_the_run(self) -> None:
+        # Sans entree, la base est reservee a l'admin, et only_declared la desactiverait.
         derived = {"id": "vivia", "base_model_id": "gw.m", "name": "Vivia"}
-        api = FakeOpenWebUI(
-            [{"id": "gw.m", "owned_by": "openai"}],
-            {"gw.m": {"id": "gw.m", "is_active": False}},  # desactive par un configure passe
-        )
-        configure.sync_models(cast(OpenWebUI, api), [derived], only_declared=True)
-        self.assertEqual(api.posts[0][1], {"id": "gw.m", "is_active": True})
-        self.assertNotIn({"id": "gw.m", "is_active": False}, [b for _, b in api.posts])
+        with self.assertRaises(SystemExit) as stop:
+            configure.sync_models(cast(OpenWebUI, FakeOpenWebUI([], {})), [derived])
+        self.assertIn("gw.m", str(stop.exception))
 
-    def test_unknown_base_model_is_reported(self) -> None:
+    def test_a_declared_base_missing_from_the_connections_is_reported(self) -> None:
         api = FakeOpenWebUI([{"id": "gw.vrai", "owned_by": "openai"}], {})
-        derived = {"id": "vivia", "base_model_id": "gw.faux", "name": "Vivia"}
+        models = [{"id": "gw.faux", "name": "gw.faux"},
+                  {"id": "vivia", "base_model_id": "gw.faux", "name": "Vivia"}]  # fmt: skip
         with mock.patch("builtins.print") as out:
-            configure.sync_models(cast(OpenWebUI, api), [derived])
+            configure.sync_models(cast(OpenWebUI, api), models)
         self.assertIn("gw.faux absent", str(out.call_args_list))
         self.assertIn("gw.vrai", str(out.call_args_list))
 
@@ -171,6 +166,16 @@ class ConnectionsTests(unittest.TestCase):
             configure.sync_connections(cast(OpenWebUI, api), [conn])
             self.assertEqual(api.posts[1][1]["OPENAI_API_BASE_URLS"], body["OPENAI_API_BASE_URLS"])
 
+    def test_without_api_key_env_the_key_set_in_the_ui_is_kept(self) -> None:
+        posts = []
+        current = {"OPENAI_API_BASE_URLS": ["https://gw/v1"], "OPENAI_API_KEYS": ["cle-ui"],
+                   "OPENAI_API_CONFIGS": {"0": {"enable": True}}}  # fmt: skip
+        api = mock.Mock(call=lambda method, path: current,
+                        try_call=lambda method, path, body: posts.append(body))  # fmt: skip
+        configure.sync_connections(api, [{"url": "https://gw/v1", "config": {"prefix_id": "gw"}}])
+        self.assertEqual(posts[0]["OPENAI_API_KEYS"], ["cle-ui"])
+        self.assertEqual(posts[0]["OPENAI_API_CONFIGS"]["0"], {"enable": True, "prefix_id": "gw"})
+
     def test_ollama_connection_goes_to_the_ollama_api_without_a_key(self) -> None:
         class Api:
             def __init__(self) -> None:
@@ -210,7 +215,7 @@ class GroupsTests(unittest.TestCase):
 
             def call(self, method: str, path: str, body: dict | None = None) -> object:
                 return {
-                    "/api/v1/users/?page=1": {"users": [{"email": "a@x", "id": "ua"},
+                    "/api/v1/users/all": {"users": [{"email": "a@x", "id": "ua"},
                                                         {"email": "b@x", "id": "ub"}]},
                     "/api/v1/groups/": [{"name": "dwh", "id": "g1"}],
                     "/api/v1/groups/id/g1/users": [{"id": "ub"}, {"id": "uc"}],
@@ -228,17 +233,20 @@ class GroupsTests(unittest.TestCase):
         self.assertEqual(posts["/api/v1/groups/id/g1/users/remove"], {"user_ids": ["uc"]})
 
 
+BASE = {"id": "gw.m", "name": "gw.m", "meta": {"hidden": True}}  # base declaree des derives
+
+
 class DerivedModelTests(unittest.TestCase):
     def test_public_model_gets_read_grants_and_keeps_its_base(self) -> None:
         model = {"id": "vivia-dwh", "base_model_id": "gw.m", "name": "Vivia DWH", "public": True,
                  "meta": {"builtinTools": {"web_search": False}}, "params": {}}  # fmt: skip
         api = FakeOpenWebUI([], {})
-        configure.sync_models(cast(OpenWebUI, api), [model])
+        configure.sync_models(cast(OpenWebUI, api), [model, BASE])
         path, body = api.posts[0]
         self.assertEqual(path, "/api/v1/models/create")
         self.assertEqual(body["base_model_id"], "gw.m")
         self.assertNotIn("public", body)
-        self.assertEqual(api.access, {"vivia-dwh": PUBLIC_READ})
+        self.assertEqual(api.access["vivia-dwh"], PUBLIC_READ)
 
     def test_groups_read_editors_read_and_write_nothing_is_admin_only(self) -> None:
         # Droits poses par access/update a chaque passage : /update les ignore.
@@ -258,12 +266,12 @@ class DerivedModelTests(unittest.TestCase):
     def test_a_minimal_entry_leaves_the_rest_to_its_editors(self) -> None:
         osiria = {"id": "o", "base_model_id": "gw.m", "name": "O", "editors": ["rh"]}
         api = FakeOpenWebUI([], {})
-        configure.sync_models(cast(OpenWebUI, api), [osiria])
+        configure.sync_models(cast(OpenWebUI, api), [osiria, BASE])
         self.assertEqual(api.posts[0][1]["meta"], {})  # creation : champs exiges par l'API
         # Existant : prompt et knowledge poses dans l'UI restent.
         edited = {"id": "o", "meta": {"knowledge": ["k"]}, "params": {"system": "p"}}
         api = FakeOpenWebUI([], {"o": edited})
-        configure.sync_models(cast(OpenWebUI, api), [osiria])
+        configure.sync_models(cast(OpenWebUI, api), [osiria, BASE])
         body = api.posts[0][1]
         self.assertEqual((body["meta"], body["params"]), (edited["meta"], edited["params"]))
 

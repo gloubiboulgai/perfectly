@@ -50,7 +50,9 @@ TOOL_SERVER_CONNECTIONS = [
 # Reperees par leur URL : relancer `make configure` met a jour la cle et la config.
 # type : "openai" (defaut, API OpenAI-compatible, URL en /v1) ou "ollama" (API Ollama, URL sans
 # /v1, comme Admin > Connexions > Ollama). La cle vient de la variable d'environnement
-# `api_key_env` (.env), jamais d'ici ; sans `api_key_env`, pas de cle (Ollama local).
+# `api_key_env` (.env), jamais d'ici ; sans `api_key_env`, la cle en place (saisie dans l'UI, ou
+# aucune) est gardee. Deux connexions qui servent un meme id de modele sans prefix_id se masquent :
+# Open WebUI garde le modele Ollama et lui envoie les requetes de l'autre.
 # prefix_id : les modeles de la connexion apparaissent en "<prefix_id>.<id distant>".
 # L'URL est appelee depuis le conteneur open-webui : localhost y designe le conteneur.
 # Exemple Ollama :

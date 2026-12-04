@@ -44,10 +44,12 @@ touche pas aux embeddings RAG, qui l'appellent directement.
 `[[connections]]` ajoute une connexion (reperee par son URL, les autres connexions restent
 intactes) : OpenAI-compatible par defaut, Ollama avec `type = "ollama"` (API Ollama d'Open WebUI,
 URL sans `/v1`). Sa cle n'est jamais dans le `.toml` : `api_key_env` nomme la variable de `.env`
-qui la contient, declaree comme champ de `vivia.settings.Settings` ; sans `api_key_env`, pas de
-cle. Avec `prefix_id = "gw"`, ses modeles apparaissent en `gw.<id distant>`. L'URL est appelee
-depuis le conteneur `open-webui`, ou `localhost` designe le conteneur. Ses modeles doivent etre
-declares dans `[[models]]`, sinon `only_declared_models` les desactive.
+qui la contient, declaree comme champ de `vivia.settings.Settings` ; sans `api_key_env`, la cle
+en place (saisie dans l'UI, ou aucune) est gardee. Avec `prefix_id = "gw"`, ses modeles
+apparaissent en `gw.<id distant>`. Deux connexions qui servent un meme id de modele sans
+`prefix_id` se masquent : Open WebUI garde le modele Ollama et lui envoie les requetes. L'URL est
+appelee depuis le conteneur `open-webui`, ou `localhost` designe le conteneur. Ses modeles
+doivent etre declares dans `[[models]]`, sinon `only_declared_models` les desactive.
 
 Un `[[models]]` avec `base_model_id` cree un modele derive : son propre id et nom, ses tools
 (`toolIds`, dont le serveur MCP `server:mcp:vivia`) et ses skills.
@@ -69,8 +71,9 @@ ignore : un partage fait a la main dans l'UI est perdu. Un groupe qui voit un mo
 lire ses skills.
 
 Open WebUI refuse un modele derive a un compte qui ne lit pas aussi son modele de base. Le modele
-de base est donc declare dans `[[models]]`, avec au moins les comptes de ses derives et
-`meta.hidden = true` : hors du selecteur, mais pas bloque (qui le lit peut l'appeler par son id).
+de base est donc declare dans `[[models]]` (`make configure` s'arrete sinon), avec au moins les
+comptes de ses derives et `meta.hidden = true` : hors du selecteur, mais pas bloque (qui le lit
+peut l'appeler par son id).
 
 Seules les clefs declarees d'un `[[models]]` sont reecrites. Le modele `osiria` n'a que son id,
 sa base, son nom et `editors` : son prompt, ses knowledge, tools et skills sont ceux que le

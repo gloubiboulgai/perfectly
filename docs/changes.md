@@ -4,7 +4,7 @@
 
 - `compose.yaml` : services `open-webui-test-seed` et `open-webui-test` (profil `test`). Le
   premier copie le volume de prod dans `open-webui-test` s'il est vide, le second y demarre
-  Open WebUI 0.13.5 sur `127.0.0.1:3001`, avec l'environnement de `open-webui` (ancre YAML).
+  Open WebUI 0.13.5 sur `127.0.0.1:3001`, avec les memes variables que `open-webui`.
   La prod n'est que lue et garde son conteneur.
 - `docs/migration-openwebui.md` : version en place, test, verifications, migration de la prod,
   retour arriere, et pourquoi les exports de l'interface ne migrent pas les comptes.

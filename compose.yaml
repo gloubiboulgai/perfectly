@@ -6,7 +6,7 @@ services:
     # Version figee : filtres, skills et `make configure` suivent l'API de cette version.
     image: ghcr.io/open-webui/open-webui:0.13.5
     ports: ["${VIVIA_PORT:-3000}:8080"]
-    environment: &open-webui-env
+    environment:
       OLLAMA_BASE_URL: http://ollama:11434
       # Connexion OpenAI-compatible vers OpenRouter, pour les modeles distants
       # declares dans vivia.toml (en plus des modeles Ollama locaux).
@@ -47,7 +47,15 @@ services:
     image: ghcr.io/open-webui/open-webui:0.13.5
     profiles: [test]
     ports: ["127.0.0.1:3001:8080"]
-    environment: *open-webui-env
+    # Memes variables que `open-webui`.
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434
+      ENABLE_OPENAI_API: "true"
+      OPENAI_API_BASE_URLS: https://openrouter.ai/api/v1
+      OPENAI_API_KEYS: ${OPENROUTER_API_KEY:?set it in .env}
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?set it in .env}
+      RAG_EMBEDDING_ENGINE: ollama
+      RAG_EMBEDDING_MODEL: ${VIVIA_EMBED_MODEL:-nomic-embed-text}
     volumes: ["open-webui-test:/app/backend/data"]
     depends_on:
       ollama: { condition: service_started }

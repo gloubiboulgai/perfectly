@@ -46,10 +46,18 @@ TOOL_SERVER_CONNECTIONS = [
 ]
 
 # ---------------------------------------------------------------------------
-# Connexions OpenAI-compatibles, ajoutees a cote de celles deja configurees (OpenRouter).
+# Connexions, ajoutees a cote de celles deja configurees (OpenRouter, Ollama du compose).
 # Reperees par leur URL : relancer `make configure` met a jour la cle et la config.
-# La cle vient de la variable d'environnement `api_key_env` (.env), jamais d'ici.
+# type : "openai" (defaut, API OpenAI-compatible, URL en /v1) ou "ollama" (API Ollama, URL sans
+# /v1, comme Admin > Connexions > Ollama). La cle vient de la variable d'environnement
+# `api_key_env` (.env), jamais d'ici ; sans `api_key_env`, pas de cle (Ollama local).
 # prefix_id : les modeles de la connexion apparaissent en "<prefix_id>.<id distant>".
+# L'URL est appelee depuis le conteneur open-webui : localhost y designe le conteneur.
+# Exemple Ollama :
+#   [[connections]]
+#   type = "ollama"
+#   url = "http://ollama-gpu:11434"
+#   config = { enable = true, prefix_id = "", connection_type = "local", model_ids = [], tags = [] }
 # ---------------------------------------------------------------------------
 [[connections]]
 url = "https://llm.example.com/v1"  # A RENSEIGNER

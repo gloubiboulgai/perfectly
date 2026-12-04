@@ -169,6 +169,31 @@ class ConnectionsTests(unittest.TestCase):
             configure.sync_connections(cast(OpenWebUI, api), [conn])
             self.assertEqual(api.posts[1][1]["OPENAI_API_BASE_URLS"], body["OPENAI_API_BASE_URLS"])
 
+    def test_ollama_connection_goes_to_the_ollama_api_without_a_key(self) -> None:
+        class Api:
+            def __init__(self) -> None:
+                self.posts = []
+
+            def get(self, path: str) -> dict | None:
+                assert path == "/ollama/config"
+                return {"OLLAMA_BASE_URLS": ["http://ollama:11434"],
+                        "OLLAMA_API_CONFIGS": {"0": {"enable": True}}}  # fmt: skip
+
+            def try_call(self, method: str, path: str, body: dict) -> None:
+                self.posts.append((path, body))
+
+        conn = {"type": "ollama", "url": "http://gpu:11434/", "config": {"enable": True}}
+        api = Api()
+        configure.sync_connections(cast(OpenWebUI, api), [conn])
+        ((path, body),) = api.posts
+        self.assertEqual(path, "/ollama/config/update")
+        self.assertEqual(body["OLLAMA_BASE_URLS"], ["http://ollama:11434", "http://gpu:11434"])
+        self.assertEqual(body["OLLAMA_API_CONFIGS"]["1"], {"enable": True})
+
+    def test_unknown_type_stops_the_run(self) -> None:
+        with self.assertRaises(SystemExit):
+            configure.sync_connections(mock.Mock(), [{"type": "llama", "url": "http://x"}])
+
     def test_missing_key_stops_the_run(self) -> None:
         conn = {"url": "https://gw/v1", "api_key_env": "ABSENT_KEY"}
         with self.assertRaises(SystemExit):

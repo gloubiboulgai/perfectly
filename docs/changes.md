@@ -22,6 +22,9 @@
   `time`, `knowledge`, `user_input` et `skills` restent actifs, sur tous les modeles, `osiria`
   compris ; les 17 autres categories sont ecrites a `false` (`tasks` et `subagents` a
   reconsiderer).
+- `[[connections]]` accepte `type = "ollama"` : la connexion va dans l'API Ollama d'Open WebUI
+  (`/ollama/config/update`, cle dans sa config) au lieu de l'API OpenAI. `api_key_env` devient
+  facultatif (Ollama local sans cle). Un autre `type` arrete `make configure`.
 - `vivia.users.toml.example` : groupe `osiria` (espace de travail modeles, knowledge, prompts,
   skills, partage entre membres) ; `testers` montre un droit ajoute (`file_upload`), les `false`
   qui ne retiraient rien sont enleves. Avec plusieurs groupes, le plus permissif l'emporte,

@@ -41,10 +41,13 @@ touche pas aux embeddings RAG, qui l'appellent directement.
 
 ### Connexions et modeles derives
 
-`[[connections]]` ajoute une connexion OpenAI-compatible (reperee par son URL, les autres
-connexions restent intactes). Sa cle n'est jamais dans le `.toml` : `api_key_env` nomme la
-variable de `.env` qui la contient, declaree comme champ de `vivia.settings.Settings`. Avec `prefix_id = "gw"`,
-ses modeles apparaissent en `gw.<id distant>`.
+`[[connections]]` ajoute une connexion (reperee par son URL, les autres connexions restent
+intactes) : OpenAI-compatible par defaut, Ollama avec `type = "ollama"` (API Ollama d'Open WebUI,
+URL sans `/v1`). Sa cle n'est jamais dans le `.toml` : `api_key_env` nomme la variable de `.env`
+qui la contient, declaree comme champ de `vivia.settings.Settings` ; sans `api_key_env`, pas de
+cle. Avec `prefix_id = "gw"`, ses modeles apparaissent en `gw.<id distant>`. L'URL est appelee
+depuis le conteneur `open-webui`, ou `localhost` designe le conteneur. Ses modeles doivent etre
+declares dans `[[models]]`, sinon `only_declared_models` les desactive.
 
 Un `[[models]]` avec `base_model_id` cree un modele derive : son propre id et nom, ses tools
 (`toolIds`, dont le serveur MCP `server:mcp:vivia`) et ses skills.

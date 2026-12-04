@@ -336,6 +336,20 @@ class ToolServerTests(unittest.TestCase):
         for server in cfg["api"]["configs/tool_servers"]["TOOL_SERVER_CONNECTIONS"]:
             self.assertEqual(server["config"]["access_grants"], PUBLIC_READ, server["url"])
 
+    def test_a_stored_server_without_grants_is_reported(self) -> None:
+        api = mock.Mock()
+        api.call.return_value = {"TOOL_SERVER_CONNECTIONS": []}
+        api.try_call.return_value = {"TOOL_SERVER_CONNECTIONS": [
+            {"url": "http://a/mcp", "info": {"id": "a"}, "config": {"enable": True}},
+            {"url": "http://b/mcp", "info": {"id": "b"},
+             "config": {"enable": True, "access_grants": PUBLIC_READ}},
+        ]}  # fmt: skip
+        with mock.patch("builtins.print") as out:
+            configure.sync_api(api, {"configs/tool_servers": {}})
+        warnings = [c.args[0] for c in out.call_args_list if "!" in c.args[0]]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("serveur d'outils a reserve a l'admin", warnings[0])
+
 
 class SystemPromptTests(unittest.TestCase):
     def test_le_markdown_declare_devient_params_system(self) -> None:

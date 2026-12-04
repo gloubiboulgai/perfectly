@@ -20,6 +20,8 @@
   `Model not found` aux comptes non admin, sans aucun message.
 - Apres `access/update`, les droits renvoyes par Open WebUI sont compares aux droits demandes ;
   un ecart est signale (`! droits de X non appliques`). Chaque ligne `model` dit qui y accede.
+- Un serveur d'outils enregistre sans `config.access_grants` est signale : Open WebUI le
+  reserve a l'admin, et les autres comptes recoivent les modeles sans leurs outils.
 
 ## 04/12/2026 — acces par groupe, groupe osiria, serveur MCP ouvert aux comptes
 

@@ -17,6 +17,15 @@ def upsert_model(api: OpenWebUI, model: dict, default: dict | None = None) -> No
     api.try_call("POST", path, deep_merge(current or default or {}, model))
 
 
+def readers(model: dict) -> set[str]:
+    """Qui lit `model` d'apres le TOML : "*" (tous) ou ses noms de groupes ; vide, l'admin seul."""
+    return {"*"} if model.get("public") else {*model.get("groups", []), *model.get("editors", [])}
+
+
+def grant_set(grants: list[dict]) -> set[tuple[str, str, str]]:
+    return {(g["principal_type"], g["principal_id"], g["permission"]) for g in grants}
+
+
 def system_prompt(model: dict) -> dict:
     """Le prompt systeme vit dans un Markdown a part, pas dans le TOML : il se relit et se diffe.
 
@@ -46,17 +55,30 @@ def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False)
     bases = {m["base_model_id"] for m in models if m.get("base_model_id")}
     if undeclared := sorted(bases - declared):
         raise SystemExit(f"modele(s) de base {undeclared} a declarer dans [[models]] (hidden)")
+    by_id = {m["id"]: m for m in models}
+    for model in models:  # `public` dans `meta`, ou base moins ouverte que son derive
+        base = by_id.get(model.get("base_model_id", ""), {})
+        if base and "*" not in readers(base) and (missing := readers(model) - readers(base)):
+            who = ", ".join("tous les comptes" if r == "*" else r for r in sorted(missing))
+            raise SystemExit(
+                f"{model['id']} : sa base {base['id']} n'est pas lisible par {who} "
+                "(public, groups ou editors a la racine de son [[models]], pas dans meta)"
+            )
     for model in models:
         entry = {k: v for k, v in model.items() if k not in LOCAL_KEYS}
         upsert_model(api, deep_merge(entry, system_prompt(model)), {"meta": {}, "params": {}})
-        # /update ignore les droits d'un modele existant : ils ont leur endpoint.
-        grants = {"id": model["id"], "access_grants": access_grants(api, model)}
-        api.try_call("POST", "/api/v1/models/model/access/update", grants)
+        # /update ignore les droits d'un modele existant : ils ont leur endpoint, qui renvoie
+        # ceux enregistres. Un ecart est signale : le modele n'est pas lisible comme declare.
+        wanted = access_grants(api, model)
+        body = {"id": model["id"], "access_grants": wanted}
+        stored = api.try_call("POST", "/api/v1/models/model/access/update", body)
+        if stored is not None and grant_set(stored["access_grants"]) != grant_set(wanted):
+            print(f"  ! droits de {model['id']} non appliques : {stored['access_grants']}")
         meta = model.get("meta") or {}
         tools = ", ".join(meta.get("toolIds") or []) or "aucun"
         skills = ", ".join(meta.get("skillIds") or []) or "aucun"
-        prompt = model.get("system_prompt") or "aucun"
-        print(f"  model {model['id']} (tools: {tools} ; skills: {skills} ; prompt: {prompt})")
+        who = ", ".join("tous" if r == "*" else r for r in sorted(readers(model))) or "admin"
+        print(f"  model {model['id']} (acces: {who} ; tools: {tools} ; skills: {skills})")
     # Modeles actifs, ceux des connexions compris (un modele desactive n'y est plus).
     active = api.call("GET", "/api/models")["data"]
     ids = [m["id"] for m in active]

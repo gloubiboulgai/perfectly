@@ -26,11 +26,12 @@ class FakeOpenWebUI:
     def get(self, path: str) -> dict | None:
         return self.entries.get(path.split("id=")[1].replace("%3A", ":"))
 
-    def try_call(self, method: str, path: str, body: dict) -> None:
+    def try_call(self, method: str, path: str, body: dict) -> dict | None:
         if path == "/api/v1/models/model/access/update":
             self.access[body["id"]] = body["access_grants"]
-        else:
-            self.posts.append((path.split("?")[0], body))
+            return {"access_grants": body["access_grants"]}  # droits enregistres
+        self.posts.append((path.split("?")[0], body))
+        return None
 
 
 class OnlyDeclaredModelsTests(unittest.TestCase):
@@ -233,7 +234,7 @@ class GroupsTests(unittest.TestCase):
         self.assertEqual(posts["/api/v1/groups/id/g1/users/remove"], {"user_ids": ["uc"]})
 
 
-BASE = {"id": "gw.m", "name": "gw.m", "meta": {"hidden": True}}  # base declaree des derives
+BASE = {"id": "gw.m", "name": "gw.m", "public": True, "meta": {"hidden": True}}
 
 
 class DerivedModelTests(unittest.TestCase):
@@ -274,6 +275,25 @@ class DerivedModelTests(unittest.TestCase):
         configure.sync_models(cast(OpenWebUI, api), [osiria, BASE])
         body = api.posts[0][1]
         self.assertEqual((body["meta"], body["params"]), (edited["meta"], edited["params"]))
+
+    def test_a_base_less_open_than_its_derived_model_stops_the_run(self) -> None:
+        derived = {"id": "vivia", "base_model_id": "gw.m", "name": "Vivia", "public": True}
+        for base in ({**BASE, "public": False, "meta": {"hidden": True, "public": True}},
+                     {**BASE, "public": False, "groups": ["dwh"]}):  # fmt: skip
+            with self.assertRaises(SystemExit) as stop:
+                configure.sync_models(cast(OpenWebUI, FakeOpenWebUI([], {})), [derived, base])
+            self.assertIn("gw.m n'est pas lisible par tous les comptes", str(stop.exception))
+        # Une base publique, ou ouverte aux memes groupes, convient.
+        grouped = {**derived, "public": False, "groups": ["dwh"]}
+        base = {**BASE, "public": False, "groups": ["dwh", "rh"]}
+        configure.sync_models(cast(OpenWebUI, FakeOpenWebUI([], {})), [grouped, base])
+
+    def test_grants_not_stored_as_asked_are_reported(self) -> None:
+        api = FakeOpenWebUI([], {})
+        api.try_call = lambda method, path, body: {"access_grants": []}  # Open WebUI n'a rien garde
+        with mock.patch("builtins.print") as out:
+            configure.sync_models(cast(OpenWebUI, api), [{"id": "m", "name": "m", "public": True}])
+        self.assertIn("droits de m non appliques", str(out.call_args_list))
 
     def test_an_unknown_group_stops_the_run(self) -> None:
         api = FakeOpenWebUI([], {})

@@ -15,6 +15,11 @@
   declarees disparait ; une base declaree absente des connexions est signalee apres les mises
   a jour (avant, une base desactivee etait signalee a tort).
 - `compose.yaml` : `open-webui` resout `host.docker.internal` (`extra_hosts`), comme `mcp`.
+- Un modele derive dont la base n'est pas lisible par les memes comptes arrete `make configure`
+  (`public` ecrit dans `meta`, base moins ouverte que le derive) : le derive repondait
+  `Model not found` aux comptes non admin, sans aucun message.
+- Apres `access/update`, les droits renvoyes par Open WebUI sont compares aux droits demandes ;
+  un ecart est signale (`! droits de X non appliques`). Chaque ligne `model` dit qui y accede.
 
 ## 04/12/2026 — acces par groupe, groupe osiria, serveur MCP ouvert aux comptes
 

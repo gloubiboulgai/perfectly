@@ -71,9 +71,11 @@ ignore : un partage fait a la main dans l'UI est perdu. Un groupe qui voit un mo
 lire ses skills.
 
 Open WebUI refuse un modele derive a un compte qui ne lit pas aussi son modele de base. Le modele
-de base est donc declare dans `[[models]]` (`make configure` s'arrete sinon), avec au moins les
-comptes de ses derives et `meta.hidden = true` : hors du selecteur, mais pas bloque (qui le lit
-peut l'appeler par son id).
+de base est donc declare dans `[[models]]`, avec au moins les comptes de ses derives et
+`meta.hidden = true` : hors du selecteur, mais pas bloque (qui le lit peut l'appeler par son id).
+`make configure` s'arrete si une base n'est pas declaree ou pas lisible par les comptes de son
+derive. `public`, `groups` et `editors` vont a la racine du `[[models]]`, `hidden` dans `meta`.
+Il compare aussi les droits enregistres par Open WebUI aux droits demandes et signale un ecart.
 
 Seules les clefs declarees d'un `[[models]]` sont reecrites. Le modele `osiria` n'a que son id,
 sa base, son nom et `editors` : son prompt, ses knowledge, tools et skills sont ceux que le

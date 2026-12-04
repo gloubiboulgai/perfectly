@@ -146,7 +146,7 @@ class ConnectionsTests(unittest.TestCase):
             def __init__(self, current: dict | None) -> None:
                 self.current, self.posts = current, []
 
-            def get(self, path: str) -> dict | None:
+            def call(self, method: str, path: str) -> dict | None:
                 return self.current
 
             def try_call(self, method: str, path: str, body: dict) -> None:
@@ -176,7 +176,7 @@ class ConnectionsTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.posts = []
 
-            def get(self, path: str) -> dict | None:
+            def call(self, method: str, path: str) -> dict | None:
                 assert path == "/ollama/config"
                 return {"OLLAMA_BASE_URLS": ["http://ollama:11434"],
                         "OLLAMA_API_CONFIGS": {"0": {"enable": True}}}  # fmt: skip
@@ -199,7 +199,7 @@ class ConnectionsTests(unittest.TestCase):
     def test_missing_key_stops_the_run(self) -> None:
         conn = {"url": "https://gw/v1", "api_key_env": "ABSENT_KEY"}
         with self.assertRaises(SystemExit):
-            configure.sync_connections(mock.Mock(get=lambda path: {}), [conn])
+            configure.sync_connections(mock.Mock(call=lambda method, path: {}), [conn])
 
 
 class GroupsTests(unittest.TestCase):

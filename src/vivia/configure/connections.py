@@ -29,14 +29,16 @@ def sync_connections(api: OpenWebUI, connections: list[dict]) -> None:
     """Ajoute ou met a jour chaque connexion, reperee par son URL ; les autres restent intactes.
 
     La cle n'est jamais dans le .toml : `api_key_env` nomme la variable qui la contient.
-    OpenAI range les cles dans une liste a part, Ollama dans la config de la connexion.
+    OpenAI range les cles dans une liste a part, Ollama dans la config de la connexion. La liste
+    renvoyee remplace celle d'Open WebUI : une lecture ratee arrete tout, sans quoi les connexions
+    non declarees seraient effacees.
     """
     openai = [c for c in connections if c.get("type", "openai") == "openai"]
     ollama = [c for c in connections if c.get("type") == "ollama"]
     if unknown := [c["url"] for c in connections if c not in openai + ollama]:
         raise SystemExit(f'connexion(s) {unknown} : type = "openai" ou "ollama"')
     if openai:
-        current = api.get("/openai/config") or {}
+        current = api.call("GET", "/openai/config")
         urls = list(current.get("OPENAI_API_BASE_URLS") or [])
         keys = list(current.get("OPENAI_API_KEYS") or [])
         configs = dict(current.get("OPENAI_API_CONFIGS") or {})
@@ -48,7 +50,7 @@ def sync_connections(api: OpenWebUI, connections: list[dict]) -> None:
                 "OPENAI_API_KEYS": keys, "OPENAI_API_CONFIGS": configs}  # fmt: skip
         api.try_call("POST", "/openai/config/update", body)
     if ollama:
-        current = api.get("/ollama/config") or {}
+        current = api.call("GET", "/ollama/config")
         urls = list(current.get("OLLAMA_BASE_URLS") or [])
         configs = dict(current.get("OLLAMA_API_CONFIGS") or {})
         for conn in ollama:

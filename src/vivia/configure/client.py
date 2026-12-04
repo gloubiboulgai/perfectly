@@ -67,15 +67,22 @@ class OpenWebUI:
             return None
 
 
-def read_grants(api: OpenWebUI, entry: dict) -> list[dict]:
-    """Qui lit `entry` : tous (`public = true`) et ses `groups` (noms) ; sans rien, l'admin seul."""
+def access_grants(api: OpenWebUI, entry: dict) -> list[dict]:
+    """Droits de `entry` : tous lisent (`public = true`), ses `groups` lisent, ses `editors` lisent
+    et modifient (noms de groupes) ; sans rien, l'admin seul.
+
+    Open WebUI ne deduit pas la lecture de l'ecriture : un editeur recoit les deux.
+    """
     grants = PUBLIC_READ if entry.get("public") else []
-    if not entry.get("groups"):
+    editors = entry.get("editors", [])
+    named = [(n, "read") for n in entry.get("groups", []) + editors]
+    named = list(dict.fromkeys(named + [(n, "write") for n in editors]))
+    if not named:
         return grants
     ids = {g["name"]: g["id"] for g in api.call("GET", "/api/v1/groups/")}
-    if unknown := sorted(set(entry["groups"]) - set(ids)):
+    if unknown := sorted({n for n, _ in named} - set(ids)):
         raise SystemExit(f"groupe(s) {unknown} absent(s) d'Open WebUI ; groupes : {sorted(ids)}")
     return grants + [
-        {"principal_type": "group", "principal_id": ids[name], "permission": "read"}
-        for name in entry["groups"]
+        {"principal_type": "group", "principal_id": ids[name], "permission": permission}
+        for name, permission in named
     ]

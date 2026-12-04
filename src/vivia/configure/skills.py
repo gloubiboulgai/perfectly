@@ -8,7 +8,7 @@ le fichier de reference utile avec `read_skill_file`.
 
 from pathlib import Path
 
-from vivia.configure.client import OpenWebUI, read_grants
+from vivia.configure.client import OpenWebUI, access_grants
 
 
 def read_skill(folder: Path) -> dict:
@@ -43,5 +43,5 @@ def sync_skills(api: OpenWebUI, entries: list[dict]) -> None:
             version = {"expected_version_id": current.get("version_id")}
             api.try_call("POST", f"{path}/update", skill | version)
         # /update ignore les droits : ils ont leur endpoint, appele dans les deux cas.
-        api.try_call("POST", f"{path}/access/update", {"access_grants": read_grants(api, entry)})
+        api.try_call("POST", f"{path}/access/update", {"access_grants": access_grants(api, entry)})
         print(f"  skill {skill['id']} ({len(skill['files'])} fichiers)")

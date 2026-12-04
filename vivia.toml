@@ -30,7 +30,7 @@ url = "http://127.0.0.1:6006"
 
 # Permissions par defaut de tout nouvel utilisateur.
 [api."users/default/permissions"]
-workspace = { models = false, knowledge = false, prompts = false, tools = false }
+workspace = { models = false, knowledge = false, prompts = false, tools = false, skills = false }
 chat = { controls = true, file_upload = false, delete = true, edit = true, temporary = true }
 features = { web_search = false, image_generation = false, code_interpreter = false }
 
@@ -81,8 +81,7 @@ TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE = ""
 # (references/*.md). Open WebUI ne montre au modele que la liste des skills (id + description) ;
 # le modele lit SKILL.md avec l'outil integre `view_skill`, puis le fichier utile avec
 # `read_skill_file` (function_calling "native" requis).
-# Acces, comme pour [[models]] : public = true (tous les comptes), groups = ["dwh", ...] (les
-# groupes de vivia.users.toml) ; ni l'un ni l'autre : l'admin seul.
+# Acces, comme pour [[models]] : public, groups, editors.
 [[skills]]
 path = "src/openwebui/skills/oracle-elt"
 public = true
@@ -96,10 +95,12 @@ public = true
 # pour se relire et se diffe ; il porte la conduite (interroger plutot que supposer, charger un
 # skill avant d'ecrire du SQL), le savoir Oracle restant dans les skills.
 #
-# Qui voit le modele : public = true (tous les comptes), groups = ["dwh", ...] (les groupes de
-# vivia.users.toml, cumulables avec public) ; ni l'un ni l'autre : l'admin seul. Les droits sont
+# Acces (noms des groupes de vivia.users.toml, cumulables) : public = true (tous les comptes
+# lisent), groups = ["dwh"] (ces groupes lisent), editors = ["osiria"] (ces groupes lisent et
+# modifient le modele dans Espace de travail > Modeles) ; rien : l'admin seul. Les droits sont
 # remplaces a chaque `make configure` : un partage fait a la main dans l'UI est perdu.
-# Le modele doit aussi avoir ses skills lisibles par les memes comptes ([[skills]]).
+# Les memes comptes doivent lire ses skills ([[skills]]) et son modele de base (voir plus bas).
+# Seules les clefs declarees sont reecrites ; les autres (prompt, knowledge...) restent en base.
 [[models]]
 id = "qwen3:8b"
 name = "qwen3:8b"
@@ -117,6 +118,17 @@ is_active = true
 meta = { description = "Qwen3.8 27B (OpenRouter) + tools MCP vivia", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt"] }
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/vivia-dwh.md"
+
+# Modele de base des modeles derives ci-dessous. Open WebUI exige que le compte qui utilise un
+# modele derive puisse aussi lire sa base : memes comptes que les derives (vivia-dwh est public,
+# donc public). hidden : hors du selecteur, sans le bloquer (un compte qui le lit peut toujours
+# l'appeler par son id, par l'API). Le reafficher demande hidden = false, pas de retirer la ligne.
+[[models]]
+id = "gw.qwen3.6-35b"  # A RENSEIGNER : le base_model_id de vivia-dwh et osiria
+name = "gw.qwen3.6-35b"
+is_active = true
+public = true
+meta = { hidden = true }
 
 # Modele derive d'un modele de la connexion ci-dessus : son propre id et son nom, le serveur
 # MCP vivia, les skills, et une partie des outils integres d'Open WebUI coupes
@@ -149,6 +161,16 @@ calendar = false
 automations = false
 tasks = false
 notifications = false
+
+# Modele du groupe osiria : ses membres le configurent eux-memes (prompt, knowledge, tools,
+# skills, outils integres) dans Espace de travail > Modeles. Rien d'autre n'est declare ici pour
+# que `make configure` ne reecrive pas leur config : seuls id, base, nom et droits sont imposes.
+[[models]]
+id = "osiria"
+base_model_id = "gw.qwen3.6-35b"  # A RENSEIGNER, comme vivia-dwh
+name = "Osiria"
+is_active = true
+editors = ["osiria"]
 
 [[functions]]
 id = "phoenix_tracing"

@@ -3,10 +3,10 @@
 from pathlib import Path
 from urllib.parse import quote
 
-from vivia.configure.client import OpenWebUI, deep_merge, read_grants
+from vivia.configure.client import OpenWebUI, access_grants, deep_merge
 
 # Clefs de `[[models]]` qui pilotent `sync_models` au lieu d'etre postees telles quelles.
-LOCAL_KEYS = ("public", "groups", "system_prompt")
+LOCAL_KEYS = ("public", "groups", "editors", "system_prompt")
 
 
 def upsert_model(api: OpenWebUI, model: dict, default: dict | None = None) -> None:
@@ -31,9 +31,10 @@ def system_prompt(model: dict) -> dict:
 def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False) -> None:
     """Entrees de modele : porte les toolIds et les params de function calling.
 
-    `base_model_id` cree un modele derive (nom, tools, skills a soi). Les droits de lecture sont
-    remplaces a chaque passage : `public = true` (tous) et `groups` (ces groupes) ; sans eux,
-    seul l'admin voit le modele.
+    `base_model_id` cree un modele derive (nom, tools, skills a soi). Seules les clefs declarees
+    sont reecrites : une entree reduite a son id, sa base et son nom laisse le reste (prompt,
+    knowledge, tools) aux `editors`. Les droits sont remplaces a chaque passage : `public = true`
+    (tous), `groups` (lisent), `editors` (lisent et modifient) ; sans eux, l'admin seul.
 
     `only_declared` desactive tout autre modele (Ollama, connexions, modeles du workspace) :
     une entree `is_active=false` de meme id le retire de la liste, pour tous les comptes. Un
@@ -48,8 +49,10 @@ def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False)
         print(f"  ! base_model_id {base} absent d'Open WebUI ; modeles disponibles : {available}")
     for model in models:
         entry = {k: v for k, v in model.items() if k not in LOCAL_KEYS}
-        entry["access_grants"] = read_grants(api, model)
-        upsert_model(api, deep_merge(entry, system_prompt(model)))
+        upsert_model(api, deep_merge(entry, system_prompt(model)), {"meta": {}, "params": {}})
+        # /update ignore les droits d'un modele existant : ils ont leur endpoint.
+        grants = {"id": model["id"], "access_grants": access_grants(api, model)}
+        api.try_call("POST", "/api/v1/models/model/access/update", grants)
         meta = model.get("meta") or {}
         tools = ", ".join(meta.get("toolIds") or []) or "aucun"
         skills = ", ".join(meta.get("skillIds") or []) or "aucun"

@@ -14,15 +14,39 @@ password = "tester123"
 role = "user"
 groups = ["testers"]
 
-# Un groupe se nomme dans `groups` d'un [[models]] ou d'un [[skills]] de vivia.toml pour lui en
-# donner l'acces.
+[[users]]
+name = "Osiria"
+email = "osiria@vivia.local"
+password = "osiria123"
+role = "user"
+groups = ["osiria"]
+
+# Un groupe se nomme dans `groups` (lecture) ou `editors` (lecture et modification) d'un
+# [[models]] ou d'un [[skills]] de vivia.toml pour lui en donner l'acces. Un groupe nomme dans
+# vivia.toml doit etre declare ici, sinon `make configure` s'arrete.
+#
+# permissions : droits AJOUTES aux droits par defaut ([api."users/default/permissions"] de
+# vivia.toml). Un compte a un droit si le defaut ou l'un de ses groupes le donne : avec plusieurs
+# groupes, le plus permissif l'emporte, et un `false` ici ne retire rien. Pour reserver un droit
+# a un groupe, le mettre a false par defaut et a true dans ce groupe.
+
+# Seuls les testers joignent des fichiers.
 [[groups]]
 name = "testers"
 description = "Comptes de test"
 
-# Droits AJOUTES aux droits par defaut ([api."users/default/permissions"] de vivia.toml). Un
-# compte a un droit si le defaut ou l'un de ses groupes le donne : avec plusieurs groupes, le plus
-# permissif l'emporte, et un `false` ici ne retire rien. Pour reserver un droit a un groupe, le
-# mettre a false par defaut et a true dans ce groupe. Ici : seuls les testers joignent des fichiers.
 [groups.permissions]
 chat = { file_upload = true }
+
+# Le groupe osiria configure son modele `osiria` (editors dans vivia.toml) et a son espace de
+# travail : modeles, knowledge, prompts, skills, qu'il peut partager entre ses membres (sharing,
+# jamais en public). Pas `tools` : un tool Open WebUI est du Python execute sur le serveur.
+# Un autre modele cree dans l'espace de travail est desactive au `make configure` suivant
+# (only_declared_models) : le declarer dans vivia.toml pour le garder.
+[[groups]]
+name = "osiria"
+description = "Equipe Osiria : son modele et son espace de travail"
+
+[groups.permissions]
+workspace = { models = true, knowledge = true, prompts = true, skills = true }
+sharing = { knowledge = true, prompts = true, skills = true }

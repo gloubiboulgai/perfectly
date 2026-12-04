@@ -54,11 +54,22 @@ reste active, garder `skills` pour `view_skill`). Le modele de base, non declare
 
 ### Acces par groupe
 
-Un `[[models]]` ou un `[[skills]]` est lisible par tous les comptes avec `public = true`, par
-des groupes avec `groups = ["dwh", ...]` (noms des `[[groups]]` de `vivia.users.toml`, cumulables
-avec `public`), par l'admin seul sans l'un ni l'autre. `make configure` traduit les noms en
-identifiants (un groupe inconnu l'arrete) et remplace les droits a chaque passage : un partage
-fait a la main dans l'UI est perdu. Un groupe qui voit un modele doit aussi lire ses skills.
+Les droits d'un `[[models]]` ou d'un `[[skills]]` se donnent par noms de `[[groups]]` de
+`vivia.users.toml`, cumulables : `public = true` (tous les comptes lisent), `groups = ["dwh"]`
+(ces groupes lisent), `editors = ["osiria"]` (ces groupes lisent et modifient, dans Espace de
+travail) ; sans rien, l'admin seul. `make configure` traduit les noms en identifiants (un groupe
+inconnu l'arrete) et remplace les droits a chaque passage par `access/update`, que `/update`
+ignore : un partage fait a la main dans l'UI est perdu. Un groupe qui voit un modele doit aussi
+lire ses skills.
+
+Open WebUI refuse un modele derive a un compte qui ne lit pas aussi son modele de base. Le modele
+de base est donc declare dans `[[models]]`, avec au moins les comptes de ses derives et
+`meta.hidden = true` : hors du selecteur, mais pas bloque (qui le lit peut l'appeler par son id).
+
+Seules les clefs declarees d'un `[[models]]` sont reecrites. Le modele `osiria` n'a que son id,
+sa base, son nom et `editors` : son prompt, ses knowledge, tools et skills sont ceux que le
+groupe `osiria` regle dans l'UI, et `make configure` les laisse. Un modele cree dans l'espace de
+travail sans etre declare est desactive au passage suivant (`only_declared_models`).
 
 Le serveur MCP `vivia` est lisible par tous (`access_grants` de sa connexion, dans
 `[api."configs/tool_servers"]`) : sans eux, Open WebUI 0.13.5 le reserve a l'admin, et les autres

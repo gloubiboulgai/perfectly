@@ -15,6 +15,7 @@ from vivia.configure.client import PUBLIC_READ
 class FakeOpenWebUI:
     def __init__(self, available: list[dict], entries: dict[str, dict]) -> None:
         self.available, self.entries, self.posts = available, entries, []
+        self.access: dict[str, list[dict]] = {}
         self.groups = [{"name": "dwh", "id": "g1"}, {"name": "rh", "id": "g2"}]
 
     def call(self, method: str, path: str) -> list[dict]:
@@ -27,7 +28,10 @@ class FakeOpenWebUI:
         return self.entries.get(path.split("id=")[1].replace("%3A", ":"))
 
     def try_call(self, method: str, path: str, body: dict) -> None:
-        self.posts.append((path.split("?")[0], body))
+        if path == "/api/v1/models/model/access/update":
+            self.access[body["id"]] = body["access_grants"]
+        else:
+            self.posts.append((path.split("?")[0], body))
 
 
 class OnlyDeclaredModelsTests(unittest.TestCase):
@@ -93,8 +97,9 @@ class SkillsTests(unittest.TestCase):
         paths = [f["path"] for f in skill["files"]]
         self.assertIn("SKILL.md", paths)
         self.assertIn("references/plsql.md", paths)
-        for model in cfg["models"]:
-            self.assertEqual(model["meta"]["skillIds"], ["oracle-elt"], model["id"])
+        for model in cfg["models"]:  # le prompt vivia dit de charger le skill
+            if model.get("system_prompt"):
+                self.assertEqual(model["meta"]["skillIds"], ["oracle-elt"], model["id"])
         # Chaque fichier cite par un autre existe.
         for file in skill["files"]:
             for cited in re.findall(r"`(references/[\w.-]+)`", file["content"]):
@@ -205,18 +210,35 @@ class DerivedModelTests(unittest.TestCase):
         path, body = api.posts[0]
         self.assertEqual(path, "/api/v1/models/create")
         self.assertEqual(body["base_model_id"], "gw.m")
-        self.assertEqual(body["access_grants"], PUBLIC_READ)
         self.assertNotIn("public", body)
+        self.assertEqual(api.access, {"vivia-dwh": PUBLIC_READ})
 
-    def test_groups_are_resolved_to_their_ids_and_replace_the_current_grants(self) -> None:
-        api = FakeOpenWebUI([], {"m": {"id": "m", "access_grants": PUBLIC_READ}})
-        models = [{"id": "m", "name": "m", "groups": ["dwh"]}, {"id": "n", "name": "n"}]
+    def test_groups_read_editors_read_and_write_nothing_is_admin_only(self) -> None:
+        # Droits poses par access/update a chaque passage : /update les ignore.
+        api = FakeOpenWebUI([], {"m": {"id": "m"}})
+        models = [{"id": "m", "name": "m", "groups": ["dwh"], "editors": ["rh", "dwh"]},
+                  {"id": "n", "name": "n"}]  # fmt: skip
         configure.sync_models(cast(OpenWebUI, api), models)
-        (_, m), (_, n) = api.posts
-        group = {"principal_type": "group", "principal_id": "g1", "permission": "read"}
-        self.assertEqual(m["access_grants"], [group])  # le partage public d'avant est retire
-        self.assertNotIn("groups", m)
-        self.assertEqual(n["access_grants"], [])  # ni public ni groups : l'admin seul
+
+        def grant(group: str, permission: str) -> dict:
+            return {"principal_type": "group", "principal_id": group, "permission": permission}
+
+        expected = [grant("g1", "read"), grant("g2", "read"), grant("g2", "write"),
+                    grant("g1", "write")]  # fmt: skip
+        self.assertEqual(api.access, {"m": expected, "n": []})
+        self.assertNotIn("editors", api.posts[0][1])
+
+    def test_a_minimal_entry_leaves_the_rest_to_its_editors(self) -> None:
+        osiria = {"id": "o", "base_model_id": "gw.m", "name": "O", "editors": ["rh"]}
+        api = FakeOpenWebUI([], {})
+        configure.sync_models(cast(OpenWebUI, api), [osiria])
+        self.assertEqual(api.posts[0][1]["meta"], {})  # creation : champs exiges par l'API
+        # Existant : prompt et knowledge poses dans l'UI restent.
+        edited = {"id": "o", "meta": {"knowledge": ["k"]}, "params": {"system": "p"}}
+        api = FakeOpenWebUI([], {"o": edited})
+        configure.sync_models(cast(OpenWebUI, api), [osiria])
+        body = api.posts[0][1]
+        self.assertEqual((body["meta"], body["params"]), (edited["meta"], edited["params"]))
 
     def test_an_unknown_group_stops_the_run(self) -> None:
         api = FakeOpenWebUI([], {})
@@ -224,6 +246,23 @@ class DerivedModelTests(unittest.TestCase):
             configure.sync_models(cast(OpenWebUI, api), [{"id": "m", "groups": ["dhw"]}])
         self.assertIn("dhw", str(stop.exception))
         self.assertIn("dwh", str(stop.exception))
+
+
+class DeclaredModelsTests(unittest.TestCase):
+    def test_each_base_is_readable_by_the_accounts_of_its_derived_models(self) -> None:
+        # Open WebUI refuse un modele derive a un compte qui ne lit pas sa base.
+        def readers(model: dict) -> set[str]:
+            return {"*"} if model.get("public") else {*model.get("groups", []),
+                                                      *model.get("editors", [])}  # fmt: skip
+
+        cfg = tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))
+        declared = {m["id"]: m for m in cfg["models"]}
+        for model in cfg["models"]:
+            if base := model.get("base_model_id"):
+                self.assertIn(base, declared, model["id"])
+                self.assertTrue(declared[base]["meta"]["hidden"], base)
+                base_readers = readers(declared[base])
+                self.assertTrue("*" in base_readers or readers(model) <= base_readers, model["id"])
 
 
 class ToolServerTests(unittest.TestCase):

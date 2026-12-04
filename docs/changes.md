@@ -1,19 +1,27 @@
 # Journal des changements
 
-## 04/12/2026 — acces par groupe, serveur MCP ouvert aux comptes
+## 04/12/2026 — acces par groupe, groupe osiria, serveur MCP ouvert aux comptes
 
 - Le serveur MCP `vivia` recoit `access_grants` (lecture pour tous) dans
   `[api."configs/tool_servers"]`. Sans eux, Open WebUI 0.13.5 le reservait a l'admin : un compte
   `user` avait les modeles sans aucun outil vivia, sans erreur (seul un `Access denied to MCP
   server` dans les logs d'Open WebUI).
-- `[[models]]` et `[[skills]]` acceptent `groups = ["dwh", ...]` en plus de `public = true` : les
-  noms des groupes de `vivia.users.toml` deviennent des droits de lecture par groupe. Un groupe
-  inconnu arrete `make configure`.
-- Les droits d'un modele sont remplaces a chaque passage, comme ceux d'un skill : un modele sans
-  `public` ni `groups` redevient visible de l'admin seul, meme s'il avait ete partage dans l'UI.
-- `vivia.users.toml.example` : `[groups.permissions]` montre un droit ajoute (`file_upload`),
-  les `false` qui ne retiraient rien sont enleves. Avec plusieurs groupes, le plus permissif
-  l'emporte, defaut compris.
+- `[[models]]` et `[[skills]]` acceptent, en plus de `public = true`, `groups = [...]` (ces
+  groupes lisent) et `editors = [...]` (ces groupes lisent et modifient). Un groupe inconnu
+  arrete `make configure`.
+- Les droits d'un modele passent par `/models/model/access/update` a chaque passage : `/update`
+  les ignore pour un modele existant, `public = true` ne s'appliquait qu'a la creation. Un modele
+  sans `public`, `groups` ni `editors` redevient visible de l'admin seul.
+- Le modele de base `gw.qwen3.6-35b` est declare, public et `meta.hidden = true` : Open WebUI
+  refuse un modele derive a qui ne lit pas sa base, `vivia-dwh` etait donc refuse aux comptes
+  `user`.
+- Modele `osiria` (derive de la meme base) : seuls id, base, nom et `editors = ["osiria"]` sont
+  declares, le groupe `osiria` regle le reste dans l'UI. Une entree creee sans `meta`/`params`
+  les recoit vides.
+- `vivia.users.toml.example` : groupe `osiria` (espace de travail modeles, knowledge, prompts,
+  skills, partage entre membres) ; `testers` montre un droit ajoute (`file_upload`), les `false`
+  qui ne retiraient rien sont enleves. Avec plusieurs groupes, le plus permissif l'emporte,
+  defaut compris. `workspace.skills = false` est explicite dans les droits par defaut.
 
 ## 03/12/2026 — Open WebUI 0.13.5 seulement
 

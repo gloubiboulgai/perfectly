@@ -36,7 +36,9 @@ def main() -> None:
     sync_connections(api, cfg.get("connections", []))
     sync_skills(api, cfg.get("skills", []))
     sync_functions(api, cfg.get("functions", []))
-    sync_models(api, cfg.get("models", []), cfg["openwebui"].get("only_declared_models", False))
+    # [model_defaults] sous chaque [[models]], qui l'emporte sur une meme clef.
+    models = [deep_merge(cfg.get("model_defaults", {}), m) for m in cfg.get("models", [])]
+    sync_models(api, models, cfg["openwebui"].get("only_declared_models", False))
     print("done")
 
 

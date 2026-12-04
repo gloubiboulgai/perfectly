@@ -47,10 +47,13 @@ variable de `.env` qui la contient, declaree comme champ de `vivia.settings.Sett
 ses modeles apparaissent en `gw.<id distant>`.
 
 Un `[[models]]` avec `base_model_id` cree un modele derive : son propre id et nom, ses tools
-(`toolIds`, dont le serveur MCP `server:mcp:vivia`), ses skills, et des outils integres
-d'Open WebUI coupes via `meta.builtinTools` (`web_search = false`, ...; une categorie absente
-reste active, garder `skills` pour `view_skill`). Le modele de base, non declare, est masque par
-`only_declared_models` sans gener le modele derive, qui route directement vers la connexion.
+(`toolIds`, dont le serveur MCP `server:mcp:vivia`) et ses skills.
+
+`[model_defaults]` est fusionne sous chaque `[[models]]` (le modele l'emporte sur une meme
+clef). Il porte `meta.builtinTools`, les outils integres d'Open WebUI : seuls `time`,
+`knowledge`, `user_input` (`ask_user`) et `skills` (`view_skill`, `read_skill_file`) sont
+actifs ; `tasks` et `subagents` sont les prochains candidats. Chaque categorie est ecrite : une
+categorie absente reste active, et retirer une ligne ne change pas la valeur deja en base.
 
 ### Acces par groupe
 

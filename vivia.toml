@@ -86,6 +86,33 @@ TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE = ""
 path = "src/openwebui/skills/oracle-elt"
 public = true
 
+# Outils integres d'Open WebUI, communs a tous les [[models]] (fusionne sous chacun, le modele
+# l'emporte sur une meme clef). Chaque categorie est ecrite : une categorie absente reste active,
+# et retirer une ligne ne change pas la valeur deja en base. `skills` donne view_skill et
+# read_skill_file, sans lesquels le modele ne lit pas oracle-elt.
+[model_defaults.meta.builtinTools]
+time = true              # date et calcul de dates
+knowledge = true         # bases de connaissances
+user_input = true        # ask_user : poser une question a l'utilisateur
+skills = true
+tasks = false            # gestion de taches : peut-etre plus tard
+subagents = false        # sous-agents : peut-etre plus tard
+visualizations = false
+files = false
+chats = false
+users = false
+memory = false
+web_search = false
+image_generation = false
+video_generation = false
+code_interpreter = false
+notes = false
+channels = false
+tools = false
+automations = false
+calendar = false
+notifications = false
+
 # Entrees de modele : attache les tools au modele pour qu'ils soient toujours
 # disponibles, sans que l'utilisateur ait a les cocher dans le chat.
 # L'id d'un tool server est "server:<type>:<info.id>", d'ou "server:mcp:vivia".
@@ -131,9 +158,7 @@ public = true
 meta = { hidden = true }
 
 # Modele derive d'un modele de la connexion ci-dessus : son propre id et son nom, le serveur
-# MCP vivia, les skills, et une partie des outils integres d'Open WebUI coupes
-# (meta.builtinTools : une categorie absente reste active ; `skills` doit le rester pour
-# que le modele puisse lire le skill avec view_skill et read_skill_file).
+# MCP vivia et les skills ; outils integres de [model_defaults].
 # public = true : visible de tous les comptes ; pour quelques groupes : groups = ["dwh"].
 [[models]]
 id = "vivia-dwh"
@@ -149,22 +174,10 @@ description = "Assistant DWH Oracle : tools MCP vivia + skill oracle-elt"
 toolIds = ["server:mcp:vivia"]
 skillIds = ["oracle-elt"]
 
-[models.meta.builtinTools]
-web_search = false
-image_generation = false
-code_interpreter = false
-memory = false
-notes = false
-chats = false
-channels = false
-calendar = false
-automations = false
-tasks = false
-notifications = false
-
 # Modele du groupe osiria : ses membres le configurent eux-memes (prompt, knowledge, tools,
-# skills, outils integres) dans Espace de travail > Modeles. Rien d'autre n'est declare ici pour
-# que `make configure` ne reecrive pas leur config : seuls id, base, nom et droits sont imposes.
+# skills) dans Espace de travail > Modeles. Rien d'autre n'est declare ici pour que
+# `make configure` ne reecrive pas leur config : seuls id, base, nom, droits et les outils
+# integres de [model_defaults] sont imposes.
 [[models]]
 id = "osiria"
 base_model_id = "gw.qwen3.6-35b"  # A RENSEIGNER, comme vivia-dwh

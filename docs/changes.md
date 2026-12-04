@@ -18,6 +18,10 @@
 - Modele `osiria` (derive de la meme base) : seuls id, base, nom et `editors = ["osiria"]` sont
   declares, le groupe `osiria` regle le reste dans l'UI. Une entree creee sans `meta`/`params`
   les recoit vides.
+- `[model_defaults]` (fusionne sous chaque `[[models]]`) porte les outils integres : seuls
+  `time`, `knowledge`, `user_input` et `skills` restent actifs, sur tous les modeles, `osiria`
+  compris ; les 17 autres categories sont ecrites a `false` (`tasks` et `subagents` a
+  reconsiderer).
 - `vivia.users.toml.example` : groupe `osiria` (espace de travail modeles, knowledge, prompts,
   skills, partage entre membres) ; `testers` montre un droit ajoute (`file_upload`), les `false`
   qui ne retiraient rien sont enleves. Avec plusieurs groupes, le plus permissif l'emporte,

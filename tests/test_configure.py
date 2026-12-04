@@ -264,6 +264,14 @@ class DeclaredModelsTests(unittest.TestCase):
                 base_readers = readers(declared[base])
                 self.assertTrue("*" in base_readers or readers(model) <= base_readers, model["id"])
 
+    def test_every_model_keeps_only_time_knowledge_ask_user_and_skills(self) -> None:
+        cfg = tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))
+        for model in cfg["models"]:
+            tools = configure.deep_merge(cfg["model_defaults"], model)["meta"]["builtinTools"]
+            enabled = {name for name, on in tools.items() if on}
+            self.assertEqual(enabled, {"time", "knowledge", "user_input", "skills"}, model["id"])
+            self.assertEqual(len(tools), 21, model["id"])  # toutes les categories d'Open WebUI
+
 
 class ToolServerTests(unittest.TestCase):
     def test_the_mcp_server_is_readable_by_every_account(self) -> None:

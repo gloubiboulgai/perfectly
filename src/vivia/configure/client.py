@@ -63,8 +63,20 @@ class OpenWebUI:
         try:
             return self.call(method, path, body)
         except httpx.HTTPStatusError as err:
-            print(f"  ! {method} {path} -> {err.response.status_code} {err.response.text[:160]}")
+            print(f"  ! {method} {path} -> {err.response.status_code} {error_detail(err.response)}")
             return None
+
+
+def error_detail(res: httpx.Response) -> str:
+    """Le message d'erreur, sans le corps envoye : un 422 de FastAPI le recopie (`input`), cles
+    de connexion comprises."""
+    try:
+        detail = res.json()["detail"]
+    except (ValueError, KeyError, TypeError):
+        return res.text[:160]
+    if isinstance(detail, list):  # 422 : un message par champ refuse
+        detail = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in detail)
+    return str(detail)[:160]
 
 
 def access_grants(api: OpenWebUI, entry: dict) -> list[dict]:

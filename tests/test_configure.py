@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import cast
 from unittest import mock
 
+import httpx
+
 from vivia import configure
 from vivia.configure import OpenWebUI, connections, skills
 from vivia.configure.client import PUBLIC_READ
@@ -330,3 +332,16 @@ class SystemPromptTests(unittest.TestCase):
         self.assertTrue(paths)
         for path in paths:
             self.assertTrue(Path(path).is_file(), path)
+
+
+class ErrorOutputTests(unittest.TestCase):
+    def test_a_422_never_prints_the_body_that_was_sent(self) -> None:
+        from vivia.configure.client import error_detail
+
+        sent = {"OPENAI_API_KEYS": ["sk-secret"]}
+        error = {"loc": ["body", "OPENAI_API_CONFIGS"], "msg": "Field required", "input": sent}
+        body = {"detail": [error]}
+        res = httpx.Response(422, json=body)
+        self.assertEqual(error_detail(res), "body.OPENAI_API_CONFIGS: Field required")
+        self.assertEqual(error_detail(httpx.Response(403, json={"detail": "Interdit"})), "Interdit")
+        self.assertEqual(error_detail(httpx.Response(502, text="Bad Gateway")), "Bad Gateway")

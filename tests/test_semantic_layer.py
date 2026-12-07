@@ -54,12 +54,19 @@ class SemanticLayerOracleTests(unittest.TestCase):
     def test_get_dependencies_lists_every_current_source_with_its_zone(self) -> None:
         # F_OPERATION a deux sources en cours et une source perimee (voir docker/oracle-test).
         result = get_dependencies("F_OPERATION")
-        self.assertIn("- `P_FLUX` (SDE)", result)
-        self.assertIn("- `P_TIERS` (SDE)", result)
+        self.assertIn("Niveau 1 (2) : `P_FLUX` (SDE), `P_TIERS` (SDE)", result)
+        self.assertIn("Origines (2) : `MOUVEMENT` (SDA), `TIERS` (SDA)", result)
         self.assertNotIn("P_ANCIEN", result)
 
     def test_get_dependencies_of_a_staging_flux_reads_its_sources_only(self) -> None:
-        self.assertIn("- `P_FLUX` (SDE)", get_dependencies("STG_FLUX"))
+        result = get_dependencies("STG_FLUX")
+        self.assertIn("Niveau 1 (1) : `P_FLUX` (SDE)", result)
+        self.assertNotIn("TIERS", result)
+
+    def test_get_dependencies_down_reaches_the_last_tables(self) -> None:
+        result = get_dependencies("P_FLUX", direction="down")
+        self.assertIn("`STG_FLUX` (?)", result)  # jamais source : zone inconnue
+        self.assertIn("`W_CLIENT_360`", result)
 
     def test_get_dependencies_on_a_root_table_is_empty(self) -> None:
         result = get_dependencies("TIERS")

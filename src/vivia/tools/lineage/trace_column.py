@@ -2,6 +2,7 @@ from typing import Annotated
 
 from pydantic import Field
 
+from vivia.display import Display
 from vivia.lineage import graph
 from vivia.tools import tool
 
@@ -17,7 +18,7 @@ def trace_column(
             "(e.g. 'SDETRG.F_AF_PMNT_DTL.MT_PMNT')."
         ),
     ],
-) -> str:
+) -> Display:
     """Trace where a column comes from, across every ETL operation and view, up to its origins.
 
     The columns that filter its rows are listed apart. Each hop names its operation:

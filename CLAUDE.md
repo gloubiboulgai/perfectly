@@ -42,7 +42,12 @@ Regles, verifiees par `tests/test_tools_architecture.py` :
   valide de l'outil avec ses vrais arguments.
 - Chaque argument : `Annotated[type, Field(description=...)]`, description de 20 a 200
   caracteres ; pour un texte libre, une valeur d'exemple `(e.g. ...)`.
-- Retour `str`. Pour une erreur, lever `LookupError` ou `ValueError` avec un message qui dit
-  quoi faire ; `@tool` le renvoie en texte, jamais en exception.
+- Retour `str`. Un resultat que l'utilisateur doit voir en entier renvoie un `Display`
+  (`vivia.display`, sous-classe de `str`), construit par `display.table(texte, colonnes,
+  lignes)` ou `display.lineage(texte, tables, liens, amont)` : le modele recoit le texte,
+  l'utilisateur voit le tableau ou le graphe complet dans l'app MCP `ui://vivia/display`
+  (`display.html`), sans qu'il passe par le contexte. Pour une erreur, lever `LookupError` ou
+  `ValueError` avec un message qui dit quoi faire ; `@tool` le renvoie en texte, jamais en
+  exception.
 - Lecture seule : SQL libre valide par `ensure_single_select`, fragment `WHERE` par
   `ensure_safe_fragment`.

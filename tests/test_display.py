@@ -1,0 +1,67 @@
+"""App `ui://vivia/display` : le modele recoit le texte, l'app le `meta` dans `_meta`."""
+
+import unittest
+from unittest import mock
+
+from fastmcp import Client
+
+from vivia import display
+from vivia.mcp import mcp
+from vivia.oracle import client
+
+
+class DisplayTests(unittest.TestCase):
+    def test_a_table_tells_the_model_the_user_sees_the_rows(self) -> None:
+        shown = display.table("texte", ["A"], [(1,), (None,)])
+        self.assertTrue(shown.startswith("texte") and "toutes les lignes" in shown)
+        meta = {"view": "table", "columns": ["A"], "rows": [[1], [None]], "cut": False}
+        self.assertEqual(shown.meta, meta)
+
+    def test_rows_beyond_the_budget_are_cut(self) -> None:
+        with mock.patch.object(display, "CHARS", 30):
+            shown = display.table("t", ["A"], [("x" * 10,)] * 5)
+        assert shown.meta
+        self.assertEqual(len(shown.meta["rows"]), 2)
+        self.assertIn("les 2 premieres lignes", shown)
+
+    def test_no_rows_no_note_and_nothing_for_the_app(self) -> None:
+        shown = display.table("vide", ["A"], [])
+        self.assertEqual((shown, shown.meta), ("vide", None))
+
+    def test_a_cut_lineage_keeps_the_closest_tables_and_their_links(self) -> None:
+        nodes = [{"id": n, "zone": None, "level": i} for i, n in enumerate("ABC")]
+        with mock.patch.object(display, "NODES", 2):
+            shown = display.lineage("t", nodes, [("B", "A"), ("C", "B")], upstream=True)
+        assert shown.meta
+        self.assertEqual([n["id"] for n in shown.meta["nodes"]], ["A", "B"])
+        self.assertEqual(shown.meta["edges"], [["B", "A"]])
+        self.assertIn("les 2 tables les plus proches", shown)
+
+
+class McpTests(unittest.IsolatedAsyncioTestCase):
+    async def test_run_select_sends_its_rows_to_the_app_only(self) -> None:
+        rows = [(i, f"v{i}", "x" * 300) for i in range(30)]
+        with mock.patch.object(client, "fetch", return_value=(["ID", "V", "SQL"], rows)):
+            async with Client(mcp) as c:
+                tool = next(t for t in await c.list_tools() if t.name == "run_select")
+                result = await c.call_tool_mcp("run_select", {"sql": "SELECT 1 FROM DUAL"})
+                app = await c.read_resource(display.URI)
+        self.assertEqual((tool.meta or {})["ui"]["resourceUri"], display.URI)
+        text = result.content[0].text  # type: ignore[union-attr]
+        self.assertTrue(text.startswith("30 ligne(s), les 20 premieres :"))
+        self.assertIn("| 19 | v19 | " + "x" * 200 + "… |", text)  # cellule coupee pour le modele
+        self.assertNotIn("v20", text)
+        self.assertIsNone(result.structured_content)  # sinon le modele recevrait les lignes
+        shown = (result.meta or {})["rows"]
+        self.assertEqual((len(shown), shown[29][2]), (30, "x" * 300))  # entieres pour l'app
+        self.assertIn("ui/initialize", app[0].text)  # type: ignore[union-attr]
+
+    async def test_an_error_reaches_the_app_as_text_only(self) -> None:
+        async with Client(mcp) as c:
+            result = await c.call_tool_mcp("run_select", {"sql": "DROP TABLE t"})
+        self.assertTrue(result.content[0].text.startswith("Rejete"))  # type: ignore[union-attr]
+        self.assertNotIn("view", result.meta or {})
+
+
+if __name__ == "__main__":
+    unittest.main()

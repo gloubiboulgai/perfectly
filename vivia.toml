@@ -61,10 +61,12 @@ TOOL_SERVER_CONNECTIONS = [
 #   url = "http://ollama-gpu:11434"
 #   config = { enable = true, prefix_id = "", connection_type = "local", model_ids = [], tags = [] }
 # ---------------------------------------------------------------------------
+# OpenRouter : la connexion creee par le compose (OPENAI_API_BASE_URLS), dont la cle vient de
+# OPENROUTER_API_KEY par le compose : pas d'api_key_env, la cle en place est gardee. Sans
+# prefix_id, les modeles gardent leur id OpenRouter ("qwen/qwen3.8-27b").
 [[connections]]
-url = "https://llm.example.com/v1"  # A RENSEIGNER
-api_key_env = "LLM_GATEWAY_API_KEY"
-config = { enable = true, prefix_id = "gw", connection_type = "external", auth_type = "bearer", model_ids = [], tags = [] }
+url = "https://openrouter.ai/api/v1"
+config = { enable = true, prefix_id = "", connection_type = "external", auth_type = "bearer", model_ids = [], tags = [] }
 
 # Aucune generation auxiliaire : le modele ne recoit que la question posee.
 # Pas de titre de conversation, pas de tags, pas de questions de suivi,
@@ -87,6 +89,26 @@ QUERY_GENERATION_PROMPT_TEMPLATE = ""
 IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE = ""
 TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE = ""
 
+# Sous-agents (outil integre `delegate_task`, actif par [model_defaults.meta.builtinTools]) :
+# le sous-agent lit les gros resultats d'outils dans son propre contexte et ne rend qu'un
+# resume, coupe a SUBAGENTS_MAX_OUTPUT caracteres. Il herite des outils du chat (MCP vivia) et
+# tourne sur le modele courant. Ni recursion, ni chat temporaire. MAX_ITERATIONS : appels
+# d'outils par sous-agent. Pas d'arriere-plan : le resultat arrive dans le tour, plus simple a
+# tracer dans Phoenix. SUBAGENTS_SYSTEM_PROMPT vide = prompt par defaut d'Open WebUI, qui parle
+# de fichiers et de commandes : d'ou le notre.
+[api."configs/subagents"]
+ENABLE_SUBAGENTS = true
+SUBAGENTS_BACKGROUND_ENABLED = false
+SUBAGENTS_MAX_CONCURRENT = 3
+SUBAGENTS_MAX_ITERATIONS = 12
+SUBAGENTS_MAX_OUTPUT = 4000
+SUBAGENTS_SYSTEM_PROMPT = """Tu es un sous-agent de l'assistant DWH Oracle : tu traites une seule tache, confiee par l'agent principal.
+Interroge la base et le lineage avec tes outils plutot que de supposer. Lecture seule : tu ne modifies rien.
+Ne sors pas de ta tache. Termine par un resume court, en francais :
+- les faits trouves, avec les noms exacts (schema.table.colonne, flux, operation) ;
+- ce que tu n'as pas pu verifier.
+Ne recopie pas de longs resultats d'outils : resume-les, l'agent principal ne voit que ton resume."""
+
 # Skills : un dossier = un skill, nomme par le frontmatter de son SKILL.md, avec ses fichiers
 # (references/*.md). Open WebUI ne montre au modele que la liste des skills (id + description) ;
 # le modele lit SKILL.md avec l'outil integre `view_skill`, puis le fichier utile avec
@@ -106,7 +128,7 @@ knowledge = true         # bases de connaissances
 user_input = true        # ask_user : poser une question a l'utilisateur
 skills = true
 tasks = false            # gestion de taches : peut-etre plus tard
-subagents = false        # sous-agents : peut-etre plus tard
+subagents = true         # delegate_task et timer, regles par [api."configs/subagents"]
 visualizations = false
 files = false
 chats = false
@@ -161,8 +183,8 @@ system_prompt = "src/openwebui/prompts/vivia-dwh.md"
 # donc public). hidden : hors du selecteur, sans le bloquer (un compte qui le lit peut toujours
 # l'appeler par son id, par l'API). Le reafficher demande hidden = false, pas de retirer la ligne.
 [[models]]
-id = "gw.qwen3.6-35b"  # A RENSEIGNER : le base_model_id de vivia-dwh et osiria
-name = "gw.qwen3.6-35b"
+id = "qwen/qwen3.6-35b-a3b"  # OpenRouter ; le base_model_id de vivia-dwh et osiria
+name = "qwen/qwen3.6-35b-a3b"
 is_active = true
 public = true
 meta = { hidden = true }
@@ -172,7 +194,7 @@ meta = { hidden = true }
 # public = true : visible de tous les comptes ; pour quelques groupes : groups = ["dwh"].
 [[models]]
 id = "vivia-dwh"
-base_model_id = "gw.qwen3.6-35b"  # A RENSEIGNER : "<prefix_id>.<id du modele distant>"
+base_model_id = "qwen/qwen3.6-35b-a3b"
 name = "Vivia DWH"
 is_active = true
 public = true
@@ -190,7 +212,7 @@ skillIds = ["oracle-elt"]
 # integres de [model_defaults] sont imposes.
 [[models]]
 id = "osiria"
-base_model_id = "gw.qwen3.6-35b"  # A RENSEIGNER, comme vivia-dwh
+base_model_id = "qwen/qwen3.6-35b-a3b"  # comme vivia-dwh
 name = "Osiria"
 is_active = true
 editors = ["osiria"]

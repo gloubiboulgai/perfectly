@@ -18,6 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
+from vivia.display import Display, table
 from vivia.lineage import FILTER, TABLE, VALUE
 from vivia.oracle.format import MAX_CHARS
 
@@ -26,6 +27,7 @@ VIEW = "VUE"  # `chain` d'une arete issue du texte d'une vue (`flow` = SCHEMA.VU
 DATA = frozenset({VALUE, TABLE})  # liens qui portent des valeurs
 FILTERS = frozenset({FILTER})  # liens qui choisissent des lignes
 ANY = DATA | FILTERS
+EDGE_COLUMNS = ["niveau", "nature", "source", "cible", "chaine", "flux", "op"]
 SHOWN = 30  # noms affiches au plus dans une liste
 FILTERS_UP = (
     "Ces colonnes choisissent les lignes des tables du chemin (WHERE, jointure, GROUP BY) ; "
@@ -151,10 +153,11 @@ def walk(
     return levels
 
 
-def report(column: str, upstream: bool) -> str:
+def report(column: str, upstream: bool) -> Display:
     """Texte renvoye par trace_column (`upstream`) et find_impacts : d'abord les valeurs (liens
     par niveau, extremites), puis les lignes (filtres qui touchent ce chemin). La partie lignes,
-    courte, est toujours affichee ; la partie valeurs est coupee si elle depasse."""
+    courte, est toujours affichee ; la partie valeurs est coupee si elle depasse. Tous les
+    liens, sans coupe, vont au tableau montre a l'utilisateur."""
     graph = load()
     node = resolve(column, graph)
     levels = walk([node], graph, upstream)
@@ -165,10 +168,16 @@ def report(column: str, upstream: bool) -> str:
     head = f"{'Sources' if upstream else 'Impacts'} de `{node}` (graphe du {date}) :"
     if not levels and not filters:
         nothing = "aucune source : constante, ou table chargee hors des operations ELT."
-        return f"{head} {nothing if upstream else 'aucune operation ni vue ne la lit.'}"
+        return Display(f"{head} {nothing if upstream else 'aucune operation ni vue ne la lit.'}")
     rows = _rows(filters, graph, upstream)
     values = _values(levels, graph, upstream, MAX_CHARS - len("\n".join(rows)))
-    return "\n".join([head, *values, *rows])
+    edges = [(depth, *_edge(e)) for depth, level in enumerate(levels, 1) for e in level]
+    edges += [(None, *_edge(e)) for e in filters]
+    return table("\n".join([head, *values, *rows]), EDGE_COLUMNS, edges)
+
+
+def _edge(e: Edge) -> tuple:
+    return e.kind, e.source, e.target, e.chain, e.flow, e.operation_nr
 
 
 def _values(levels: list[list[Edge]], graph: Graph, upstream: bool, budget: int) -> list[str]:

@@ -2,6 +2,7 @@ from typing import Annotated
 
 from pydantic import Field
 
+from vivia.display import Display
 from vivia.lineage import graph
 from vivia.tools import tool
 
@@ -17,7 +18,7 @@ def find_impacts(
             "'TABLE.COLUMN' (e.g. 'SDESTG.T_CLIENT.CD_TIERS')."
         ),
     ],
-) -> str:
+) -> Display:
     """List every column fed or filtered by a column, across every ETL operation and view.
 
     Use it before changing or dropping a column. Values touched and rows touched (the column

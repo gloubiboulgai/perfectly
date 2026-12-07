@@ -35,7 +35,7 @@ class ToolLayoutTests(unittest.TestCase):
     def test_every_tool_returns_text(self) -> None:
         for fn in tools.TOOLS:
             with self.subTest(tool=fn.__name__):
-                self.assertIs(inspect.signature(fn).return_annotation, str)
+                self.assertTrue(issubclass(inspect.signature(fn).return_annotation, str))
 
 
 class ToolInterfaceTests(unittest.IsolatedAsyncioTestCase):

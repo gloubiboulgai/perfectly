@@ -6,6 +6,7 @@ import re
 import unittest
 from unittest import mock
 
+from vivia.display import Display
 from vivia.oracle import client, framework
 from vivia.tools.explore.get_dependencies import get_dependencies
 from vivia.tools.explore.get_operation import get_operation
@@ -14,7 +15,20 @@ from vivia.tools.explore.search_sql import search_sql
 
 SQL = "SELECT ID_TIERS,\n  NVL(SEGMENT, 'X') SEGMENT\nFROM SDAINT.V_TIERS"
 OP = ("SDE_LOAD", "P_TIERS", 1, "Alimente P_TIERS", "SDETRG.P_TIERS")
-TRAC = {"F_OPE": [("SDE", "P_TIERS"), ("SDE", "W_AGG"), ("SDA", "COMPTE")]}
+# (zone de la source, source, cible) : un losange (P_TIERS par deux chemins), une table qui se
+# relit (W_AGG), un cycle (TIERS <-> REF) et un doublon.
+TRAC = [
+    ("SDE", "P_TIERS", "F_OPE"),
+    ("SDE", "W_AGG", "F_OPE"),
+    ("SDA", "COMPTE", "F_OPE"),
+    ("SDE", "P_TIERS", "W_AGG"),
+    ("SDE", "W_AGG", "W_AGG"),
+    ("SDA", "TIERS", "P_TIERS"),
+    ("SDA", "REF", "TIERS"),
+    ("SDA", "TIERS", "REF"),
+    ("SDA", "TIERS", "P_TIERS"),
+    ("DMD", "F_OPE", "D_OPE"),
+]
 
 
 REAL_COLUMNS = [  # colonnes des vues du framework en prod
@@ -38,8 +52,8 @@ class OperationToolsTests(unittest.TestCase):
             self.calls.append((sql, params))
             if sql == framework.VIEW_COLUMNS:
                 return [], [(c,) for c in REAL_COLUMNS]
-            if "target_name = :target" in sql:
-                return [], TRAC.get(params["target"], [])
+            if "SELECT DISTINCT source_application_code" in sql:
+                return [], TRAC
             last = 3 if "REGEXP_COUNT" in sql else SQL
             return [], [(*OP, last)]
 
@@ -84,17 +98,47 @@ class OperationToolsTests(unittest.TestCase):
         self.assertNotIn("flux = :flow", sql)
         self.assertEqual(params, {"chain": "SDE_LOAD"})
 
-    def test_dependencies_are_one_select_on_the_current_sources_with_their_zone(self) -> None:
+    def test_dependencies_climb_the_whole_lineage_once_per_table(self) -> None:
         result = get_dependencies("f_ope")
+        assert isinstance(result, Display) and result.meta  # pas une erreur
         self.assertEqual(
-            result.splitlines(),
-            ["## Sources de F_OPE", "- `P_TIERS` (SDE)", "- `W_AGG` (SDE)", "- `COMPTE` (SDA)"],
+            result.splitlines()[:5],
+            [
+                "## Sources de F_OPE : 5 tables sur 3 niveau(x), lignage complet",
+                "",
+                "Origines (1) : `COMPTE` (SDA)",  # TIERS et REF se lisent : ni l'une ni l'autre
+                "",
+                "- Niveau 1 (3) : `COMPTE` (SDA), `P_TIERS` (SDE), `W_AGG` (SDE)",
+            ],
         )
-        sql, params = self.calls[-1]
-        self.assertIn("WHERE target_name = :target AND validity_end_date > SYSDATE", sql)
-        self.assertIn("SELECT source_application_code, source_name, target_name", sql)
-        self.assertEqual(params, {"target": "F_OPE"})
-        self.assertEqual(len([c for c in self.calls if "target_name = :target" in c[0]]), 1)
+        self.assertIn("- Niveau 2 (1) : `TIERS` (SDA)", result)  # P_TIERS vu au niveau 1
+        self.assertIn("- Niveau 3 (1) : `REF` (SDA)", result)
+        self.assertNotIn("D_OPE", result)
+        nodes = {n["id"]: n["level"] for n in result.meta["nodes"]}
+        self.assertEqual(nodes["F_OPE"], 0)
+        links = result.meta["edges"]
+        self.assertEqual(len(links), len({tuple(e) for e in links}))  # doublon retire
+        self.assertIn(["W_AGG", "W_AGG"], links)  # se relit : garde pour l'app
+        self.assertIn(["REF", "TIERS"], links)
+        self.assertIn(["TIERS", "REF"], links)
+
+    def test_dependencies_down_reach_the_last_tables(self) -> None:
+        result = get_dependencies("TIERS", direction="down")
+        self.assertIn("Tables finales (1) : `D_OPE` (?)", result)
+        self.assertIn("- Niveau 1 (2) : `P_TIERS` (SDE), `REF` (SDA)", result)
+
+    def test_dependencies_are_one_select_on_the_current_links(self) -> None:
+        get_dependencies("F_OPE")
+        reads = [sql for sql, _ in self.calls if "source_name" in sql]
+        self.assertEqual(len(reads), 1)
+        self.assertIn("WHERE validity_end_date > SYSDATE", reads[0])
+
+    def test_a_long_lineage_is_cut_for_the_model_only(self) -> None:
+        with mock.patch("vivia.tools.explore.get_dependencies.MAX_CHARS", 180):
+            result = get_dependencies("F_OPE")
+        assert isinstance(result, Display) and result.meta
+        self.assertIn("Niveaux 2 a 3 : non detailles ici, voir le graphe.", result)
+        self.assertEqual(len(result.meta["nodes"]), 6)
 
     def test_a_table_without_source_says_so(self) -> None:
         self.assertEqual(

@@ -1,0 +1,542 @@
+<!doctype html>
+<!-- App MCP `ui://vivia/display` (voir vivia/display.py) : affiche le `_meta` d'un resultat
+     d'outil, selon `view` :
+       table   {columns, rows, cut}                          tri, filtre, pages, CSV
+       lineage {nodes: [{id, zone, level}], edges, upstream, cut}  graphe par niveau, CSV
+     Sans `_meta` (erreur, resultat vide) : le texte tel quel. Protocole MCP Apps en JSON-RPC
+     sur postMessage, sans SDK : l'iframe d'Open WebUI interdit tout chargement externe. -->
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>vivia display</title>
+    <style>
+      /* --- commun --- */
+      :root {
+        --bg: #fff;
+        --fg: #1f2328;
+        --muted: #6e7781;
+        --line: #d8dee4;
+        --head: #f6f8fa;
+        --hl: #eef4ff;
+        --edge: #8c959f;
+        --hot: #0969da;
+      }
+      :root[data-theme="dark"] {
+        --bg: #171717;
+        --fg: #e6e6e6;
+        --muted: #9a9a9a;
+        --line: #333;
+        --head: #212121;
+        --hl: #1f2a3d;
+        --edge: #6e7681;
+        --hot: #4493f8;
+      }
+      html,
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          13px/1.4 system-ui,
+          sans-serif;
+      }
+      .bar {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+        padding: 8px 0;
+      }
+      .bar input {
+        flex: 1;
+        min-width: 140px;
+        padding: 4px 8px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      button {
+        padding: 4px 10px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--head);
+        color: var(--fg);
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      .count {
+        color: var(--muted);
+      }
+      .wrap {
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      pre {
+        white-space: pre-wrap;
+        margin: 0;
+      }
+
+      /* --- tableau --- */
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      th,
+      td {
+        padding: 4px 8px;
+        border-bottom: 1px solid var(--line);
+        text-align: left;
+        white-space: nowrap;
+        max-width: 320px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      th {
+        background: var(--head);
+        cursor: pointer;
+        user-select: none;
+        position: sticky;
+        top: 0;
+      }
+      td.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      td.null {
+        color: var(--muted);
+        font-style: italic;
+      }
+      tr:hover td {
+        background: var(--hl);
+      }
+      .pages {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        justify-content: flex-end;
+        padding: 8px 0;
+      }
+
+      /* --- graphe --- */
+      .legend {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+        padding-bottom: 8px;
+        color: var(--muted);
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+        margin-right: 4px;
+      }
+      svg {
+        display: block;
+      }
+      .node rect {
+        stroke-width: 1.5;
+      }
+      .node text {
+        fill: var(--fg);
+        font-size: 12px;
+      }
+      .node.root rect {
+        stroke: var(--hot);
+        stroke-width: 3;
+      }
+      .node,
+      .edge {
+        transition: opacity 0.15s;
+      }
+      .edge {
+        fill: none;
+        stroke: var(--edge);
+        stroke-width: 1.2;
+      }
+      .edge.back {
+        stroke-dasharray: 4 3;
+      }
+      .edge.hot {
+        stroke: var(--hot);
+        stroke-width: 2;
+      }
+      .dim {
+        opacity: 0.12;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="count">Chargement…</div>
+    <script>
+      // --- pont MCP Apps ---
+
+      let lastId = 0;
+      const pending = new Map();
+      const send = (msg) => window.parent.postMessage({ jsonrpc: "2.0", ...msg }, "*");
+      const request = (method, params) =>
+        new Promise((resolve) => {
+          pending.set(++lastId, resolve);
+          send({ id: lastId, method, params });
+        });
+
+      window.addEventListener("message", (event) => {
+        const msg = event.data;
+        if (event.source !== window.parent || !msg || msg.jsonrpc !== "2.0") return;
+        if (msg.method === undefined) {
+          // reponse a une de nos requetes
+          pending.get(msg.id)?.(msg.result || {});
+          pending.delete(msg.id);
+          return;
+        }
+        if (msg.method === "ui/notifications/tool-result") show(msg.params || {});
+        if (msg.method === "ui/notifications/host-context-changed") context(msg.params || {});
+        if (msg.id !== undefined) send({ id: msg.id, result: {} }); // ping, teardown
+      });
+
+      // --- commun ---
+
+      const app = document.getElementById("app");
+      let name = "resultat"; // nom de l'outil, pour le fichier CSV
+
+      function context(ctx) {
+        if (ctx.theme) document.documentElement.dataset.theme = ctx.theme;
+        if (ctx.toolInfo?.tool?.name) name = ctx.toolInfo.tool.name;
+      }
+
+      function show(result) {
+        const meta = result._meta || {};
+        if (meta.view === "table") return showTable(meta);
+        if (meta.view === "lineage") return showLineage(meta);
+        const pre = document.createElement("pre");
+        pre.textContent = (result.content || []).map((c) => c.text || "").join("\n");
+        app.replaceChildren(pre);
+        resize();
+      }
+
+      function csv(lines) {
+        // Point-virgule et BOM : ouvert tel quel par un Excel francais.
+        const cell = (v) =>
+          v === null ? "" : /[";\n\r]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+        const blob = new Blob(["﻿" + lines.map((r) => r.map(cell).join(";")).join("\r\n")], {
+          type: "text/csv;charset=utf-8",
+        });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${name}.csv`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      }
+
+      function resize() {
+        send({
+          method: "ui/notifications/size-changed",
+          params: { height: document.documentElement.scrollHeight },
+        });
+      }
+
+      // --- tableau ---
+
+      const PAGE = 25;
+      let table = null; // {columns, rows, cut, view, sort, page}
+
+      function showTable({ columns, rows, cut }) {
+        table = { columns, rows, cut, view: rows, sort: null, page: 0 };
+        filterTable("");
+      }
+
+      const isNum = (v) => typeof v === "number" || (typeof v === "string" && v.trim() !== "" && !isNaN(v));
+
+      function compare(a, b) {
+        if (a === null) return 1;
+        if (b === null) return -1;
+        if (isNum(a) && isNum(b)) return Number(a) - Number(b);
+        return String(a).localeCompare(String(b), "fr", { numeric: true });
+      }
+
+      function filterTable(text) {
+        const needle = text.toLowerCase();
+        const { rows, sort } = table;
+        table.view = needle
+          ? rows.filter((r) => r.some((v) => v !== null && String(v).toLowerCase().includes(needle)))
+          : rows.slice();
+        if (sort) table.view.sort((a, b) => sort.dir * compare(a[sort.col], b[sort.col]));
+        table.page = 0;
+        renderTable(text);
+      }
+
+      function renderTable(text) {
+        const { columns, rows, cut, view, sort, page } = table;
+        const pages = Math.max(1, Math.ceil(view.length / PAGE));
+        const total = view.length === rows.length ? `${rows.length}` : `${view.length} / ${rows.length}`;
+        app.className = "";
+        app.innerHTML = `
+          <div class="bar">
+            <input id="q" placeholder="Filtrer…" aria-label="Filtrer les lignes">
+            <span class="count">${total} ligne(s)${cut ? " — résultat coupé" : ""}</span>
+            <button id="csv">CSV</button>
+          </div>
+          <div class="wrap"><table><thead><tr></tr></thead><tbody></tbody></table></div>
+          <div class="pages">
+            <button id="prev" aria-label="Page précédente">‹</button>
+            <span class="count">${page + 1} / ${pages}</span>
+            <button id="next" aria-label="Page suivante">›</button>
+          </div>`;
+        const q = app.querySelector("#q");
+        q.value = text;
+        q.oninput = () => {
+          filterTable(q.value);
+          app.querySelector("#q").focus();
+        };
+        app.querySelector("#csv").onclick = () => csv([columns, ...table.view]);
+        const prev = app.querySelector("#prev"),
+          next = app.querySelector("#next");
+        prev.disabled = page === 0;
+        next.disabled = page >= pages - 1;
+        prev.onclick = () => {
+          table.page--;
+          renderTable(q.value);
+        };
+        next.onclick = () => {
+          table.page++;
+          renderTable(q.value);
+        };
+
+        const head = app.querySelector("thead tr");
+        columns.forEach((col, i) => {
+          const th = document.createElement("th");
+          th.textContent = col + (sort?.col === i ? (sort.dir > 0 ? " ▲" : " ▼") : "");
+          th.onclick = () => {
+            table.sort = sort?.col === i ? { col: i, dir: -sort.dir } : { col: i, dir: 1 };
+            filterTable(q.value);
+          };
+          head.append(th);
+        });
+        const body = app.querySelector("tbody");
+        for (const row of view.slice(page * PAGE, (page + 1) * PAGE)) {
+          const tr = document.createElement("tr");
+          for (const v of row) {
+            const td = document.createElement("td");
+            td.textContent = v === null ? "NULL" : String(v);
+            td.title = td.textContent;
+            if (v === null) td.className = "null";
+            else if (isNum(v)) td.className = "num";
+            tr.append(td);
+          }
+          body.append(tr);
+        }
+        resize();
+      }
+
+      // --- graphe ---
+
+      const W_MIN = 120,
+        W_MAX = 260,
+        H = 24,
+        ROW = 32,
+        GAP = 90,
+        PAD = 16;
+      const COLORS = ["#4c8bf5", "#2da44e", "#bf8700", "#cf222e", "#8250df", "#1b7c83", "#bc4c00", "#6e7781"];
+      let graph = null; // layout(meta), plus fit et pinned
+
+      function showLineage(meta) {
+        graph = { ...layout(meta), fit: true, pinned: null };
+        renderLineage();
+      }
+
+      // Colonnes par niveau (sources a gauche), puis ordre dans chaque colonne par barycentre
+      // des voisins deja places, en un aller puis un retour : moins de croisements.
+      function layout({ nodes, edges, upstream, cut }) {
+        const max = Math.max(...nodes.map((n) => n.level));
+        const cols = [];
+        for (const n of nodes) (cols[upstream ? max - n.level : n.level] ||= []).push(n);
+        const near = new Map(nodes.map((n) => [n.id, []]));
+        for (const [s, t] of edges)
+          if (s !== t) {
+            near.get(s).push(t);
+            near.get(t).push(s);
+          }
+        const row = new Map();
+        cols.forEach((c) => c.forEach((n, i) => row.set(n.id, i)));
+        const mean = (n) => {
+          const ys = near.get(n.id).map((m) => row.get(m));
+          return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : row.get(n.id);
+        };
+        for (const pass of [cols.slice(1), cols.slice(0, -1).reverse()])
+          for (const c of pass) {
+            const key = new Map(c.map((n) => [n.id, mean(n)]));
+            c.sort((a, b) => key.get(a.id) - key.get(b.id));
+            c.forEach((n, i) => row.set(n.id, i));
+          }
+
+        const longest = Math.max(...nodes.map((n) => n.id.length));
+        const w = Math.min(W_MAX, Math.max(W_MIN, longest * 7 + 24));
+        const tallest = Math.max(...cols.map((c) => c.length));
+        const at = new Map();
+        cols.forEach((c, x) =>
+          c.forEach((n, i) =>
+            at.set(n.id, {
+              n,
+              x: PAD + x * (w + GAP),
+              y: PAD + ((tallest - c.length) * ROW) / 2 + i * ROW,
+            }),
+          ),
+        );
+        return {
+          at,
+          w,
+          cut,
+          zones: [...new Set(nodes.map((n) => n.zone || "?"))].sort(),
+          loops: new Set(edges.filter(([s, t]) => s === t).map(([s]) => s)),
+          edges: edges.filter(([s, t]) => s !== t),
+          width: PAD * 2 + cols.length * w + (cols.length - 1) * GAP,
+          height: PAD * 2 + tallest * ROW,
+        };
+      }
+
+      const color = (zone) => COLORS[graph.zones.indexOf(zone || "?") % COLORS.length];
+
+      function svgEl(tag, attrs) {
+        const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+        return e;
+      }
+
+      function renderLineage() {
+        const { at, w, zones, loops, edges, cut, width, height, fit } = graph;
+        app.className = "";
+        app.innerHTML = `
+          <div class="bar">
+            <input id="q" placeholder="Chercher une table…" aria-label="Chercher une table">
+            <span class="count">${at.size} table(s), ${edges.length} lien(s)${cut ? " — graphe coupé" : ""}</span>
+            <button id="fit">${fit ? "Taille réelle" : "Ajuster"}</button>
+            <button id="csv">CSV</button>
+          </div>
+          <div class="legend"></div>
+          <div class="wrap"></div>`;
+        for (const z of zones) {
+          const span = document.createElement("span");
+          span.innerHTML = `<i style="background:${color(z)}"></i>`;
+          span.append(z);
+          app.querySelector(".legend").append(span);
+        }
+
+        const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, role: "img" });
+        svg.style.width = fit ? "100%" : `${width}px`;
+        if (!fit) svg.style.height = `${height}px`;
+        for (const [s, t] of edges) {
+          const a = at.get(s),
+            b = at.get(t);
+          const x1 = a.x + w,
+            y1 = a.y + H / 2,
+            x2 = b.x,
+            y2 = b.y + H / 2;
+          // Un cycle (cible a gauche de sa source) repart vers la droite puis revient.
+          const back = x2 <= a.x;
+          const bend = back ? GAP : (x2 - x1) / 2;
+          const d = back
+            ? `M${x1},${y1} C${x1 + bend},${y1 + ROW * 2} ${x2 - bend},${y2 + ROW * 2} ${x2},${y2}`
+            : `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`;
+          const path = svgEl("path", { d, class: back ? "edge back" : "edge" });
+          path.dataset.s = s;
+          path.dataset.t = t;
+          svg.append(path);
+        }
+        for (const { n, x, y } of at.values()) {
+          const g = svgEl("g", { class: n.level === 0 ? "node root" : "node", transform: `translate(${x},${y})` });
+          g.dataset.id = n.id;
+          const fill = color(n.zone);
+          g.append(svgEl("rect", { width: w, height: H, rx: 5, fill: fill + "22", stroke: fill }));
+          const label = svgEl("text", { x: 8, y: H / 2 + 4 });
+          const short = n.id.length * 7 + 24 > w ? n.id.slice(0, Math.floor((w - 30) / 7)) + "…" : n.id;
+          label.textContent = short + (loops.has(n.id) ? " ↻" : "");
+          const title = svgEl("title", {});
+          const loop = loops.has(n.id) ? ", se relit elle-même" : "";
+          title.textContent = `${n.id} (${n.zone || "?"}), niveau ${n.level}${loop}`;
+          g.append(label, title);
+          g.onmouseenter = () => graph.pinned || highlight(n.id);
+          g.onmouseleave = () => graph.pinned || highlight(null);
+          g.onclick = () => {
+            graph.pinned = graph.pinned === n.id ? null : n.id;
+            highlight(graph.pinned);
+          };
+          svg.append(g);
+        }
+        app.querySelector(".wrap").append(svg);
+
+        const q = app.querySelector("#q");
+        q.oninput = () => search(q.value);
+        app.querySelector("#fit").onclick = () => {
+          graph.fit = !graph.fit;
+          renderLineage();
+        };
+        app.querySelector("#csv").onclick = () =>
+          csv([["source", "cible"], ...edges, ...[...loops].map((n) => [n, n])]);
+        if (graph.pinned) highlight(graph.pinned);
+        resize();
+      }
+
+      // Survol ou clic : la table, tout ce qui l'alimente et tout ce qu'elle alimente.
+      function highlight(id) {
+        const svg = app.querySelector("svg");
+        if (!id) {
+          svg.querySelectorAll(".dim, .hot").forEach((e) => e.classList.remove("dim", "hot"));
+          return;
+        }
+        const keep = new Set([id]);
+        // Un parcours par sens, chacun avec ses vus : un cycle ne boucle pas.
+        for (const [from, to] of [
+          ["t", "s"],
+          ["s", "t"],
+        ]) {
+          const seen = new Set([id]),
+            todo = [id];
+          while (todo.length) {
+            const cur = todo.pop();
+            for (const p of svg.querySelectorAll(`path[data-${from}="${CSS.escape(cur)}"]`)) {
+              const next = p.dataset[to];
+              if (!seen.has(next)) {
+                seen.add(next);
+                keep.add(next);
+                todo.push(next);
+              }
+            }
+          }
+        }
+        for (const g of svg.querySelectorAll(".node")) g.classList.toggle("dim", !keep.has(g.dataset.id));
+        for (const p of svg.querySelectorAll(".edge")) {
+          const on = keep.has(p.dataset.s) && keep.has(p.dataset.t);
+          p.classList.toggle("dim", !on);
+          p.classList.toggle("hot", on);
+        }
+      }
+
+      function search(text) {
+        const needle = text.trim().toUpperCase();
+        graph.pinned = null;
+        highlight(null);
+        if (!needle) return;
+        const svg = app.querySelector("svg");
+        for (const g of svg.querySelectorAll(".node")) g.classList.toggle("dim", !g.dataset.id.includes(needle));
+        svg.querySelectorAll(".edge").forEach((p) => p.classList.add("dim"));
+      }
+
+      // --- demarrage ---
+
+      request("ui/initialize", {
+        appInfo: { name: "vivia-display", version: "1.0.0" },
+        appCapabilities: {},
+        protocolVersion: "2026-01-26",
+      }).then((result) => {
+        context(result.hostContext || {});
+        send({ method: "ui/notifications/initialized", params: {} });
+      });
+    </script>
+  </body>
+</html>

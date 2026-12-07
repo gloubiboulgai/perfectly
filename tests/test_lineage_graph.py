@@ -44,6 +44,11 @@ class GraphTests(unittest.TestCase):
         self.assertIn("Niveau 2", text)
         self.assertNotIn("Niveau 3", text)  # la boucle T <- T n'est developpee qu'une fois
 
+    def test_every_hop_goes_to_the_table_shown_to_the_user(self) -> None:
+        rows = (graph.report("SRC.X", upstream=False).meta or {})["rows"]
+        self.assertIn([2, "valeur", "SDEINT.V_MID.X", "SDETRG.T.A", "CH", "F_T", 3], rows)
+        self.assertIn([3, "valeur", "SDETRG.T.A", "DMDTRG.R.M", "CH2", "F_R", 1], rows)
+
     def test_impacts_accept_a_name_without_schema(self) -> None:
         text = find_impacts("SRC.X")
         self.assertIn("Impacts de `SDESTG.SRC.X`", text)

@@ -93,17 +93,21 @@ class OracleExploreTests(unittest.TestCase):
         self.assertIn("DMDTRG", result)
         self.assertNotIn("SDATRG", result)
 
-    def test_run_select_caps_rows(self) -> None:
-        result = run_select("SELECT * FROM SDATRG.MOUVEMENT", max_rows=3)
+    def test_run_select_counts_the_rows_and_shows_a_sample(self) -> None:
+        result = run_select("SELECT * FROM SDATRG.MOUVEMENT WHERE ROWNUM <= 30")
+        self.assertTrue(result.startswith("30 ligne(s), les 20 premieres :"))
         data_lines = [line for line in result.splitlines() if line.startswith("| ")]
-        self.assertEqual(len(data_lines) - 2, 3)  # moins l'entete et le separateur
+        self.assertEqual(len(data_lines) - 2, 20)  # moins l'entete et le separateur
+
+    def test_run_select_says_when_the_read_is_cut(self) -> None:
+        self.assertIn("lecture coupee a 1000", run_select("SELECT * FROM SDATRG.MOUVEMENT"))
 
     def test_run_select_rejects_dml(self) -> None:
         result = run_select("DELETE FROM SDATRG.MOUVEMENT")
         self.assertIn("Rejete", result)
 
     def test_check_grain_detects_duplicates(self) -> None:
-        # DEVISE vaut 'EUR' pour les 20 lignes du jeu de test.
+        # DEVISE vaut 'EUR' pour presque tous les mouvements (quelques USD et CHF).
         result = check_grain("SDATRG.MOUVEMENT", ["devise"])
         self.assertIn("doublons", result.lower())
 

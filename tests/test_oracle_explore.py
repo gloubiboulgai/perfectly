@@ -15,18 +15,18 @@ from vivia.tools.explore.search_sql import search_sql
 
 class SelectReportTests(unittest.TestCase):
     def test_fewer_columns_read_more_rows(self) -> None:
-        narrow = select_report(["ID"], [(i,) for i in range(100)])
-        wide = select_report(["ID", "SQL"], [(i, "x" * 300) for i in range(100)])
-        self.assertTrue(narrow.startswith("100 ligne(s) :"))
+        narrow = select_report(["ID"], [(i,) for i in range(500)])
+        wide = select_report(["ID", "SQL"], [(i, "x" * 300) for i in range(500)])
+        self.assertTrue(narrow.startswith("500 ligne(s) :"))
         read = int(wide.split(" les ")[1].split()[0])
-        self.assertLess(read * 200, BUDGET)  # cellules coupees a 200 : moins de 30 lignes lues
+        self.assertLess(read * 200, BUDGET)  # cellules coupees a 200 : quelques centaines au plus
         self.assertIn(f"| {read - 1} | ", wide)
         self.assertNotIn(f"| {read} | ", wide)
         self.assertTrue(wide.endswith(f"OFFSET {read} ROWS FETCH NEXT n ROWS ONLY."))
 
     def test_a_row_wider_than_the_budget_is_still_read(self) -> None:
-        row = tuple("x" * 200 for _ in range(40))
-        report = select_report([f"C{i}" for i in range(40)], [row, row])
+        row = tuple("x" * 200 for _ in range(200))
+        report = select_report([f"C{i}" for i in range(200)], [row, row])
         self.assertTrue(report.startswith("2 ligne(s), les 1 premiere(s)"))
 
 

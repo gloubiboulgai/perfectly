@@ -234,13 +234,13 @@ est absent plutot qu'estime.
 
 `vivia-bench` mesure l'effet d'un prompt système et d'un jeu d'outils : le modèle est
 interrogé directement sur son API OpenAI-compatible, sans Open WebUI, avec le prompt système
-du dépôt (`src/openwebui/prompts/vivia-dwh.md`) et les fonctions Python de `vivia.tools`
+du dépôt (`src/openwebui/prompts/agent.md`) et les fonctions Python de `vivia.tools`
 appelées en direct. La boucle d'appels d'outils tourne dans `src/vivia/bench/harness.py`, donc
 ce que mesure le bench est attribuable à ce qu'on change, pas à la version d'Open WebUI.
 
 ```sh
 make bench                       # tout le dataset, modèle et prompt par défaut
-uv run vivia-bench --model qwen3:8b --prompt src/openwebui/prompts/vivia-dwh.md
+uv run vivia-bench --model qwen3:8b --prompt src/openwebui/prompts/agent.md
 uv run vivia-bench --tools describe_table,run_select   # l'autre axe : le jeu d'outils
 ```
 

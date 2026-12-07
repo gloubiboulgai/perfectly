@@ -10,7 +10,7 @@ from unittest import mock
 import httpx
 
 from vivia import configure
-from vivia.configure import OpenWebUI, connections, skills
+from vivia.configure import OpenWebUI, connections, settings, skills
 from vivia.configure.client import PUBLIC_READ
 
 
@@ -339,9 +339,17 @@ class ToolServerTests(unittest.TestCase):
 
 
 class SystemPromptTests(unittest.TestCase):
+    def test_une_cle_file_envoie_le_contenu_du_fichier(self) -> None:
+        cfg = tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))
+        sent = settings.read_files(cfg["api"]["configs/subagents"])
+        expected = Path("src/openwebui/prompts/subagent.md").read_text(encoding="utf-8").strip()
+        self.assertEqual(sent["SUBAGENTS_SYSTEM_PROMPT"], expected)
+        self.assertNotIn("SUBAGENTS_SYSTEM_PROMPT_FILE", sent)
+        self.assertEqual(sent["SUBAGENTS_MAX_OUTPUT"], 96000)  # le reste passe tel quel
+
     def test_le_markdown_declare_devient_params_system(self) -> None:
         model = {"id": "vivia-dwh", "name": "Vivia DWH", "params": {"function_calling": "native"},
-                 "system_prompt": "src/openwebui/prompts/vivia-dwh.md"}  # fmt: skip
+                 "system_prompt": "src/openwebui/prompts/agent.md"}  # fmt: skip
         api = FakeOpenWebUI([], {})
         configure.sync_models(cast(OpenWebUI, api), [model])
         body = api.posts[0][1]

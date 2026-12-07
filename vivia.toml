@@ -95,21 +95,16 @@ TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE = ""
 # personne n'ouvre : son resume porte les faits, et la requete d'une liste a montrer. Il herite
 # des outils du chat (MCP vivia) et tourne sur le modele courant. Ni recursion, ni chat
 # temporaire. MAX_ITERATIONS : appels d'outils par sous-agent. Pas d'arriere-plan : le resultat
-# arrive dans le tour, plus simple a tracer dans Phoenix. SUBAGENTS_SYSTEM_PROMPT vide = prompt
-# par defaut d'Open WebUI, qui parle de fichiers et de commandes : d'ou le notre.
+# arrive dans le tour, plus simple a tracer dans Phoenix. Sans prompt, Open WebUI prend le sien,
+# qui parle de fichiers et de commandes : d'ou le notre, a cote de celui de l'agent principal
+# (`CLE_FILE = "chemin"` : `make configure` envoie le contenu du fichier comme `CLE`).
 [api."configs/subagents"]
 ENABLE_SUBAGENTS = true
 SUBAGENTS_BACKGROUND_ENABLED = false
 SUBAGENTS_MAX_CONCURRENT = 3
 SUBAGENTS_MAX_ITERATIONS = 12
-SUBAGENTS_MAX_OUTPUT = 4000
-SUBAGENTS_SYSTEM_PROMPT = """Tu es un sous-agent de l'assistant DWH Oracle : tu traites une seule tache, confiee par l'agent principal.
-Interroge la base et le lineage avec tes outils plutot que de supposer. Lecture seule : tu ne modifies rien.
-Ne sors pas de ta tache. Termine par un resume court, en francais :
-- les faits trouves, avec les noms exacts (schema.table.colonne, flux, operation) ;
-- ce que tu n'as pas pu verifier.
-Tes resultats d'outils ne sont montres a personne, ni a l'utilisateur ni a l'agent principal : il ne voit que ton resume.
-Ton resume porte donc les faits eux-memes, jamais "voir le tableau". Une longue liste ne se recopie pas : donne son compte et la requete SQL qui la produit, l'agent principal la relancera pour l'afficher."""
+SUBAGENTS_MAX_OUTPUT = 96000
+SUBAGENTS_SYSTEM_PROMPT_FILE = "src/openwebui/prompts/subagent.md"
 
 # Skills : un dossier = un skill, nomme par le frontmatter de son SKILL.md, avec ses fichiers
 # (references/*.md). Open WebUI ne montre au modele que la liste des skills (id + description) ;
@@ -168,7 +163,7 @@ name = "qwen3:8b"
 is_active = true
 meta = { description = "Qwen3 8B + tools MCP vivia", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt"] }
 params = { function_calling = "native" }
-system_prompt = "src/openwebui/prompts/vivia-dwh.md"
+system_prompt = "src/openwebui/prompts/agent.md"
 
 # Servi par OpenRouter (connexion OpenAI-compatible, cle dans .env) plutot que par
 # Ollama en local : meme jeu de tools/skills que qwen3:8b.
@@ -178,7 +173,7 @@ name = "qwen/qwen3.8-27b"
 is_active = true
 meta = { description = "Qwen3.8 27B (OpenRouter) + tools MCP vivia", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt"] }
 params = { function_calling = "native" }
-system_prompt = "src/openwebui/prompts/vivia-dwh.md"
+system_prompt = "src/openwebui/prompts/agent.md"
 
 # Modele de base des modeles derives ci-dessous. Open WebUI exige que le compte qui utilise un
 # modele derive puisse aussi lire sa base : memes comptes que les derives (vivia-dwh est public,
@@ -201,7 +196,7 @@ name = "Vivia DWH"
 is_active = true
 public = true
 params = { function_calling = "native" }
-system_prompt = "src/openwebui/prompts/vivia-dwh.md"
+system_prompt = "src/openwebui/prompts/agent.md"
 
 [models.meta]
 description = "Assistant DWH Oracle : tools MCP vivia + skill oracle-elt"

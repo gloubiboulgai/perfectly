@@ -17,7 +17,7 @@ CAPPED = "SELECT * FROM (\n{sql}\n) FETCH FIRST {limit} ROWS ONLY"
 
 # Caracteres de cellules lus par le modele, en lignes entieres : un budget, pas un nombre de
 # lignes, pour que moins de colonnes donne plus de lignes. Le tableau, lui, a toutes les lignes.
-BUDGET = 6000
+BUDGET = 32_000
 
 
 def _cell(value: object) -> str | None:

@@ -42,7 +42,7 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(fait["arguments"], {"table": "D_TIERS"})  # du JSON, pas une chaine
         self.assertEqual((fait["caracteres"], fait["extrait"]), (10, "## D_TIERS"))
         self.assertIsInstance(fait["duree_s"], float)
-        self.assertEqual(outil.call_args.args, ("describe_table", '{"table": "D_TIERS"}'))
+        self.assertEqual(outil.call_args.args, ("describe_table", '{"table": "D_TIERS"}', None))
         # Le resultat de l'outil est renvoye au modele, le prompt systeme est bien le premier.
         messages = chat.call_args_list[1].args[2]
         self.assertEqual(messages[0], {"role": "system", "content": "prompt systeme"})
@@ -129,6 +129,14 @@ class HarnessTests(unittest.TestCase):
             harness.call("view_skill", '{"id": "oracle-elt"}')
             harness.call("read_skill_file", '{"id": "oracle-elt", "path": "references/plsql.md"}')
         self.assertEqual(lu.call_count, montage)
+
+    def test_un_outil_local_de_l_appelant_est_offert_et_appele(self) -> None:
+        extra: dict[str, harness.Local] = {
+            "try_flow": (harness.spec("try_flow", "Essaie.", {"type": "object"}), str)
+        }
+        names = [s["function"]["name"] for s in harness.tools(only=[], extra=extra)]
+        self.assertEqual(names, ["view_skill", "read_skill_file", "try_flow"])
+        self.assertEqual(harness.call("try_flow", '{"a": 1}', extra), "{'a': 1}")
 
     def test_les_outils_de_skill_sont_offerts_a_cote_des_outils_du_mcp(self) -> None:
         specs = harness.tools(only=["describe_table"])

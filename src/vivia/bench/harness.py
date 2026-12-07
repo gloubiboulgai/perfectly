@@ -13,6 +13,7 @@ import asyncio
 import json
 import re
 import time
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 
@@ -25,7 +26,7 @@ from vivia.configure.skills import read_skill
 from vivia.mcp import mcp
 from vivia.settings import settings
 
-PROMPT = Path("src/openwebui/prompts/vivia-dwh.md")
+PROMPT = Path("src/openwebui/prompts/agent.md")
 SKILL = Path("src/openwebui/skills/oracle-elt")
 # Les outils de skill d'Open WebUI 0.13.5 (tools/builtin.py) : memes noms, arguments, reponses
 # JSON et pages de `read_skill_file` (10 000 caracteres par defaut, 20 000 au plus).
@@ -44,6 +45,10 @@ EXTRAIT = 300  # caracteres du resultat d'un outil gardes dans le JSON de campag
 # LiteLLM "ContextWindowExceededError", OpenAI "context_length_exceeded".
 CONTEXT_OVERFLOW = re.compile(r"context.?(length|size|window)", re.IGNORECASE)
 
+# Un outil que le serveur MCP ne porte pas : sa spec pour le modele, et la fonction qui recoit
+# ses arguments decodes. Ceux de skill sont toujours offerts ; un appelant en ajoute (`extra`).
+Local = tuple[dict, Callable[[dict], str]]
+
 
 @cache
 def skill() -> dict:
@@ -51,7 +56,7 @@ def skill() -> dict:
     return read_skill(SKILL)
 
 
-def skill_tools() -> list[dict]:
+def skill_tools() -> dict[str, Local]:
     """`view_skill` et `read_skill_file`. L'enum de `id` tient lieu de la liste des skills
     qu'Open WebUI donne au modele (<available_skills>)."""
     skill_id = {"type": "string", "enum": [skill()["id"]], "description": "Skill ID."}
@@ -65,18 +70,23 @@ def skill_tools() -> list[dict]:
             "limit (default 10000).",
         },
     }
-    return [
-        spec(
-            VIEW_SKILL,
-            "Read skill instructions and file list.",
-            {"type": "object", "properties": {"id": skill_id}, "required": ["id"]},
+    view = {"type": "object", "properties": {"id": skill_id}, "required": ["id"]}
+    read = {"type": "object", "properties": file, "required": ["id", "path"]}
+    return {
+        VIEW_SKILL: (
+            spec(VIEW_SKILL, "Read skill instructions and file list.", view),
+            lambda args: read_skill_tool(VIEW_SKILL, args),
         ),
-        spec(
-            READ_SKILL_FILE,
-            "Read a skill file from the loaded snapshot.",
-            {"type": "object", "properties": file, "required": ["id", "path"]},
+        READ_SKILL_FILE: (
+            spec(READ_SKILL_FILE, "Read a skill file from the loaded snapshot.", read),
+            lambda args: read_skill_tool(READ_SKILL_FILE, args),
         ),
-    ]
+    }
+
+
+def local_tools(extra: dict[str, Local] | None) -> dict[str, Local]:
+    """Les outils de skill, plus ceux de l'appelant."""
+    return {**skill_tools(), **(extra or {})}
 
 
 def read_skill_tool(name: str, args: dict) -> str:
@@ -107,11 +117,11 @@ def spec(name: str, description: str, parameters: dict) -> dict:
     return {"type": "function", "function": function}
 
 
-def tools(only: list[str] | None = None) -> list[dict]:
+def tools(only: list[str] | None = None, extra: dict[str, Local] | None = None) -> list[dict]:
     """Les outils offerts au modele.
 
-    `only` restreint le jeu d'outils, l'autre axe du bench a cote du prompt ; les outils de
-    skill restent toujours la, le prompt systeme en depend.
+    `only` restreint les outils du MCP, l'autre axe du bench a cote du prompt ; les outils
+    locaux restent toujours la, le prompt systeme depend de ceux de skill.
     """
     catalogue = asyncio.run(mcp.list_tools())
     # Un nom mal orthographie passerait inapercu : le modele perdrait ses outils en silence,
@@ -122,7 +132,7 @@ def tools(only: list[str] | None = None) -> list[dict]:
 
     chosen = [t for t in catalogue if only is None or t.name in only]
     specs = [spec(t.name, t.description or "", t.parameters) for t in chosen]
-    return [*specs, *skill_tools()]
+    return [*specs, *(local_spec for local_spec, _ in local_tools(extra).values())]
 
 
 def parse(text: str) -> object:
@@ -134,14 +144,14 @@ def parse(text: str) -> object:
         return text
 
 
-def call(name: str, arguments: str) -> str:
+def call(name: str, arguments: str, extra: dict[str, Local] | None = None) -> str:
     """Execute un appel d'outil ; une erreur devient du texte, pour que le modele la lise."""
     try:
         args = json.loads(arguments or "{}")
     except json.JSONDecodeError as err:
         return f"Erreur : arguments JSON invalides pour {name} ({err})."
-    if name in (VIEW_SKILL, READ_SKILL_FILE):
-        return read_skill_tool(name, args)
+    if local := local_tools(extra).get(name):
+        return local[1](args)
     try:
         result = asyncio.run(mcp.call_tool(name, args))
     except (FastMCPError, NotFoundError) as err:  # outil inconnu, arguments invalides
@@ -156,12 +166,18 @@ def turn(messages: list[dict], model: str, **options: object) -> dict:
     return message
 
 
-def ask(question: str, model: str, prompt: str, only: list[str] | None = None) -> dict:
+def ask(
+    question: str,
+    model: str,
+    prompt: str,
+    only: list[str] | None = None,
+    extra: dict[str, Local] | None = None,
+) -> dict:
     """Un tour complet. `outils` : les appels dans l'ordre, avec leurs arguments, la taille et
     la duree du resultat, et son debut. `arret` : pourquoi la boucle a ete coupee (`limite`,
     `contexte`), None si le modele a conclu seul ; `erreur` : la reponse du serveur dans le
-    second cas."""
-    specs = tools(only)
+    second cas. `extra` : des outils locaux en plus de ceux de skill."""
+    specs = tools(only, extra)
     messages = [{"role": "system", "content": prompt}, {"role": "user", "content": question}]
     calls: list[dict] = []
     arret, erreur = None, None
@@ -175,7 +191,7 @@ def ask(question: str, model: str, prompt: str, only: list[str] | None = None) -
                 name = tool_call["function"]["name"]
                 arguments = tool_call["function"].get("arguments") or ""
                 debut = time.monotonic()
-                result = call(name, arguments)
+                result = call(name, arguments, extra)
                 calls.append(
                     {
                         "nom": name,

@@ -2,14 +2,20 @@
 
 ## 07/12/2026 — `run_select` : budget de lecture, texte vrai pour un sous-agent
 
-- `run_select` rend au modele les premieres lignes qui tiennent dans `BUDGET` (6 000 caracteres
-  de cellules, une ligne au moins) au lieu de 20 lignes : moins de colonnes donne plus de
-  lignes. Coupe, le texte dit comment lire la suite (colonnes, filtre, `ORDER BY` puis
+- `run_select` rend au modele les premieres lignes qui tiennent dans `BUDGET` (32 000
+  caracteres de cellules, une ligne au moins) au lieu de 20 lignes : moins de colonnes donne
+  plus de lignes. Coupe, le texte dit comment lire la suite (colonnes, filtre, `ORDER BY` puis
   `OFFSET n ROWS`), sans option de plus dans l'outil.
 - `display` n'ajoute plus « L'utilisateur voit ... » au texte : un sous-agent recoit le meme
   texte, et ses tableaux ne sont montres a personne (ils ne s'affichent que dans son chat). Le
   prompt systeme garde la consigne de ne pas recopier ; le prompt des sous-agents leur fait
   rendre les faits, et la requete d'une liste que l'agent principal relancera pour l'afficher.
+- Prompts : `src/openwebui/prompts/agent.md` (ex `vivia-dwh.md`) et `subagent.md`, sorti du
+  TOML. Dans une section `[api."..."]`, `CLE_FILE = "chemin"` envoie le contenu du fichier
+  comme `CLE`. Resume d'un sous-agent : 96 000 caracteres au plus (4 000 avant).
+- `agent.md` : une reponse en liste ou en tableau se termine par la requete SQL qui la produit
+  (lignes demandees, colonnes utiles), dans un dernier bloc `sql` : c'est elle que le bench
+  notera.
 
 ## 04/12/2026 — test de migration d'Open WebUI
 

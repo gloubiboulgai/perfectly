@@ -40,7 +40,7 @@ class DisplayTests(unittest.TestCase):
 
 class McpTests(unittest.IsolatedAsyncioTestCase):
     async def test_run_select_sends_its_rows_to_the_app_only(self) -> None:
-        rows = [(i, f"v{i}", "x" * 300) for i in range(30)]
+        rows = [(i, f"v{i}", "x" * 300) for i in range(200)]
         with mock.patch.object(client, "fetch", return_value=(["ID", "V", "SQL"], rows)):
             async with Client(mcp) as c:
                 tool = next(t for t in await c.list_tools() if t.name == "run_select")
@@ -48,12 +48,12 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
                 app = await c.read_resource(display.URI)
         self.assertEqual((tool.meta or {})["ui"]["resourceUri"], display.URI)
         text = result.content[0].text  # type: ignore[union-attr]
-        self.assertRegex(text, r"^30 ligne\(s\), les \d+ premiere\(s\)")
+        self.assertRegex(text, r"^200 ligne\(s\), les \d+ premiere\(s\)")
         self.assertIn("| 0 | v0 | " + "x" * 200 + "… |", text)  # cellule coupee pour le modele
-        self.assertNotIn("v29", text)
+        self.assertNotIn("v199", text)
         self.assertIsNone(result.structured_content)  # sinon le modele recevrait les lignes
         shown = (result.meta or {})["rows"]
-        self.assertEqual((len(shown), shown[29][2]), (30, "x" * 300))  # entieres pour l'app
+        self.assertEqual((len(shown), shown[199][2]), (200, "x" * 300))  # entieres pour l'app
         self.assertIn("ui/initialize", app[0].text)  # type: ignore[union-attr]
 
     async def test_an_error_reaches_the_app_as_text_only(self) -> None:

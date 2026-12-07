@@ -23,7 +23,6 @@ vivia-lineage-coverage = "vivia.lineage.coverage:main"
 vivia-retrodoc = "vivia.retrodoc.cli:main"
 vivia-feedback-backfill = "vivia.feedback_backfill:main"
 vivia-bench = "vivia.bench.cli:main"
-vivia-optimize = "vivia.optimize:main"
 
 [dependency-groups]
 ops = ["httpx>=0.28"]

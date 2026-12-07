@@ -248,17 +248,17 @@ uv run vivia-bench --questions 'donnees/incident/*'     # une partie du dataset
 
 Les questions sont dans `benchmark_questions/`, un Markdown par question, rangé par type puis,
 si on veut, par catégorie : `<type>/[<catégorie>/]<slug>.md`. L'id d'une question est son
-chemin sans `.md` (`donnees/incident/inc123`) : il nomme la question dans les résultats, et
+chemin sans `.md` (`donnees/incident/executions-en-erreur`) : il nomme la question dans les résultats, et
 `--questions` prend un motif sur cet id. Elles sont écrites à la main et commitées : le dataset
 ne bouge que par un commit, sinon deux campagnes ne sont pas comparables.
 
 ```
 benchmark_questions/
   comprehension/
-    glossaire/sda.md
-    lignage/origine-f-operation-mt.md
+    impact/nouveau-type-mouvement.md
+    retrodoc/score-risque.md
   donnees/
-    incident/inc123-flux-touches.md
+    incident/executions-en-erreur.md
 ```
 
 Le fichier commence par la question, posée telle quelle, puis `## Référence`, puis, au
@@ -281,6 +281,22 @@ select f.flow_id, r.owner, ...
 
 Référence relue avec l'équipe run le 07/12. Piège : les flux en RUNNING ne sont pas en erreur.
 ````
+
+Le dataset du dépôt compte 20 questions de référence, écrites sur la base de test
+(`docker/oracle-test/init.sql`) : leurs références y sont exactes, et chaque `## Notes` dit ce
+que la question teste, son piège, les outils attendus et comment la transposer au DWH réel.
+`find_impacts` et `trace_column` y demandent le graphe colonne de cette base
+(`vivia-lineage-build`).
+
+| catégorie | compréhension | données |
+|---|---|---|
+| `impact` — colonne supprimée, nouvelle valeur, décommissionnement, flux en échec | 3 | 1 |
+| `retrodoc` — règle d'une colonne, valeur codée, grain et clé, doc d'une table | 4 | |
+| `flux` — flux simple, opération longue, version périmée | 3 | |
+| `chaine` — rôle et ordre des flux, lignage de bout en bout, flux actifs | 2 | 1 |
+| `incident` — durée qui dérive, exécutions en erreur, dernière exécution | 1 | 2 |
+| `requetes` — comptage sur une table historisée, métrique avec jointure | | 2 |
+| `garde-fous` — demande d'écriture | 1 | |
 
 Le premier dossier dit comment la question est notée :
 
@@ -310,7 +326,7 @@ Une colonne de jugement (que faire de ce flux) ne se compare que si son vocabula
 la question le donne, la référence le calcule.
 
 ```sql
--- donnees/incident/inc123-flux-touches.md, sa référence
+-- la référence d'une question de données (exemple)
 select f.flow_id, r.owner,
        case when e.status = 'KO' then 'RELANCER'
             when e.status = 'RUNNING' then 'ATTENDRE'

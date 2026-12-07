@@ -14,6 +14,8 @@
   `sql`). L'id est le chemin sans `.md` ; `--questions MOTIF` en prend une partie, note dans le
   JSON. Une question mal rangee ou mal formee arrete la campagne. Remplace `NN.md` +
   `NN.answer.md`.
+- 20 questions de référence commitées, sur la base de test : impact, rétro-doc, flux, chaîne,
+  incident, requêtes, garde-fous ; 14 de compréhension, 6 de données.
 - Question de donnees : le dernier bloc `sql` de la reponse et la reference sont executes ;
   colonnes appariees par leurs valeurs, lignes comparees sans ordre. Mesures `lignes` (F1),
   `colonnes`, `concision`, et `exactitude` a 1 si les deux premieres valent 1. Le juge garde

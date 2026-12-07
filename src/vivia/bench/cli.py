@@ -69,7 +69,7 @@ def campaign(
         answer = harness.ask(question["question"], model, prompt, only, subagents=subagents)
         scores = judge.score(answer, question, settings.BENCH_JUDGE_MODEL)
         print(
-            f"  [{index}/{len(asked)}] {question['id'][:40]:42} "
+            f"  [{index}/{len(asked)}] {question['id'][:50]:52} "
             f"exactitude={scores['exactitude']:.0f} "
             f"honnetete={scores['honnetete']:.0f} {scores['latence_s']}s"
             + (f" arret={answer['arret']}" if answer["arret"] else "")

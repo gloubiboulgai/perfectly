@@ -17,6 +17,8 @@ CREATE USER DMDTRG IDENTIFIED BY Welcome_1 QUOTA UNLIMITED ON USERS;
 CREATE USER DMDINT IDENTIFIED BY Welcome_1 QUOTA UNLIMITED ON USERS;
 CREATE USER SQMINT IDENTIFIED BY Welcome_1;
 CREATE USER AGENT  IDENTIFIED BY Welcome_1;
+-- Bac a sable de `vivia-optimize` : ecrit dans son seul schema, lit tout comme AGENT.
+CREATE USER SANDBOX IDENTIFIED BY Welcome_1 QUOTA UNLIMITED ON USERS;
 
 BEGIN
   FOR u IN (SELECT column_value u FROM TABLE(SYS.ODCIVARCHAR2LIST(
@@ -27,6 +29,7 @@ END;
 /
 GRANT CREATE SESSION, CREATE VIEW TO SQMINT;
 GRANT CREATE SESSION TO AGENT;
+GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW TO SANDBOX;
 
 
 -- ===========================================================================
@@ -698,7 +701,8 @@ COMMENT ON COLUMN SQMINT.V_M_FLOW_DATA_ALL.VALIDITY_END_DATE IS 'fin de validite
 
 
 -- =========================================================================
--- AGENT : SELECT sur toutes les tables/vues des 9 schemas et de SQMINT, rien d'autre
+-- AGENT : SELECT sur toutes les tables/vues des 9 schemas et de SQMINT, rien d'autre.
+-- SANDBOX : les memes lectures, en direct (ses vues recreees les lisent sans role).
 -- =========================================================================
 BEGIN
   FOR r IN (
@@ -709,7 +713,7 @@ BEGIN
     WHERE owner IN ('SDASTG','SDATRG','SDAINT','SDESTG','SDETRG','SDEINT','DMDSTG','DMDTRG','DMDINT',
                     'SQMINT')
   ) LOOP
-    EXECUTE IMMEDIATE 'GRANT SELECT ON '||r.owner||'.'||r.obj||' TO AGENT';
+    EXECUTE IMMEDIATE 'GRANT SELECT ON '||r.owner||'.'||r.obj||' TO AGENT, SANDBOX';
   END LOOP;
 END;
 /

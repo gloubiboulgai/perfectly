@@ -1,5 +1,20 @@
 # Journal des changements
 
+## 07/12/2026 — `vivia-optimize` : un agent réécrit un flux, mesuré dans un bac à sable
+
+- `src/vivia/optimize.py` + `optimize.md` (prompt) : l'agent du bench reçoit les opérations
+  d'un flux et l'outil local `try_flow`, 5 essais. `make optimize FLUX=...`, ou
+  `--try fichier.json` pour mesurer une réécriture sans agent.
+- Bac à sable : le schéma de `SANDBOX_USER`/`SANDBOX_PASSWORD` (nouveaux réglages), seule
+  connexion qui écrit. `ensure_sandbox` (sqlglot) refuse avant exécution toute écriture dont
+  une cible n'est pas dans ce schéma, ainsi que PL/SQL, autre DDL et instructions multiples.
+- Mesure : version actuelle jouée deux fois, réécriture une fois. Tables finales comparées
+  dans Oracle (lignes, puis `MINUS` dans les deux sens, doublons compris), hors colonnes
+  instables entre les deux versions actuelles. Durées par opération, taille : opérations,
+  tables de staging, nœuds sqlglot.
+- Base de test : compte `SANDBOX` (`Welcome_1`), lecture des tables du DWH et écriture
+  dans son schéma. Recréer le volume pour l'avoir.
+
 ## 07/12/2026 — bench : sous-agents et questions de donnees
 
 - `delegate_task` dans le harness, comme Open WebUI 0.13.5 : memes arguments, prompt systeme

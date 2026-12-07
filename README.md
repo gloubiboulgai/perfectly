@@ -317,6 +317,66 @@ qui délègue plusieurs tâches est surestimée.
 Pour l'agent réellement déployé, c'est la télémétrie qui répond : les traces par tour et les
 votes 👍/👎 remontent dans Phoenix (voir ci-dessus).
 
+## Optimisation de flux
+
+`vivia-optimize` confie un flux à un agent (la boucle du bench, prompt
+`src/vivia/optimize.md`) : il reçoit les opérations valides du flux (`M_OPERATION`, dans
+l'ordre `OPERATION_NR`) et réécrit le flux pour obtenir le même résultat, plus vite et plus
+simplement. L'outil `try_flow` exécute sa réécriture dans un bac à sable et la compare à la
+version actuelle. Il a 5 essais.
+
+```sh
+make optimize FLUX=F_OPERATION                     # CHAINE.FLUX si le flux est dans plusieurs chaines
+uv run --env-file .env vivia-optimize F_OPERATION --try reecriture.json   # sans agent
+```
+
+Le bac à sable est le schéma du compte `SANDBOX_USER` (`SANDBOX_PASSWORD`, même `ORACLE_DSN`),
+en recette : le compte personnel `U...`. C'est la seule connexion qui écrit, et seulement
+là. Avant d'être exécutée, chaque instruction passe par `ensure_sandbox`, qui s'ajoute aux
+droits Oracle. Un SELECT passe. Une écriture passe si elle est de type `CREATE`/`DROP`
+(`TABLE` ou `VIEW`), `INSERT`, `MERGE`, `UPDATE`, `DELETE` ou `TRUNCATE`, et que chacune de ses
+cibles est qualifiée par ce schéma. Tout le reste est refusé, avec un message qui dit quoi
+faire : PL/SQL, autre DDL, `INSERT ALL`, plusieurs instructions, SQL que sqlglot ne lit pas,
+cible non qualifiée.
+
+- **Exécution.** Le flux est rejoué trois fois : la version actuelle deux fois (`REF`, `REF2`),
+  la réécriture une fois (`NEW`). Chaque table écrite par le flux est redirigée vers
+  `<SANDBOX>.<RUN>$<SCHEMA>$<TABLE>`, ainsi que les vues d'interface citées (`V_X`, `V_X$C`,
+  ...), recréées sur ces tables. `#PNDATE#` suit `LOAD_FREQUENCY` de `M_FLOW_DATA` :
+  - `DAILY` : la veille ;
+  - `MONTHLY` : la fin du mois précédent ;
+  - `MONTHLY+10` : le dernier 10 passé.
+
+  Le moteur est imité. Une cible existante est copiée :
+  - vide si sa première opération est un SELECT (rechargement) ;
+  - pleine sinon (incrémental).
+
+  Un SELECT s'insère dans sa cible, ou la crée.
+- **Résultat.** Les tables finales (hors `*STG`) sont comparées dans Oracle : nombre de lignes,
+  puis `MINUS` dans les deux sens sur `GROUP BY` toutes les colonnes avec `COUNT(*)`. Les
+  doublons comptent donc aussi. Les colonnes qui diffèrent entre `REF` et `REF2` (horodatage
+  de chargement, séquence) ne sont pas comparées, ni les LOB. Le rapport les liste.
+- **Propreté.** Sans juge LLM, et sans note unique : nombre d'opérations, de tables de staging,
+  et de nœuds sqlglot du SQL (insensible à la mise en forme).
+
+Une erreur Oracle revient à l'agent avec l'opération et la ligne. Sorties dans
+`artifacts/optimize/<flux>-<horodatage>/` : `actuelle.json` et `reecriture.json` (la version
+actuelle et le dernier essai, au format de `--try` : un essai à la main part de l'un ou de
+l'autre), un `.sql` par opération du dernier essai, et `rapport.json` (référence, chaque essai
+et sa mesure, réponse de l'agent).
+
+**À reprendre avec les précisions sur le framework ETL** (réponses du 07/12/2026) :
+
+- `LOAD_FREQUENCY` est bien la colonne de fréquence ; ses valeurs réelles restent à confirmer
+  (`DAILY`, `MONTHLY`, `MONTHLY+10` sont supposées).
+- Le moteur ne fait pas la même chose pour toutes les opérations : certaines ajoutent (append
+  only), d'autres remplacent toute la table. La règle actuelle (copie vide si la première
+  opération est un SELECT) est donc fausse pour un SELECT en ajout : il faut savoir où le
+  framework le déclare (`INSTRUCTION` ?).
+- Des vues d'interface lisent d'autres vues : la redirection doit suivre plusieurs niveaux.
+- Gabarits : `#PNDATE#`, et des tables en gabarit (`#SCHEMA.TABLE#`, déjà reconnu par
+  `framework`) à remplacer par leur nom réel avant la redirection.
+
 ## Exploration Oracle
 
 Les outils `explore` lisent le DWH avec un compte en lecture seule. La connexion

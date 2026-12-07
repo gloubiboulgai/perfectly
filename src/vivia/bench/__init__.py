@@ -10,7 +10,7 @@ Une chaine, une commande (`vivia-bench`) :
     benchmark_questions/  ->  harness.ask  ->  judge.score  ->  rapport
     le dataset                la reponse       les notes
 
-Les questions (`01.md`) et leurs reponses de reference (`01.answer.md`) sont ecrites a la main
-et commitees : une reference tiree de la reponse d'un modele ne mesurerait que la capacite a
+Les questions et leurs references (`<type>/[<categorie>/]<slug>.md`) sont ecrites a la main et
+commitees : une reference tiree de la reponse d'un modele ne mesurerait que la capacite a
 la repeter, et un dataset qui bouge rend deux campagnes incomparables.
 """

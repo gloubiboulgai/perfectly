@@ -385,36 +385,74 @@ class CampaignTests(unittest.TestCase):
 
 
 class DatasetTests(unittest.TestCase):
-    def test_une_question_et_sa_reference_sont_lues_par_paire(self) -> None:
+    def dataset(self, files: dict[str, str], pattern: str = "*") -> list[dict]:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "02.md").write_text("Que veut dire SDA ?\n", encoding="utf-8")
-            (root / "02.answer.md").write_text(
-                "Sources de donnees applicatives.\n", encoding="utf-8"
-            )
-            (root / "01.md").write_text("Decris D_TIERS.", encoding="utf-8")
-            (root / "01.answer.md").write_text("SEGMENT, PAYS, NOM.", encoding="utf-8")
-            (root / "03.md").write_text("Quels flux sont en erreur ?", encoding="utf-8")
-            (root / "03.sql").write_text("SELECT FLOW_NAME FROM T\n", encoding="utf-8")
-            with mock.patch.object(cli, "QUESTIONS", root):
-                asked = cli.questions()
-        self.assertEqual([q["id"] for q in asked], ["01", "02", "03"])
-        self.assertEqual(asked[1]["question"], "Que veut dire SDA ?")
-        self.assertEqual(asked[1]["reference"], "Sources de donnees applicatives.")
-        self.assertEqual([q["type"] for q in asked], ["comprehension", "comprehension", "donnees"])
-        self.assertEqual(asked[2]["reference"], "SELECT FLOW_NAME FROM T")
+            for name, text in files.items():
+                (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(tmp) / name).write_text(text, encoding="utf-8")
+            with mock.patch.object(cli, "QUESTIONS", Path(tmp)):
+                return cli.questions(pattern)
 
-    def test_il_faut_une_reference_et_une_seule(self) -> None:
-        for references in ([], ["01.answer.md", "01.sql"]):
-            with tempfile.TemporaryDirectory() as tmp:
-                for name in ["01.md", *references]:
-                    (Path(tmp) / name).write_text("Q ?", encoding="utf-8")
-                with (
-                    mock.patch.object(cli, "QUESTIONS", Path(tmp)),
-                    self.assertRaises(SystemExit) as refus,
-                ):
-                    cli.questions()
-                self.assertIn("01.answer.md ou 01.sql", str(refus.exception))
+    def refus(self, files: dict[str, str]) -> str:
+        with self.assertRaises(SystemExit) as refus:
+            self.dataset(files)
+        return str(refus.exception)
+
+    def test_une_question_par_fichier_rangee_par_type(self) -> None:
+        asked = self.dataset(
+            {
+                "comprehension/glossaire/sda.md": (
+                    "Que veut dire SDA ?\n\n## Référence\n\nSources de donnees applicatives.\n"
+                    "\n## Notes\n\nPiege : rien a voir avec SDAT.\n"
+                ),
+                "donnees/incident/inc123.md": (
+                    "Quels flux sont en erreur ?\n\n## Référence\n\n"
+                    "```sql\nSELECT FLOW_NAME\nFROM T\n```\n"
+                ),
+            }
+        )
+        self.assertEqual(
+            [(q["id"], q["type"]) for q in asked],
+            [
+                ("comprehension/glossaire/sda", "comprehension"),
+                ("donnees/incident/inc123", "donnees"),
+            ],
+        )
+        self.assertEqual(asked[0]["question"], "Que veut dire SDA ?")
+        self.assertEqual(asked[0]["reference"], "Sources de donnees applicatives.")  # sans Notes
+        self.assertEqual(asked[1]["reference"], "SELECT FLOW_NAME\nFROM T")
+
+    def test_le_motif_choisit_les_questions(self) -> None:
+        files = {f"{t}/{n}.md": "Q ?\n## Référence\n```sql\nSELECT 1 FROM DUAL\n```" for t, n in
+                 [("donnees", "a"), ("donnees", "b"), ("comprehension", "c")]}  # fmt: skip
+        self.assertEqual(
+            [q["id"] for q in self.dataset(files, "donnees/*")], ["donnees/a", "donnees/b"]
+        )
+        self.assertEqual(self.dataset(files, "*/c"), self.dataset(files, "comprehension/c"))
+
+    def test_une_question_mal_rangee_arrete_la_campagne(self) -> None:
+        # L'ancien format (01.md a la racine) et un type inconnu.
+        for name in ("01.md", "autre/01.md"):
+            self.assertIn("comprehension/ ou donnees/", self.refus({name: "Q ?\n## Référence\nR"}))
+
+    def test_une_question_mal_formee_arrete_la_campagne(self) -> None:
+        for text in (
+            "Q ?",  # pas de reference
+            "Q ?\n## Référence\n",  # reference vide
+            "## Référence\nR",  # pas de question
+            "Q ?\n## Reponse\nR",  # section inconnue
+            "Q ?\n## Notes\nN\n## Référence\nR",  # Notes avant la reference
+        ):
+            self.assertIn("## Référence", self.refus({"comprehension/q.md": text}), text)
+
+    def test_la_reference_d_une_question_de_donnees_est_un_bloc_sql(self) -> None:
+        for reference in (
+            "SELECT 1 FROM DUAL",
+            "```\nSELECT 1 FROM DUAL\n```",
+            "Voici :\n```sql\nSELECT 1\n```",
+        ):
+            message = self.refus({"donnees/q.md": f"Q ?\n## Référence\n{reference}"})
+            self.assertIn("bloc ```sql", message, reference)
 
     def test_les_questions_du_depot_sont_bien_formees(self) -> None:
         for question in cli.questions():

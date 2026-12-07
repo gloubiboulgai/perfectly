@@ -8,8 +8,12 @@
   `--no-subagents` le retire. Les appels du sous-agent sont notes avec ceux de la question,
   marques pour le juge ; le rapport compte delegations et resumes coupes. Sous-agents en
   sequence : latence surestimee.
-- Deux types de question : `NN.answer.md` (comprehension, juge LLM) ou `NN.sql` (donnees). Une
-  reference et une seule, sinon la campagne s'arrete.
+- Dataset : un Markdown par question, `benchmark_questions/<type>/[<categorie>/]<slug>.md` ; la
+  question, `## Référence`, puis `## Notes` (lues ni par le candidat ni par le juge). Le type
+  est le premier dossier : `comprehension` (juge LLM) ou `donnees` (reference : un seul bloc
+  `sql`). L'id est le chemin sans `.md` ; `--questions MOTIF` en prend une partie, note dans le
+  JSON. Une question mal rangee ou mal formee arrete la campagne. Remplace `NN.md` +
+  `NN.answer.md`.
 - Question de donnees : le dernier bloc `sql` de la reponse et la reference sont executes ;
   colonnes appariees par leurs valeurs, lignes comparees sans ordre. Mesures `lignes` (F1),
   `colonnes`, `concision`, et `exactitude` a 1 si les deux premieres valent 1. Le juge garde

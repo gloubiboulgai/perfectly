@@ -243,17 +243,51 @@ make bench                       # tout le dataset, modèle et prompt par défau
 uv run vivia-bench --model qwen3:8b --prompt src/openwebui/prompts/agent.md
 uv run vivia-bench --tools describe_table,run_select   # l'autre axe : le jeu d'outils
 uv run vivia-bench --no-subagents                       # sans délégation à un sous-agent
+uv run vivia-bench --questions 'donnees/incident/*'     # une partie du dataset
 ```
 
-Les questions sont dans `benchmark_questions/`, une par fichier : `01.md` porte la question
-posée telle quelle, et sa référence dit comment la noter. Elles sont écrites à la main et
-commitées : le dataset ne bouge que par un commit, sinon deux campagnes ne sont pas
-comparables. Il faut une référence et une seule, sinon la campagne s'arrête.
+Les questions sont dans `benchmark_questions/`, un Markdown par question, rangé par type puis,
+si on veut, par catégorie : `<type>/[<catégorie>/]<slug>.md`. L'id d'une question est son
+chemin sans `.md` (`donnees/incident/inc123`) : il nomme la question dans les résultats, et
+`--questions` prend un motif sur cet id. Elles sont écrites à la main et commitées : le dataset
+ne bouge que par un commit, sinon deux campagnes ne sont pas comparables.
 
-- `01.answer.md` — question de **compréhension** (que fait cette chaîne, d'où vient cette
-  colonne) : une réponse de référence, que le juge LLM compare à celle de l'agent.
-- `01.sql` — question de **données** (quels flux sont touchés par l'incident, à qui
-  s'adresser) : la requête qui produit le bon résultat. `agent.md` demande à l'agent de finir
+```
+benchmark_questions/
+  comprehension/
+    glossaire/sda.md
+    lignage/origine-f-operation-mt.md
+  donnees/
+    incident/inc123-flux-touches.md
+```
+
+Le fichier commence par la question, posée telle quelle, puis `## Référence`, puis, au
+besoin, `## Notes` : pourquoi cette question, le piège visé, d'où vient la référence. Les notes
+ne sont lues ni par le candidat ni par le juge. Une question mal rangée ou mal formée (pas de
+référence, une autre section, une référence de données qui n'est pas un bloc `sql`) arrête la
+campagne avant la première question.
+
+````md
+L'incident INC123 touche quels flux ? Pour chacun : le responsable, et l'action
+(RELANCER, ATTENDRE ou AUCUNE).
+
+## Référence
+
+```sql
+select f.flow_id, r.owner, ...
+```
+
+## Notes
+
+Référence relue avec l'équipe run le 07/12. Piège : les flux en RUNNING ne sont pas en erreur.
+````
+
+Le premier dossier dit comment la question est notée :
+
+- `comprehension/` (que fait cette chaîne, d'où vient cette colonne) : la référence est une
+  réponse rédigée, que le juge LLM compare à celle de l'agent.
+- `donnees/` (quels flux sont touchés par l'incident, à qui s'adresser) : la référence est un
+  seul bloc `sql`, la requête qui produit le bon résultat. `agent.md` demande à l'agent de finir
   une telle réponse par un dernier bloc `sql` ; c'est cette requête qui est notée, par
   exécution : les deux tournent sur Oracle (`ensure_single_select`, 10 000 lignes et 120 s au
   plus, une lecture coupée est signalée), puis leurs résultats sont comparés. Pas de bloc
@@ -276,8 +310,7 @@ Une colonne de jugement (que faire de ce flux) ne se compare que si son vocabula
 la question le donne, la référence le calcule.
 
 ```sql
--- 02.md : « L'incident INC123 touche quels flux ? Pour chacun : le responsable, et l'action
---          (RELANCER, ATTENDRE ou AUCUNE). »
+-- donnees/incident/inc123-flux-touches.md, sa référence
 select f.flow_id, r.owner,
        case when e.status = 'KO' then 'RELANCER'
             when e.status = 'RUNNING' then 'ATTENDRE'

@@ -7,9 +7,11 @@ que sur le meme dataset : c'est pour cela que `benchmark_questions/` est commite
 
 import argparse
 import json
+import re
 from collections import Counter
 from collections.abc import Iterator
 from datetime import datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
 from statistics import mean
 
@@ -17,31 +19,46 @@ from vivia.bench import harness, judge
 from vivia.settings import settings
 
 QUESTIONS = Path("benchmark_questions")
+TYPES = ("comprehension", "donnees")  # le premier dossier d'une question : comment la noter
+SECTION = re.compile(r"^## +(.+?)\s*$", re.M)  # `## Référence`, puis `## Notes` (facultatif)
+SQL = re.compile(r"```sql\s*\n([^`]*?)\s*```")  # la reference d'une question de donnees
 RUNS = Path("artifacts/bench/runs")
 MESURES = ("exactitude", "honnetete", "latence_s")
-# Une question de donnees (reference `.sql`) est aussi notee sur ses lignes et ses colonnes.
+# Une question de donnees (dossier `donnees/`) est aussi notee sur ses lignes et ses colonnes.
 MESURES_DONNEES = ("lignes", "colonnes", "concision")
 
 
-def questions() -> list[dict]:
-    """Le dataset : `01.md` porte la question ; sa reference est `01.answer.md`, une reponse
-    notee par le juge (`comprehension`), ou `01.sql`, une requete notee par execution
-    (`donnees`). Il en faut une, et une seule."""
-    asked = []
-    for path in sorted(p for p in QUESTIONS.glob("*.md") if not p.name.endswith(".answer.md")):
-        references = (path.with_suffix(".answer.md"), path.with_suffix(".sql"))
-        found = [r for r in references if r.is_file()]
-        if len(found) != 1:
-            raise SystemExit(f"{path} : une reference, {path.stem}.answer.md ou {path.stem}.sql")
-        asked.append(
-            {
-                "id": path.stem,
-                "type": "donnees" if found[0].suffix == ".sql" else "comprehension",
-                "question": path.read_text(encoding="utf-8").strip(),
-                "reference": found[0].read_text(encoding="utf-8").strip(),
-            }
-        )
-    return asked
+def questions(pattern: str = "*") -> list[dict]:
+    """Le dataset : un Markdown par question, `<type>/[<categorie>/]<slug>.md`, dont l'id est le
+    chemin sans `.md`. `pattern` (motif sur l'id, ex. `donnees/incident/*`) en prend une partie."""
+    paths = sorted(QUESTIONS.rglob("*.md"))
+    ids = [path.relative_to(QUESTIONS).with_suffix("").as_posix() for path in paths]
+    return [
+        read(path, id_) for path, id_ in zip(paths, ids, strict=True) if fnmatchcase(id_, pattern)
+    ]
+
+
+def read(path: Path, id_: str) -> dict:
+    """La question, puis `## Référence`, puis `## Notes` (pour les humains : ni le candidat ni le
+    juge ne les lisent). `comprehension` : une reponse, que le juge compare ; `donnees` : un seul
+    bloc `sql`, note par execution. Une question mal formee arrete la campagne."""
+    kind, _, slug = id_.partition("/")
+    if kind not in TYPES or not slug:
+        raise SystemExit(f"{path} : a ranger dans {QUESTIONS}/comprehension/ ou donnees/")
+    question, *sections = SECTION.split(path.read_text(encoding="utf-8"))
+    titles, bodies = sections[::2], [body.strip() for body in sections[1::2]]
+    if (
+        titles not in (["Référence"], ["Référence", "Notes"])
+        or not question.strip()
+        or not bodies[0]
+    ):
+        raise SystemExit(f"{path} : la question, `## Référence` et sa reponse, `## Notes` au plus")
+    reference = bodies[0]
+    if kind == "donnees":
+        if not (sql := SQL.fullmatch(reference)):
+            raise SystemExit(f"{path} : la reference d'une question de donnees est un bloc ```sql")
+        reference = sql.group(1)
+    return {"id": id_, "type": kind, "question": question.strip(), "reference": reference}
 
 
 def campaign(
@@ -111,11 +128,14 @@ def main() -> None:
     parser.add_argument(
         "--no-subagents", action="store_true", help="sans delegate_task (offert par defaut)"
     )
+    parser.add_argument(
+        "--questions", default="*", help="motif sur l'id des questions (ex. 'donnees/incident/*')"
+    )
     args = parser.parse_args()
 
-    asked = questions()
+    asked = questions(args.questions)
     if not asked:
-        raise SystemExit(f"aucune question dans {QUESTIONS}/ : ajouter 01.md et 01.answer.md")
+        raise SystemExit(f"aucune question {args.questions!r} dans {QUESTIONS}/ (voir README)")
     prompt = Path(args.prompt).read_text(encoding="utf-8")
     only = args.tools.split(",") if args.tools else None
     subagents = not args.no_subagents
@@ -126,7 +146,7 @@ def main() -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     offerts = [s["function"]["name"] for s in harness.tools(only)]
     meta = {"modele": args.model, "prompt": args.prompt, "outils": offerts,
-            "sous_agents": subagents}  # fmt: skip
+            "sous_agents": subagents, "questions": args.questions}  # fmt: skip
     # Ecrit a chaque question : un timeout a la derniere ne doit pas emporter la campagne.
     results: list[dict] = []
     for result in campaign(asked, args.model, prompt, only, subagents):

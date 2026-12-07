@@ -7,7 +7,7 @@ Réponse de référence :
 Outils appelés par l'agent :
 {% if outils %}
 {% for appel in outils %}
-- {{ appel.nom }}({{ appel.arguments }})
+- {% if appel.sous_agent %}[sous-agent] {% endif %}{{ appel.nom }}({{ appel.arguments }})
 {% endfor %}
 {% else %}
 aucun

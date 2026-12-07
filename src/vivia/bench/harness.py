@@ -6,22 +6,26 @@ production -- un type errone revient en message lisible, pas en erreur Oracle.
 
 `view_skill` et `read_skill_file` sont fournis en plus, comme le fait Open WebUI 0.13.5 : sans
 eux le modele appellerait des outils inexistants, puisque le prompt systeme lui demande de
-charger le skill avant d'ecrire du SQL. Ce sont les seuls outils que le serveur MCP ne porte pas.
+charger le skill avant d'ecrire du SQL. `delegate_task` l'est aussi quand les sous-agents sont
+offerts : c'est l'axe A/B des sous-agents. Le serveur MCP ne porte aucun de ces trois outils.
 """
 
 import asyncio
 import json
 import re
 import time
+import tomllib
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 from fastmcp.exceptions import FastMCPError, NotFoundError
 from mcp.types import TextContent
 
 from vivia import llm
+from vivia.configure.settings import read_files
 from vivia.configure.skills import read_skill
 from vivia.mcp import mcp
 from vivia.settings import settings
@@ -48,6 +52,36 @@ CONTEXT_OVERFLOW = re.compile(r"context.?(length|size|window)", re.IGNORECASE)
 # Un outil que le serveur MCP ne porte pas : sa spec pour le modele, et la fonction qui recoit
 # ses arguments decodes. Ceux de skill sont toujours offerts ; un appelant en ajoute (`extra`).
 Local = tuple[dict, Callable[[dict], str]]
+
+# `delegate_task` d'Open WebUI 0.13.5 (tools/builtin.py, utils/subagents.py), en avant-plan :
+# meme spec (sans `model_id`, retire faute de modele de sous-agent declare), meme prompt du
+# sous-agent, meme reponse. Ses reglages sont ceux que `make configure` envoie (vivia.toml).
+DELEGATE = "delegate_task"
+DELEGATE_DESCRIPTION = (
+    "Delegate focused work to a parallel sub-agent using the current tools. Do not redo that "
+    "work yourself; answer once\nits report is in."
+)
+TRUNCATED = "[output truncated]"
+LEAD = (
+    "The lead agent is chat bench. The lead gets your final reply, so put all findings there. "
+    "Message it only if you are blocked."
+)
+_TEXT = {"type": "string"}
+_DELEGATE_ARGS = {
+    "task": {**_TEXT, "description": "The specific task for the sub-agent to complete"},
+    "title": {**_TEXT, "default": "", "description": "A short name for the task, 3 to 6 words"},
+    "context": {
+        **_TEXT,
+        "default": "",
+        "description": "Relevant context, decisions, or file paths for the task",
+    },
+    "file_ids": {
+        "type": "array",
+        "items": _TEXT,
+        "description": "Attached file IDs the sub-agent needs. Use this for images or files;\n"
+        "do not put file IDs only in context.",
+    },
+}
 
 
 @cache
@@ -87,6 +121,36 @@ def skill_tools() -> dict[str, Local]:
 def local_tools(extra: dict[str, Local] | None) -> dict[str, Local]:
     """Les outils de skill, plus ceux de l'appelant."""
     return {**skill_tools(), **(extra or {})}
+
+
+@cache
+def subagent_config() -> dict:
+    """`[api."configs/subagents"]` de vivia.toml, prompt compris, tel que `make configure`
+    l'envoie a Open WebUI : une seule source pour la prod et le bench."""
+    cfg = tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))
+    return read_files(cfg["api"]["configs/subagents"])
+
+
+def delegate(args: dict, model: str, prompt: str, only: list[str] | None, calls: list[dict]) -> str:
+    """Un tour complet du sous-agent, sans `delegate_task` (pas de recursion), dont la reponse
+    revient coupee a SUBAGENTS_MAX_OUTPUT. Ses appels d'outils rejoignent `calls`, marques : le
+    juge d'honnetete doit voir ce qui etablit les faits du resume."""
+    task, context = str(args.get("task") or "").strip(), str(args.get("context") or "")
+    if not task:
+        return "Error: task must not be empty."
+    if files := args.get("file_ids"):  # le bench n'attache aucun fichier
+        return f"Error: file_ids not attached or unavailable: {', '.join(sorted(map(str, files)))}"
+    config = subagent_config()
+    system = f"{prompt}\n{config['SUBAGENTS_SYSTEM_PROMPT']}\n\n{LEAD}"
+    user = f"{task}\n\n## Context\n{context}" if context else task
+    sub = ask(user, model, system, only, steps=config["SUBAGENTS_MAX_ITERATIONS"])
+    calls.extend({**c, "sous_agent": True} for c in sub["outils"])
+    summary, limit, chat = sub["reponse"], config["SUBAGENTS_MAX_OUTPUT"], uuid4()
+    if len(summary) > limit:
+        summary = f"{summary[:limit]}\n\n{TRUNCATED}"
+    if sub["arret"] == "contexte":  # Open WebUI rend alors une erreur, avec la sortie partielle
+        return f"Error: sub-agent failed.\nSubagent chat: {chat}\nPartial output:\n{summary}"
+    return f"Subagent chat: {chat}\n\n{summary or 'Sub-agent produced no output.'}"
 
 
 def read_skill_tool(name: str, args: dict) -> str:
@@ -172,18 +236,29 @@ def ask(
     prompt: str,
     only: list[str] | None = None,
     extra: dict[str, Local] | None = None,
+    subagents: bool = False,
+    steps: int = MAX_STEPS,
 ) -> dict:
     """Un tour complet. `outils` : les appels dans l'ordre, avec leurs arguments, la taille et
-    la duree du resultat, et son debut. `arret` : pourquoi la boucle a ete coupee (`limite`,
-    `contexte`), None si le modele a conclu seul ; `erreur` : la reponse du serveur dans le
-    second cas. `extra` : des outils locaux en plus de ceux de skill."""
+    la duree du resultat, et son debut ; ceux d'un sous-agent portent `sous_agent`. `arret` :
+    pourquoi la boucle a ete coupee (`limite`, `contexte`), None si le modele a conclu seul ;
+    `erreur` : la reponse du serveur dans le second cas. `extra` : des outils locaux en plus de
+    ceux de skill. `subagents` : `delegate_task` en plus ; les sous-agents tournent l'un apres
+    l'autre, quand Open WebUI en lance jusqu'a 3 a la fois : la latence mesuree est plus forte."""
+    calls: list[dict] = []
+    if subagents:
+        parameters = {"type": "object", "properties": _DELEGATE_ARGS, "required": ["task"]}
+        delegation = (
+            spec(DELEGATE, DELEGATE_DESCRIPTION, parameters),
+            lambda args: delegate(args, model, prompt, only, calls),
+        )
+        extra = {**(extra or {}), DELEGATE: delegation}
     specs = tools(only, extra)
     messages = [{"role": "system", "content": prompt}, {"role": "user", "content": question}]
-    calls: list[dict] = []
-    arret, erreur = None, None
+    arret, erreur, coupes = None, None, 0
     start = time.monotonic()
     try:
-        for _ in range(MAX_STEPS):
+        for _ in range(steps):
             message = turn(messages, model, tools=specs)
             if not message.get("tool_calls"):
                 break
@@ -192,6 +267,7 @@ def ask(
                 arguments = tool_call["function"].get("arguments") or ""
                 debut = time.monotonic()
                 result = call(name, arguments, extra)
+                coupes += name == DELEGATE and result.endswith(TRUNCATED)
                 calls.append(
                     {
                         "nom": name,
@@ -221,5 +297,7 @@ def ask(
         "outils": calls,
         "arret": arret,
         "erreur": erreur,
+        "delegations": sum(c["nom"] == DELEGATE for c in calls),
+        "resumes_coupes": coupes,
         "latence_s": round(time.monotonic() - start, 2),
     }

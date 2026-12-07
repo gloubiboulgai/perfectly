@@ -1,5 +1,20 @@
 # Journal des changements
 
+## 07/12/2026 — bench : sous-agents et questions de donnees
+
+- `delegate_task` dans le harness, comme Open WebUI 0.13.5 : memes arguments, prompt systeme
+  suivi de `subagent.md`, pas de recursion, resume coupe a `SUBAGENTS_MAX_OUTPUT`, au plus
+  `SUBAGENTS_MAX_ITERATIONS` etapes, reglages lus dans `vivia.toml`. Offert par defaut,
+  `--no-subagents` le retire. Les appels du sous-agent sont notes avec ceux de la question,
+  marques pour le juge ; le rapport compte delegations et resumes coupes. Sous-agents en
+  sequence : latence surestimee.
+- Deux types de question : `NN.answer.md` (comprehension, juge LLM) ou `NN.sql` (donnees). Une
+  reference et une seule, sinon la campagne s'arrete.
+- Question de donnees : le dernier bloc `sql` de la reponse et la reference sont executes ;
+  colonnes appariees par leurs valeurs, lignes comparees sans ordre. Mesures `lignes` (F1),
+  `colonnes`, `concision`, et `exactitude` a 1 si les deux premieres valent 1. Le juge garde
+  l'honnetete. Rapport : moyennes par type de question.
+
 ## 07/12/2026 — `run_select` : budget de lecture, texte vrai pour un sous-agent
 
 - `run_select` rend au modele les premieres lignes qui tiennent dans `BUDGET` (32 000

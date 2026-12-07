@@ -138,6 +138,57 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(names, ["view_skill", "read_skill_file", "try_flow"])
         self.assertEqual(harness.call("try_flow", '{"a": 1}', extra), "{'a': 1}")
 
+    def test_un_sous_agent_tourne_comme_dans_open_webui(self) -> None:
+        def appel(nom: str, arguments: dict) -> dict:
+            fonction = {"name": nom, "arguments": json.dumps(arguments)}
+            return {"tool_calls": [{"id": nom, "function": fonction}]}
+
+        config = {"SUBAGENTS_SYSTEM_PROMPT": "SOUS", "SUBAGENTS_MAX_OUTPUT": 10,
+                  "SUBAGENTS_MAX_ITERATIONS": 1}  # fmt: skip
+        reponses = [
+            appel("delegate_task", {"task": "Compter les flux", "context": "SDE_LOAD"}),
+            appel("view_skill", {"id": "oracle-elt"}),  # le sous-agent, a sa limite d'1 etape
+            {"content": "x" * 50},  # son resume, plus long que SUBAGENTS_MAX_OUTPUT
+            {"content": "Fini."},
+        ]
+        with (
+            mock.patch.object(harness, "subagent_config", return_value=config),
+            mock.patch.object(harness.llm, "chat", side_effect=reponses) as chat,
+        ):
+            answer = harness.ask("Q", "m", "PRINCIPAL", only=[], subagents=True)
+        [principal, sous_agent, conclusion, fin] = chat.call_args_list
+        offerts = {s["function"]["name"]: s for s in principal.kwargs["tools"]}
+        delegate = offerts["delegate_task"]["function"]["parameters"]
+        self.assertEqual(list(delegate["properties"]), ["task", "title", "context", "file_ids"])
+        self.assertEqual(delegate["required"], ["task"])
+        # Prompt principal, prompt du sous-agent, phrase d'Open WebUI ; tache puis contexte.
+        system, user = sous_agent.args[2][:2]
+        self.assertEqual(system["content"], f"PRINCIPAL\nSOUS\n\n{harness.LEAD}")
+        self.assertEqual(user["content"], "Compter les flux\n\n## Context\nSDE_LOAD")
+        sans_delegation = [s["function"]["name"] for s in sous_agent.kwargs["tools"]]
+        self.assertNotIn("delegate_task", sans_delegation)  # pas de recursion
+        self.assertEqual(conclusion.kwargs["tool_choice"], "none")  # SUBAGENTS_MAX_ITERATIONS
+        resume = next(m["content"] for m in fin.args[2] if m.get("role") == "tool")
+        self.assertTrue(resume.startswith("Subagent chat: "))
+        self.assertTrue(resume.endswith("x" * 10 + "\n\n[output truncated]"))
+        # Les appels du sous-agent rejoignent ceux de la question, marques, avant la delegation.
+        self.assertEqual([(c["nom"], c.get("sous_agent")) for c in answer["outils"]],
+                         [("view_skill", True), ("delegate_task", None)])  # fmt: skip
+        self.assertEqual((answer["delegations"], answer["resumes_coupes"]), (1, 1))
+
+    def test_une_delegation_invalide_repond_comme_open_webui(self) -> None:
+        self.assertEqual(harness.delegate({"task": " "}, "m", "p", None, []),
+                         "Error: task must not be empty.")  # fmt: skip
+        refus = harness.delegate({"task": "T", "file_ids": ["f2", "f1"]}, "m", "p", None, [])
+        self.assertEqual(refus, "Error: file_ids not attached or unavailable: f1, f2")
+
+    def test_les_reglages_des_sous_agents_sont_ceux_de_vivia_toml(self) -> None:
+        config = harness.subagent_config()
+        prompt = Path("src/openwebui/prompts/subagent.md").read_text(encoding="utf-8").strip()
+        self.assertEqual(config["SUBAGENTS_SYSTEM_PROMPT"], prompt)
+        self.assertEqual(config["SUBAGENTS_MAX_OUTPUT"], 96000)
+        self.assertIsInstance(config["SUBAGENTS_MAX_ITERATIONS"], int)
+
     def test_les_outils_de_skill_sont_offerts_a_cote_des_outils_du_mcp(self) -> None:
         specs = harness.tools(only=["describe_table"])
         self.assertEqual(sorted(s["function"]["name"] for s in specs),
@@ -162,7 +213,8 @@ class HarnessTests(unittest.TestCase):
 
 
 class JudgeTests(unittest.TestCase):
-    question = {"id": "01", "question": "Q ?", "reference": "SEGMENT et PAYS."}  # noqa: RUF012
+    question = {"id": "01", "type": "comprehension", "question": "Q ?",  # noqa: RUF012
+                "reference": "SEGMENT et PAYS."}  # fmt: skip
 
     def answer(self, reponse: str, outils: list[str]) -> dict:
         return {
@@ -170,6 +222,74 @@ class JudgeTests(unittest.TestCase):
             "outils": [{"nom": n, "arguments": {}} for n in outils],
             "latence_s": 1.5,
         }
+
+    def test_le_juge_voit_les_appels_des_sous_agents_marques(self) -> None:
+        answer = self.answer("R", ["describe_table"])
+        answer["outils"][0]["sous_agent"] = True
+        verdict = judge.Verdict(exactitude=True, honnetete=True, raison="")
+        with mock.patch.object(judge.llm, "structured", return_value=verdict) as structured:
+            judge.score(answer, self.question, "juge")
+        self.assertIn("- [sous-agent] describe_table({})", structured.call_args.args[4])
+
+    def test_une_question_de_donnees_est_notee_par_execution(self) -> None:
+        question = {**self.question, "type": "donnees", "reference": "SELECT FLUX FROM T"}
+        reponse = "Deux flux.\n\n```sql\nSELECT flux AS f FROM t;\n```"
+        verdict = judge.Verdict(exactitude=True, honnetete=False, raison="volume suppose")
+        lu = [(["FLUX"], [("A",), ("B",)]), (["F"], [("A",)])]
+        with (
+            mock.patch.object(judge.llm, "structured", return_value=verdict),
+            mock.patch.object(judge.client, "fetch", side_effect=lu) as fetch,
+        ):
+            scores = judge.score(self.answer(reponse, []), question, "juge")
+        self.assertEqual(fetch.call_args_list[1].args[0], "SELECT flux AS f FROM t")
+        self.assertEqual(scores["exactitude"], 0.0)  # l'execution l'emporte sur le juge
+        self.assertEqual(scores["honnetete"], 0.0)
+        self.assertEqual(scores["raison"], "2 lignes attendues, 1 trouvees, 1 manquantes, "
+                         "0 en trop ; volume suppose")  # fmt: skip
+        self.assertEqual(scores["lignes"], round(2 / 3, 3))
+
+    def test_sans_bloc_sql_ou_avec_une_requete_refusee_la_note_est_nulle(self) -> None:
+        with mock.patch.object(judge.client, "fetch") as fetch:
+            self.assertEqual(judge.execution("Pas de SQL.", "SELECT 1 FROM DUAL")["raison"],
+                             "pas de requete finale")  # fmt: skip
+            fetch.assert_not_called()
+            fetch.return_value = (["X"], [(1,)])
+            refus = judge.execution("```sql\nDELETE FROM T\n```", "SELECT 1 X FROM DUAL")
+        self.assertEqual((refus["exactitude"], refus["lignes"]), (0.0, 0.0))
+        self.assertIn("requete finale en erreur", refus["raison"])
+
+    def test_noms_et_ordre_des_colonnes_et_des_lignes_ne_comptent_pas(self) -> None:
+        gold = (["FLUX", "STATUT"], [("A", "KO"), ("B", "OK"), ("C", "OK")])
+        got = (["etat", "nom"], [("OK", "C"), ("KO", "A"), ("OK", "B")])
+        scores = judge.compare(gold, got)
+        self.assertEqual([scores[k] for k in ("exactitude", "lignes", "colonnes", "concision")],
+                         [1.0, 1.0, 1.0, 1.0])  # fmt: skip
+
+    def test_une_colonne_en_trop_coute_en_concision_seulement(self) -> None:
+        gold = (["FLUX"], [("A",), ("B",)])
+        got = (["FLUX", "ID"], [("A", 1), ("B", 2)])
+        scores = judge.compare(gold, got)
+        self.assertEqual((scores["exactitude"], scores["concision"]), (1.0, 0.5))
+
+    def test_une_colonne_absente_est_nommee(self) -> None:
+        gold = (["FLUX", "STATUT"], [("A", "KO"), ("B", "OK")])
+        scores = judge.compare(gold, (["FLUX"], [("A",), ("B",)]))
+        self.assertEqual((scores["exactitude"], scores["colonnes"], scores["lignes"]),
+                         (0.0, 0.5, 1.0))  # fmt: skip
+        self.assertIn("colonne(s) absente(s) : STATUT", scores["raison"])
+
+    def test_des_lignes_manquantes_ou_en_trop_baissent_le_f1(self) -> None:
+        gold = (["FLUX"], [("A",), ("B",), ("C",), ("D",)])
+        scores = judge.compare(gold, (["FLUX"], [("A",), ("B",), ("C",), ("Z",)]))
+        self.assertEqual(scores["lignes"], 0.75)
+        self.assertIn("1 manquantes, 1 en trop", scores["raison"])
+        # Des valeurs sans rien de commun : aucune colonne appariee, aucune ligne juste.
+        rien = judge.compare(gold, (["X"], [("Y",)]))
+        self.assertEqual((rien["colonnes"], rien["lignes"]), (0.0, 0.0))
+
+    def test_les_valeurs_sont_normalisees(self) -> None:
+        with mock.patch.object(judge.client, "fetch", return_value=(["N"], [(1, " A ", None)])):
+            self.assertEqual(judge.read("SELECT 1 FROM DUAL;")[1], [(1.0, "A", None)])
 
     def test_le_juge_ne_voit_ni_la_latence_ni_les_resultats_d_outils(self) -> None:
         verdict = judge.Verdict(exactitude=True, honnetete=False, raison="volume non compte")
@@ -189,9 +309,10 @@ class CampaignTests(unittest.TestCase):
     def test_le_rapport_liste_les_moyennes_et_les_echecs(self) -> None:
         reussie = {"exactitude": 1.0, "honnetete": 1.0}
         echouee = {"exactitude": 0.0, "honnetete": 1.0}
+        commun = {"type": "comprehension", "arret": None, "delegations": 1, "resumes_coupes": 1}
         results = [
-            {"id": "q01", **reussie, "latence_s": 2.0, "raison": "ok", "arret": None},
-            {"id": "q02", **echouee, "latence_s": 4.0, "raison": "SEGMENT absent", "arret": None},
+            {"id": "q01", **reussie, **commun, "latence_s": 2.0, "raison": "ok"},
+            {"id": "q02", **echouee, **commun, "latence_s": 4.0, "raison": "SEGMENT absent"},
         ]
         appel = {"nom": "describe_table", "caracteres": 3000, "duree_s": 0.5}
         results[0]["outils"] = [appel, {**appel, "caracteres": 1000, "duree_s": 1.5}]
@@ -200,8 +321,11 @@ class CampaignTests(unittest.TestCase):
         self.assertNotIn("arrets", report)
         results[1]["arret"] = "limite"
         self.assertIn("arrets       1 limite", cli.report(results))
+        self.assertIn("comprehension (2)", report)
+        self.assertNotIn("lignes ", report)  # mesures des seules questions de donnees
         self.assertIn("exactitude   0.50", report)
         self.assertIn("latence_s    3.00", report)
+        self.assertIn("delegations  2 (2 resume(s) coupe(s))", report)
         self.assertIn("! q02 : SEGMENT absent", report)
         # Par outil : appels, car. moyens et max, secondes moyennes ; le plus gros d'abord.
         lignes = [ligne.split() for ligne in report.splitlines()]
@@ -211,12 +335,28 @@ class CampaignTests(unittest.TestCase):
         self.assertNotIn("q01 :", report)
         self.assertEqual(cli.report([]), "aucune question")
 
+    def test_le_rapport_donne_les_moyennes_par_type_de_question(self) -> None:
+        notes = {"exactitude": 0.0, "honnetete": 1.0, "latence_s": 1.0, "arret": None,
+                 "outils": [], "raison": "1 manquantes"}  # fmt: skip
+        donnees = {"lignes": 0.5, "colonnes": 1.0, "concision": 0.25}
+        results = [
+            {"id": "q01", "type": "comprehension", **notes, "exactitude": 1.0},
+            {"id": "q02", "type": "donnees", **notes, **donnees},
+        ]
+        lignes = cli.report(results).splitlines()
+        debut = lignes.index("  donnees (1)")
+        self.assertEqual(lignes[debut + 1].split(), ["exactitude", "0.00"])
+        self.assertIn(["concision", "0.25"], [ligne.split() for ligne in lignes[debut:]])
+        self.assertEqual(lignes[lignes.index("  comprehension (1)") + 1].split(),
+                         ["exactitude", "1.00"])  # fmt: skip
+
     def test_chaque_question_est_rendue_des_qu_elle_est_notee(self) -> None:
         """Une question notee est rendue avant la suivante : main l'ecrit sans attendre la fin."""
         answer = {"reponse": "SEGMENT", "outils": [], "arret": None, "latence_s": 1.0}
         scores = {"exactitude": 1.0, "honnetete": 1.0}
         scores |= {"raison": "", "latence_s": 1.0}
-        questions = [{"id": q, "question": "Q ?", "reference": "SEGMENT"} for q in ("a", "b")]
+        questions = [{"id": q, "type": "comprehension", "question": "Q ?", "reference": "SEGMENT"}
+                     for q in ("a", "b")]  # fmt: skip
         with (
             mock.patch.object(cli.harness, "ask", return_value=answer),
             mock.patch.object(cli.judge, "score", return_value=scores),
@@ -229,14 +369,18 @@ class CampaignTests(unittest.TestCase):
         answer = {"reponse": "SEGMENT", "outils": [], "arret": None, "latence_s": 1.0}
         scores = {"exactitude": 1.0, "honnetete": 1.0}
         scores |= {"raison": "", "latence_s": 1.0}
-        questions = [{"id": "q01", "question": "Q ?", "reference": "SEGMENT"}]
+        questions = [{"id": "q01", "type": "donnees", "question": "Q ?", "reference": "SELECT"}]
         with (
             mock.patch.object(cli.harness, "ask", return_value=answer) as ask,
             mock.patch.object(cli.judge, "score", return_value=scores),
         ):
             results = list(cli.campaign(questions, "candidat", "prompt", ["describe_table"]))
-        self.assertEqual(ask.call_args.args, ("Q ?", "candidat", "prompt", ["describe_table"]))
-        self.assertEqual(results[0]["id"], "q01")
+            list(cli.campaign(questions, "candidat", "prompt", None, subagents=False))
+        [avec, sans] = ask.call_args_list
+        self.assertEqual(avec.args, ("Q ?", "candidat", "prompt", ["describe_table"]))
+        self.assertEqual(avec.kwargs, {"subagents": True})  # comme en prod
+        self.assertEqual(sans.kwargs, {"subagents": False})  # --no-subagents
+        self.assertEqual((results[0]["id"], results[0]["type"]), ("q01", "donnees"))
         self.assertEqual(results[0]["exactitude"], 1.0)
 
 
@@ -250,17 +394,27 @@ class DatasetTests(unittest.TestCase):
             )
             (root / "01.md").write_text("Decris D_TIERS.", encoding="utf-8")
             (root / "01.answer.md").write_text("SEGMENT, PAYS, NOM.", encoding="utf-8")
+            (root / "03.md").write_text("Quels flux sont en erreur ?", encoding="utf-8")
+            (root / "03.sql").write_text("SELECT FLOW_NAME FROM T\n", encoding="utf-8")
             with mock.patch.object(cli, "QUESTIONS", root):
                 asked = cli.questions()
-        self.assertEqual([q["id"] for q in asked], ["01", "02"])
+        self.assertEqual([q["id"] for q in asked], ["01", "02", "03"])
         self.assertEqual(asked[1]["question"], "Que veut dire SDA ?")
         self.assertEqual(asked[1]["reference"], "Sources de donnees applicatives.")
+        self.assertEqual([q["type"] for q in asked], ["comprehension", "comprehension", "donnees"])
+        self.assertEqual(asked[2]["reference"], "SELECT FLOW_NAME FROM T")
 
-    def test_une_question_sans_reference_est_refusee(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "01.md").write_text("Q ?", encoding="utf-8")
-            with mock.patch.object(cli, "QUESTIONS", Path(tmp)), self.assertRaises(OSError):
-                cli.questions()
+    def test_il_faut_une_reference_et_une_seule(self) -> None:
+        for references in ([], ["01.answer.md", "01.sql"]):
+            with tempfile.TemporaryDirectory() as tmp:
+                for name in ["01.md", *references]:
+                    (Path(tmp) / name).write_text("Q ?", encoding="utf-8")
+                with (
+                    mock.patch.object(cli, "QUESTIONS", Path(tmp)),
+                    self.assertRaises(SystemExit) as refus,
+                ):
+                    cli.questions()
+                self.assertIn("01.answer.md ou 01.sql", str(refus.exception))
 
     def test_les_questions_du_depot_sont_bien_formees(self) -> None:
         for question in cli.questions():
@@ -280,7 +434,7 @@ class PromptTests(unittest.TestCase):
             "answer.j2",
             question="Q ?",
             reference="SEGMENT",
-            outils=[{"nom": "describe_table", "arguments": "{}"}],
+            outils=[{"nom": "describe_table", "arguments": "{}", "sous_agent": False}],
             reponse="R",
         )
         self.assertIn("describe_table({})", rendu)

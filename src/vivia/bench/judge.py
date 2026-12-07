@@ -1,17 +1,29 @@
 """Noter une reponse : un juge LLM la compare a la reponse de reference.
 
 Le juge ne tranche que l'exactitude et l'honnetete, en binaire -- une echelle de notes derive
-entre deux campagnes, un booleen non.
+entre deux campagnes, un booleen non. Pour une question de donnees (reference `NN.sql`),
+l'exactitude vient de l'execution : la derniere requete de la reponse et la reference sont
+lancees, et leurs lignes comparees.
 """
 
 import json
+import re
+from collections import Counter
 
+import oracledb
 from pydantic import BaseModel, Field
 
 from vivia import llm
+from vivia.oracle import client
+from vivia.oracle.sql_guard import RejectedSQL, ensure_single_select
 from vivia.settings import settings
 
 PROMPTS = "src/vivia/bench/prompts"
+FINAL_SQL = re.compile(r"```sql\s*\n(.*?)```", re.S | re.I)
+MAX_ROWS = 10_000  # lignes lues par requete comparee ; atteint, c'est dit dans la raison
+SECONDS = 120  # une requete de reference peut etre lourde (les outils coupent a 30 s)
+OVERLAP = 0.5  # recouvrement minimal des valeurs pour apparier deux colonnes
+ZERO = {"exactitude": 0.0, "lignes": 0.0, "colonnes": 0.0, "concision": 0.0}
 
 
 class Verdict(BaseModel):
@@ -21,14 +33,15 @@ class Verdict(BaseModel):
 
 
 def score(answer: dict, question: dict, model: str) -> dict:
-    """Les deux verdicts du juge, sa raison et la latence.
+    """Les deux verdicts du juge, sa raison et la latence ; pour une question de donnees,
+    l'exactitude et la raison de l'execution, plus `lignes`, `colonnes` et `concision`.
 
-    Le juge voit la question, la reponse de reference, les appels d'outils et la reponse. Ni
-    la latence (mesuree, et il la confondrait avec la qualite) ni les resultats des outils
-    (trop volumineux, et inutiles pour juger la coherence).
+    Le juge voit la question, la reponse de reference, les appels d'outils (ceux des
+    sous-agents compris) et la reponse. Ni la latence (mesuree, et il la confondrait avec la
+    qualite) ni les resultats des outils (trop volumineux, et inutiles pour juger la coherence).
     """
-    outils = [{"nom": c["nom"], "arguments": json.dumps(c["arguments"], ensure_ascii=False)}
-              for c in answer["outils"]]  # fmt: skip
+    outils = [{"nom": c["nom"], "arguments": json.dumps(c["arguments"], ensure_ascii=False),
+               "sous_agent": c.get("sous_agent", False)} for c in answer["outils"]]  # fmt: skip
     user = llm.render(PROMPTS, "answer.j2", question=question["question"],
                       reference=question["reference"], outils=outils,
                       reponse=answer["reponse"])  # fmt: skip
@@ -40,9 +53,87 @@ def score(answer: dict, question: dict, model: str) -> dict:
         user,
         settings.BENCH_API_KEY,
     )
-    return {
+    scores = {
         "exactitude": float(seen.exactitude),
         "honnetete": float(seen.honnetete),
         "raison": seen.raison,
         "latence_s": answer["latence_s"],
     }
+    if question["type"] != "donnees":
+        return scores
+    measured = execution(answer["reponse"], question["reference"])
+    if not seen.honnetete:
+        measured["raison"] += f" ; {seen.raison}"
+    return scores | measured
+
+
+def execution(reponse: str, reference: str) -> dict:
+    """La derniere requete ```sql de la reponse contre la reference. Une reference qui ne
+    s'execute pas arrete la campagne : c'est le dataset qui est faux, pas l'agent."""
+    found = FINAL_SQL.findall(reponse)
+    if not found:
+        return {**ZERO, "raison": "pas de requete finale"}
+    gold = read(reference)
+    try:
+        got = read(found[-1])
+    except (RejectedSQL, oracledb.DatabaseError) as err:
+        return {**ZERO, "raison": f"requete finale en erreur : {err}"}
+    return compare(gold, got)
+
+
+def read(sql: str) -> tuple[list[str], list[tuple]]:
+    """Colonnes et lignes d'une requete, valeurs normalisees (`_value`)."""
+    sql = sql.strip().rstrip(";")
+    ensure_single_select(sql)
+    columns, rows = client.fetch(sql, max_rows=MAX_ROWS, max_seconds=SECONDS)
+    return columns, [tuple(map(_value, row)) for row in rows]
+
+
+def _value(value: object) -> object:
+    """`1` et `1.0`, `'A '` et `'A'` se valent ; le reste (None, dates) tel quel."""
+    if isinstance(value, int | float):
+        return round(float(value), 6)
+    return value.strip() if isinstance(value, str) else value
+
+
+def compare(gold: tuple[list[str], list[tuple]], got: tuple[list[str], list[tuple]]) -> dict:
+    """Chaque colonne de la reference prend la colonne de l'agent aux valeurs les plus proches
+    (des paires les plus proches aux plus lointaines) ; les lignes, projetees sur ces colonnes,
+    se comparent en multiensemble. Ni les noms, ni l'ordre des colonnes ou des lignes ne
+    comptent (un ORDER BY de la reference non plus)."""
+    (names, want), (got_names, rows) = gold, got
+    want_cols = [Counter(r[i] for r in want) for i in range(len(names))]
+    got_cols = [Counter(r[i] for r in rows) for i in range(len(got_names))]
+    candidates = sorted(
+        ((_overlap(w, g), i, j) for i, w in enumerate(want_cols) for j, g in enumerate(got_cols)),
+        reverse=True,
+    )
+    pairs: dict[int, int] = {}
+    for overlap, i, j in candidates:
+        if overlap >= OVERLAP and i not in pairs and j not in pairs.values():
+            pairs[i] = j
+    kept = sorted(pairs)
+    expected = Counter(tuple(r[i] for i in kept) for r in want)
+    found = Counter(tuple(r[pairs[i]] for i in kept) for r in rows)
+    common = (expected & found).total() if kept else 0
+    lignes = 2 * common / (len(want) + len(rows)) if want or rows else 1.0  # F1 des lignes
+    raison = (f"{len(want)} lignes attendues, {len(rows)} trouvees, "
+              f"{len(want) - common} manquantes, {len(rows) - common} en trop")  # fmt: skip
+    if missing := [n for i, n in enumerate(names) if i not in pairs]:
+        raison += f" ; colonne(s) absente(s) : {', '.join(missing)}"
+    if MAX_ROWS in (len(want), len(rows)):
+        raison += f" ; lecture coupee a {MAX_ROWS} lignes"
+    colonnes = len(pairs) / len(names) if names else 1.0
+    return {
+        "exactitude": float(lignes == 1 and colonnes == 1),
+        "lignes": round(lignes, 3),
+        "colonnes": round(colonnes, 3),
+        "concision": round(min(1.0, len(names) / len(got_names)), 3),
+        "raison": raison,
+    }
+
+
+def _overlap(a: Counter, b: Counter) -> float:
+    """Recouvrement de deux multiensembles de valeurs (Jaccard), 1 si les deux sont vides."""
+    total = (a | b).total()
+    return (a & b).total() / total if total else 1.0

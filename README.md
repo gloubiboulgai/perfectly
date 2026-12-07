@@ -242,12 +242,48 @@ ce que mesure le bench est attribuable à ce qu'on change, pas à la version d'O
 make bench                       # tout le dataset, modèle et prompt par défaut
 uv run vivia-bench --model qwen3:8b --prompt src/openwebui/prompts/agent.md
 uv run vivia-bench --tools describe_table,run_select   # l'autre axe : le jeu d'outils
+uv run vivia-bench --no-subagents                       # sans délégation à un sous-agent
 ```
 
 Les questions sont dans `benchmark_questions/`, une par fichier : `01.md` porte la question
-posée telle quelle, `01.answer.md` la réponse de référence. Elles sont écrites à la main et
+posée telle quelle, et sa référence dit comment la noter. Elles sont écrites à la main et
 commitées : le dataset ne bouge que par un commit, sinon deux campagnes ne sont pas
-comparables. Une question sans sa référence arrête la campagne.
+comparables. Il faut une référence et une seule, sinon la campagne s'arrête.
+
+- `01.answer.md` — question de **compréhension** (que fait cette chaîne, d'où vient cette
+  colonne) : une réponse de référence, que le juge LLM compare à celle de l'agent.
+- `01.sql` — question de **données** (quels flux sont touchés par l'incident, à qui
+  s'adresser) : la requête qui produit le bon résultat. `agent.md` demande à l'agent de finir
+  une telle réponse par un dernier bloc `sql` ; c'est cette requête qui est notée, par
+  exécution : les deux tournent sur Oracle (`ensure_single_select`, 10 000 lignes et 120 s au
+  plus, une lecture coupée est signalée), puis leurs résultats sont comparés. Pas de bloc
+  `sql`, ou une requête en erreur : 0, avec la raison.
+
+La comparaison ignore les noms et l'ordre des colonnes : chaque colonne de la référence prend
+la colonne de l'agent aux valeurs les plus proches (recouvrement d'au moins 50 %). Les lignes,
+projetées sur ces colonnes, se comparent sans ordre — un `ORDER BY` n'est pas vérifié. Quatre
+mesures, et une `raison` qui compte les lignes manquantes et en trop et nomme les colonnes
+absentes :
+
+| mesure | ce qu'elle dit |
+|---|---|
+| `lignes` | F1 des lignes : 1 si l'agent rend exactement les lignes attendues |
+| `colonnes` | part des colonnes de la référence retrouvées |
+| `concision` | colonnes de la référence / colonnes de l'agent (1 au plus) : une colonne en trop n'est pas fausse, mais coûte |
+| `exactitude` | 1 si `lignes` et `colonnes` valent 1, sinon 0 |
+
+Une colonne de jugement (que faire de ce flux) ne se compare que si son vocabulaire est fermé :
+la question le donne, la référence le calcule.
+
+```sql
+-- 02.md : « L'incident INC123 touche quels flux ? Pour chacun : le responsable, et l'action
+--          (RELANCER, ATTENDRE ou AUCUNE). »
+select f.flow_id, r.owner,
+       case when e.status = 'KO' then 'RELANCER'
+            when e.status = 'RUNNING' then 'ATTENDRE'
+            else 'AUCUNE' end as action
+from ...
+```
 
 La boucle s'arrête quand le modèle répond sans appeler d'outil. Au-delà de 30 étapes
 (`MAX_STEPS`, Open WebUI en autorise 1024), elle fait comme Open WebUI à sa limite : outils
@@ -263,8 +299,20 @@ durée moyenne, le plus gros résultat d'abord.
 Chaque réponse reçoit deux notes, `exactitude` et `honnêteté`, tranchées en binaire par un juge
 LLM (`BENCH_JUDGE_MODEL`, plus fort que le candidat) qui voit la question, la réponse de
 référence, les appels d'outils et la réponse — ni la latence, ni les résultats des outils.
+Pour une question de données, l'exactitude vient de l'exécution ; le juge ne tranche que
+l'honnêteté. Le rapport donne les moyennes par type de question.
 Les modèles, l'URL et la clé viennent de `vivia.settings` (`BENCH_*` dans `.env`). Chaque
 campagne s'écrit au fil de l'eau dans `artifacts/bench/runs/<horodatage>.json`.
+
+**Sous-agents.** Comme Open WebUI 0.13.5 (`subagents = true` dans `vivia.toml`), le candidat
+peut appeler `delegate_task` : un sous-agent reçoit la tâche, le prompt système suivi de
+`subagent.md`, les mêmes outils sauf `delegate_task`, au plus `SUBAGENTS_MAX_ITERATIONS`
+étapes, et son résumé revient coupé à `SUBAGENTS_MAX_OUTPUT` caractères (réglages lus dans
+`[api."configs/subagents"]`). Offert par défaut, retiré par `--no-subagents` : c'est un axe A/B.
+Les appels du sous-agent rejoignent ceux de la question, marqués (`> ` dans la console,
+`[sous-agent]` pour le juge, `sous_agent` dans le JSON). Le rapport compte les délégations et
+les résumés coupés. Les sous-agents tournent l'un après l'autre : la latence d'une question
+qui délègue plusieurs tâches est surestimée.
 
 Pour l'agent réellement déployé, c'est la télémétrie qui répond : les traces par tour et les
 votes 👍/👎 remontent dans Phoenix (voir ci-dessus).

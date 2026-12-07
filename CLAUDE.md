@@ -12,6 +12,9 @@ Tout se lance depuis la racine du depot. Avant de pousser : `make lint`, `make t
 - Configuration : `from vivia.settings import settings`, jamais `os.getenv`/`os.environ`. Les
   champs portent le nom de leur variable d'environnement, en majuscules (`settings.ORACLE_DSN`).
 - Chemins relatifs a la racine (`Path("vivia.toml")`), jamais calcules depuis `__file__`.
+- Une seule connexion ecrit : `vivia/optimize.py`, compte `SANDBOX_USER`, hors de
+  `vivia/tools/`. Chacune de ses instructions passe par `ensure_sandbox` : rien n'est ecrit
+  hors du schema du bac a sable.
 - Fichiers texte : `encoding="utf-8"` explicite (`read_text`, `write_text`, `open`). Sans lui,
   Windows lit et ecrit en cp1252 : un accent ou un `→` casse la lecture ou l'ecriture.
 

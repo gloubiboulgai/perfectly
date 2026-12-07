@@ -3,7 +3,10 @@
 Un outil qui renvoie `Display` reste un outil texte (tests, bench). Servi par MCP (`vivia.mcp`),
 son texte va au modele et son `meta` au `_meta` du resultat, que le client MCP d'Open WebUI ne
 transmet qu'a l'app `URI` : la page `HTML` affiche dans le chat un tableau (`table`) ou un graphe
-de tables (`lineage`), selon `meta["view"]`."""
+de tables (`lineage`), selon `meta["view"]`.
+
+Le texte ne dit pas que l'utilisateur voit le resultat, le prompt systeme de l'agent principal
+s'en charge : un sous-agent recoit le meme texte, et ses tableaux ne sont montres a personne."""
 
 from pathlib import Path
 from typing import Any
@@ -36,9 +39,7 @@ def table(text: str, columns: list[str], rows: list[tuple]) -> Display:
             break
         kept.append(cells)
     cut = len(kept) < len(rows) or len(rows) == ROWS
-    seen = f"les {len(kept)} premieres lignes" if cut else "toutes les lignes"
-    meta = {"view": "table", "columns": columns, "rows": kept, "cut": cut}
-    return _shown(text, f"{seen} dans un tableau (tri, filtre, export CSV)", meta)
+    return _shown(text, {"view": "table", "columns": columns, "rows": kept, "cut": cut})
 
 
 def lineage(
@@ -49,18 +50,14 @@ def lineage(
     (l'app les place a gauche)."""
     kept = nodes[:NODES]
     ids = {n["id"] for n in kept}
-    cut = len(kept) < len(nodes)
-    seen = f"les {len(kept)} tables les plus proches" if cut else "tout le lignage"
     links = [[s, t] for s, t in edges if s in ids and t in ids]
+    cut = len(kept) < len(nodes)
     meta = {"view": "lineage", "nodes": kept, "edges": links, "upstream": upstream, "cut": cut}
-    return _shown(text, f"{seen} dans un graphe", meta)
+    return _shown(text, meta)
 
 
-def _shown(text: str, seen: str, meta: dict[str, Any]) -> Display:
-    """`text` suivi d'une note : l'utilisateur voit deja `seen`, le modele n'a pas a recopier."""
-    shown = Display(
-        f"{text}\n\nL'utilisateur voit {seen}, affiche sous cet appel : ne pas le recopier, "
-        "le commenter."
-    )
+def _shown(text: str, meta: dict[str, Any]) -> Display:
+    """`text` tel quel pour le modele, `meta` pour l'app."""
+    shown = Display(text)
     shown.meta = meta
     return shown

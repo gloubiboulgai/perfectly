@@ -90,12 +90,13 @@ IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE = ""
 TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE = ""
 
 # Sous-agents (outil integre `delegate_task`, actif par [model_defaults.meta.builtinTools]) :
-# le sous-agent lit les gros resultats d'outils dans son propre contexte et ne rend qu'un
-# resume, coupe a SUBAGENTS_MAX_OUTPUT caracteres. Il herite des outils du chat (MCP vivia) et
-# tourne sur le modele courant. Ni recursion, ni chat temporaire. MAX_ITERATIONS : appels
-# d'outils par sous-agent. Pas d'arriere-plan : le resultat arrive dans le tour, plus simple a
-# tracer dans Phoenix. SUBAGENTS_SYSTEM_PROMPT vide = prompt par defaut d'Open WebUI, qui parle
-# de fichiers et de commandes : d'ou le notre.
+# le sous-agent garde ses resultats d'outils dans son propre contexte et ne rend qu'un resume,
+# coupe a SUBAGENTS_MAX_OUTPUT caracteres. Ses tableaux ne s'affichent que dans son chat, que
+# personne n'ouvre : son resume porte les faits, et la requete d'une liste a montrer. Il herite
+# des outils du chat (MCP vivia) et tourne sur le modele courant. Ni recursion, ni chat
+# temporaire. MAX_ITERATIONS : appels d'outils par sous-agent. Pas d'arriere-plan : le resultat
+# arrive dans le tour, plus simple a tracer dans Phoenix. SUBAGENTS_SYSTEM_PROMPT vide = prompt
+# par defaut d'Open WebUI, qui parle de fichiers et de commandes : d'ou le notre.
 [api."configs/subagents"]
 ENABLE_SUBAGENTS = true
 SUBAGENTS_BACKGROUND_ENABLED = false
@@ -107,7 +108,8 @@ Interroge la base et le lineage avec tes outils plutot que de supposer. Lecture 
 Ne sors pas de ta tache. Termine par un resume court, en francais :
 - les faits trouves, avec les noms exacts (schema.table.colonne, flux, operation) ;
 - ce que tu n'as pas pu verifier.
-Ne recopie pas de longs resultats d'outils : resume-les, l'agent principal ne voit que ton resume."""
+Tes resultats d'outils ne sont montres a personne, ni a l'utilisateur ni a l'agent principal : il ne voit que ton resume.
+Ton resume porte donc les faits eux-memes, jamais "voir le tableau". Une longue liste ne se recopie pas : donne son compte et la requete SQL qui la produit, l'agent principal la relancera pour l'afficher."""
 
 # Skills : un dossier = un skill, nomme par le frontmatter de son SKILL.md, avec ses fichiers
 # (references/*.md). Open WebUI ne montre au modele que la liste des skills (id + description) ;

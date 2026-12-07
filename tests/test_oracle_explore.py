@@ -7,9 +7,27 @@ from vivia.tools.explore.check_grain import check_grain
 from vivia.tools.explore.describe_table import describe_table
 from vivia.tools.explore.get_operation import get_operation
 from vivia.tools.explore.list_operations import list_operations
-from vivia.tools.explore.run_select import run_select
+from vivia.tools.explore.run_select import BUDGET, run_select
+from vivia.tools.explore.run_select import _report as select_report
 from vivia.tools.explore.search_objects import LIMIT, _report, search_objects
 from vivia.tools.explore.search_sql import search_sql
+
+
+class SelectReportTests(unittest.TestCase):
+    def test_fewer_columns_read_more_rows(self) -> None:
+        narrow = select_report(["ID"], [(i,) for i in range(100)])
+        wide = select_report(["ID", "SQL"], [(i, "x" * 300) for i in range(100)])
+        self.assertTrue(narrow.startswith("100 ligne(s) :"))
+        read = int(wide.split(" les ")[1].split()[0])
+        self.assertLess(read * 200, BUDGET)  # cellules coupees a 200 : moins de 30 lignes lues
+        self.assertIn(f"| {read - 1} | ", wide)
+        self.assertNotIn(f"| {read} | ", wide)
+        self.assertTrue(wide.endswith(f"OFFSET {read} ROWS FETCH NEXT n ROWS ONLY."))
+
+    def test_a_row_wider_than_the_budget_is_still_read(self) -> None:
+        row = tuple("x" * 200 for _ in range(40))
+        report = select_report([f"C{i}" for i in range(40)], [row, row])
+        self.assertTrue(report.startswith("2 ligne(s), les 1 premiere(s)"))
 
 
 class SearchReportTests(unittest.TestCase):
@@ -93,14 +111,16 @@ class OracleExploreTests(unittest.TestCase):
         self.assertIn("DMDTRG", result)
         self.assertNotIn("SDATRG", result)
 
-    def test_run_select_counts_the_rows_and_shows_a_sample(self) -> None:
-        result = run_select("SELECT * FROM SDATRG.MOUVEMENT WHERE ROWNUM <= 30")
-        self.assertTrue(result.startswith("30 ligne(s), les 20 premieres :"))
+    def test_run_select_counts_the_rows_and_reads_those_in_the_budget(self) -> None:
+        result = run_select("SELECT ID_MOUVEMENT FROM SDATRG.MOUVEMENT WHERE ROWNUM <= 30")
+        self.assertTrue(result.startswith("30 ligne(s) :"))
         data_lines = [line for line in result.splitlines() if line.startswith("| ")]
-        self.assertEqual(len(data_lines) - 2, 20)  # moins l'entete et le separateur
+        self.assertEqual(len(data_lines) - 2, 30)  # moins l'entete et le separateur
 
-    def test_run_select_says_when_the_read_is_cut(self) -> None:
-        self.assertIn("lecture coupee a 1000", run_select("SELECT * FROM SDATRG.MOUVEMENT"))
+    def test_run_select_says_when_the_read_is_cut_and_how_to_page(self) -> None:
+        result = run_select("SELECT * FROM SDATRG.MOUVEMENT")
+        self.assertIn("lecture coupee a 1000", result)
+        self.assertRegex(result, r"les (\d+) premiere\(s\)[\s\S]*OFFSET \1 ROWS")
 
     def test_run_select_rejects_dml(self) -> None:
         result = run_select("DELETE FROM SDATRG.MOUVEMENT")

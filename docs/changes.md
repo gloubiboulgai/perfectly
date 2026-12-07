@@ -1,5 +1,16 @@
 # Journal des changements
 
+## 07/12/2026 — `run_select` : budget de lecture, texte vrai pour un sous-agent
+
+- `run_select` rend au modele les premieres lignes qui tiennent dans `BUDGET` (6 000 caracteres
+  de cellules, une ligne au moins) au lieu de 20 lignes : moins de colonnes donne plus de
+  lignes. Coupe, le texte dit comment lire la suite (colonnes, filtre, `ORDER BY` puis
+  `OFFSET n ROWS`), sans option de plus dans l'outil.
+- `display` n'ajoute plus « L'utilisateur voit ... » au texte : un sous-agent recoit le meme
+  texte, et ses tableaux ne sont montres a personne (ils ne s'affichent que dans son chat). Le
+  prompt systeme garde la consigne de ne pas recopier ; le prompt des sous-agents leur fait
+  rendre les faits, et la requete d'une liste que l'agent principal relancera pour l'afficher.
+
 ## 04/12/2026 — test de migration d'Open WebUI
 
 - `compose.yaml` : services `open-webui-test-seed` et `open-webui-test` (profil `test`). Le

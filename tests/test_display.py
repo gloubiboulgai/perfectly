@@ -11,9 +11,10 @@ from vivia.oracle import client
 
 
 class DisplayTests(unittest.TestCase):
-    def test_a_table_tells_the_model_the_user_sees_the_rows(self) -> None:
+    def test_a_table_keeps_the_text_as_is_and_gives_the_rows_to_the_app(self) -> None:
+        # Pas de "l'utilisateur voit" : un sous-agent recoit le meme texte, sans tableau visible.
         shown = display.table("texte", ["A"], [(1,), (None,)])
-        self.assertTrue(shown.startswith("texte") and "toutes les lignes" in shown)
+        self.assertEqual(shown, "texte")
         meta = {"view": "table", "columns": ["A"], "rows": [[1], [None]], "cut": False}
         self.assertEqual(shown.meta, meta)
 
@@ -21,8 +22,7 @@ class DisplayTests(unittest.TestCase):
         with mock.patch.object(display, "CHARS", 30):
             shown = display.table("t", ["A"], [("x" * 10,)] * 5)
         assert shown.meta
-        self.assertEqual(len(shown.meta["rows"]), 2)
-        self.assertIn("les 2 premieres lignes", shown)
+        self.assertEqual((len(shown.meta["rows"]), shown.meta["cut"]), (2, True))
 
     def test_no_rows_no_note_and_nothing_for_the_app(self) -> None:
         shown = display.table("vide", ["A"], [])
@@ -34,8 +34,8 @@ class DisplayTests(unittest.TestCase):
             shown = display.lineage("t", nodes, [("B", "A"), ("C", "B")], upstream=True)
         assert shown.meta
         self.assertEqual([n["id"] for n in shown.meta["nodes"]], ["A", "B"])
-        self.assertEqual(shown.meta["edges"], [["B", "A"]])
-        self.assertIn("les 2 tables les plus proches", shown)
+        self.assertEqual((shown.meta["edges"], shown.meta["cut"]), ([["B", "A"]], True))
+        self.assertEqual(shown, "t")
 
 
 class McpTests(unittest.IsolatedAsyncioTestCase):
@@ -48,9 +48,9 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
                 app = await c.read_resource(display.URI)
         self.assertEqual((tool.meta or {})["ui"]["resourceUri"], display.URI)
         text = result.content[0].text  # type: ignore[union-attr]
-        self.assertTrue(text.startswith("30 ligne(s), les 20 premieres :"))
-        self.assertIn("| 19 | v19 | " + "x" * 200 + "… |", text)  # cellule coupee pour le modele
-        self.assertNotIn("v20", text)
+        self.assertRegex(text, r"^30 ligne\(s\), les \d+ premiere\(s\)")
+        self.assertIn("| 0 | v0 | " + "x" * 200 + "… |", text)  # cellule coupee pour le modele
+        self.assertNotIn("v29", text)
         self.assertIsNone(result.structured_content)  # sinon le modele recevrait les lignes
         shown = (result.meta or {})["rows"]
         self.assertEqual((len(shown), shown[29][2]), (30, "x" * 300))  # entieres pour l'app

@@ -95,7 +95,7 @@ def get_dependencies(
     """List the whole table-level lineage of `table` declared in V_M_TRAC_DATA, level by level.
 
     'up' follows its sources up to the origins, 'down' the tables it feeds down to the last
-    ones. The user sees the full graph; long levels are cut in the text.
+    ones. Long levels are cut in the text.
 
     Example: get_dependencies("F_OPERATION", direction="down")
     """

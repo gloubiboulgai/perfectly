@@ -1,5 +1,20 @@
 # Journal des changements
 
+## 08/12/2026 — bench : grille de candidats, essais repetes, comparaison
+
+- `--mcp` choisit le serveur MCP dont les outils sont offerts, par le chemin Python de l'objet
+  `FastMCP` (`vivia_old.mcp.server`) ; defaut `vivia.mcp.mcp`. Plusieurs serveurs cohabitent
+  dans le processus s'ils vivent dans des paquets distincts.
+- `--model`, `--mcp` et `--prompt` se repetent : chaque combinaison est un run, ecrit dans
+  `artifacts/bench/runs/<horodatage>-<n>.json`, et les runs sont compares en fin de grille.
+  Serveurs, outils et prompts sont verifies avant la premiere question.
+- `--repeat N` : chaque question N fois, tout le dataset par essai. Le rapport compte les
+  questions `instables` et les essais rates par question (`! id (2/3) : raison`).
+- `--temperature` (defaut 0) : celle de la prod pour mesurer la stabilite des reponses.
+- `vivia-bench-compare` compare des runs deja ecrits : sur leurs questions communes, les axes
+  qui les distinguent, leurs moyennes, puis les questions dont la part d'essais exacts differe.
+- La `meta` d'un run nomme aussi le serveur, la temperature et le nombre d'essais.
+
 ## 08/12/2026 — graphe de lignage lisible sur un gros lignage
 
 - `display.html` regroupe les tables d'une meme zone a un meme niveau, au-dela de 8, en une

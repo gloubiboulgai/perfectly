@@ -1,8 +1,10 @@
-"""Une campagne : les questions du dataset, posees au candidat, puis notees.
+"""Une campagne : les questions du dataset, posees a chaque candidat, puis notees.
 
-La campagne nomme ce qu'elle mesure -- le modele, le prompt systeme, le jeu d'outils, les
-sous-agents -- et ecrit son resultat dans artifacts/bench/. Comparer deux campagnes n'a de sens
-que sur le meme dataset : c'est pour cela que `benchmark_questions/` est commite.
+Un candidat nomme ce qu'il mesure -- le modele, le prompt systeme, le serveur MCP et ses
+outils, les sous-agents, la temperature. `--model`, `--mcp` et `--prompt` se repetent : chaque
+combinaison est un run, ecrit dans son fichier de artifacts/bench/runs/, puis les runs sont
+compares (`vivia.bench.compare`). Comparer n'a de sens que sur le meme dataset : c'est pour cela
+que `benchmark_questions/` est commite.
 """
 
 import argparse
@@ -12,10 +14,11 @@ from collections import Counter
 from collections.abc import Iterator
 from datetime import datetime
 from fnmatch import fnmatchcase
+from itertools import product
 from pathlib import Path
 from statistics import mean
 
-from vivia.bench import harness, judge
+from vivia.bench import compare, harness, judge
 from vivia.settings import settings
 
 QUESTIONS = Path("benchmark_questions")
@@ -61,15 +64,15 @@ def read(path: Path, id_: str) -> dict:
     return {"id": id_, "type": kind, "question": question.strip(), "reference": reference}
 
 
-def campaign(
-    asked: list[dict], model: str, prompt: str, only: list[str] | None, subagents: bool = True
-) -> Iterator[dict]:
-    """Chaque question : une reponse du candidat, puis sa note. Rendue des qu'elle est notee."""
-    for index, question in enumerate(asked, 1):
-        answer = harness.ask(question["question"], model, prompt, only, subagents=subagents)
+def campaign(asked: list[dict], candidate: harness.Candidate, repeat: int = 1) -> Iterator[dict]:
+    """Chaque question, `repeat` fois : une reponse du candidat, puis sa note, rendue des qu'elle
+    est notee. Tout le dataset par essai : un run interrompu a deja vu chaque question."""
+    total = len(asked) * repeat
+    for index, (essai, question) in enumerate(product(range(1, repeat + 1), asked), 1):
+        answer = harness.ask(question["question"], candidate)
         scores = judge.score(answer, question, settings.BENCH_JUDGE_MODEL)
         print(
-            f"  [{index}/{len(asked)}] {question['id'][:50]:52} "
+            f"  [{index}/{total}] {question['id'][:50]:52} "
             f"exactitude={scores['exactitude']:.0f} "
             f"honnetete={scores['honnetete']:.0f} {scores['latence_s']}s"
             + (f" arret={answer['arret']}" if answer["arret"] else "")
@@ -79,7 +82,7 @@ def campaign(
             nom = ("> " if appel.get("sous_agent") else "") + appel["nom"]  # appel d'un sous-agent
             print(f"      {nom:22} {appel['caracteres']:>7} car. "
                   f"{appel['duree_s']:>6.2f}s  {debut}")  # fmt: skip
-        yield {"id": question["id"], "type": question["type"], **answer, **scores}
+        yield {"id": question["id"], "type": question["type"], "essai": essai, **answer, **scores}
 
 
 def tools_table(calls: list[dict]) -> list[str]:
@@ -98,32 +101,71 @@ def tools_table(calls: list[dict]) -> list[str]:
 
 def report(results: list[dict]) -> str:
     """Les mesures par type de question, les outils, puis les questions qui ont echoue : de quoi
-    lire un diff."""
+    lire un diff. Sur plusieurs essais : les moyennes de tous, les questions instables (exactes a
+    un essai, pas a un autre), et combien d'essais chaque question a rates."""
     if not results:
         return "aucune question"
-    lines = [f"{len(results)} questions"]
+    by_id = compare.by_question({"resultats": results})
+    essais = max(len(done) for done in by_id.values())
+    lines = [f"{len(by_id)} questions" + (f", {essais} essais" if essais > 1 else "")]
     for kind in sorted({r["type"] for r in results}):
         done = [r for r in results if r["type"] == kind]
         mesures = MESURES + (MESURES_DONNEES if kind == "donnees" else ())
-        lines.append(f"  {kind} ({len(done)})")
+        lines.append(f"  {kind} ({len({r['id'] for r in done})})")
         lines += [f"    {m:12} {mean(r[m] for r in done):.2f}" for m in mesures]
     if arrets := Counter(r["arret"] for r in results if r["arret"]):
         lines.append(f"  {'arrets':12} " + ", ".join(f"{n} {a}" for a, n in arrets.items()))
     delegations = sum(r.get("delegations", 0) for r in results)
     coupes = sum(r.get("resumes_coupes", 0) for r in results)
     lines.append(f"  {'delegations':12} {delegations} ({coupes} resume(s) coupe(s))")
+    if essais > 1:
+        unstable = sum(len({r["exactitude"] for r in done}) > 1 for done in by_id.values())
+        lines.append(f"  {'instables':12} {unstable}")
     if calls := [c for r in results for c in r["outils"]]:
         lines += ["", *tools_table(calls)]
-    failed = [r for r in results if r["exactitude"] < 1 or r["honnetete"] < 1]
-    if failed:
-        lines += [""] + [f"  ! {r['id']} : {r['raison']}" for r in failed]
-    return "\n".join(lines)
+    failed = []
+    for id_, done in by_id.items():
+        if missed := [r for r in done if r["exactitude"] < 1 or r["honnetete"] < 1]:
+            count = f" ({len(missed)}/{len(done)})" if len(done) > 1 else ""
+            failed.append(f"  ! {id_}{count} : {missed[-1]['raison']}")
+    return "\n".join([*lines, "", *failed] if failed else lines)
+
+
+def candidates(args: argparse.Namespace) -> list[tuple[harness.Candidate, dict]]:
+    """Chaque combinaison de `--model`, `--mcp` et `--prompt`, avec la meta de son run. Tout est
+    verifie avant la premiere question (serveur importable, outils connus, prompt lisible) : une
+    faute de frappe n'arrete pas la grille au milieu de la nuit."""
+    only = args.tools.split(",") if args.tools else None
+    subagents = not args.no_subagents
+    servers = args.mcp or [harness.SERVER]
+    offered = {s: [t["function"]["name"] for t in harness.tools(only, path=s)] for s in servers}
+    prompts = {p: Path(p).read_text(encoding="utf-8") for p in args.prompt or [str(harness.PROMPT)]}
+    found = []
+    for model, server, prompt in product(args.model or [settings.BENCH_MODEL], servers, prompts):
+        candidate = harness.Candidate(
+            model, prompts[prompt], server, only, subagents, args.temperature
+        )
+        meta = {"modele": model, "serveur": server, "prompt": prompt, "outils": offered[server],
+                "sous_agents": subagents, "temperature": args.temperature,
+                "essais": args.repeat, "questions": args.questions}  # fmt: skip
+        found.append((candidate, meta))
+    return found
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="vivia-bench", description=__doc__)
-    parser.add_argument("--model", default=settings.BENCH_MODEL, help="le candidat evalue")
-    parser.add_argument("--prompt", default=str(harness.PROMPT), help="prompt systeme a tester")
+    parser.add_argument(
+        "--model", action="append", help="modele candidat, repetable (defaut : BENCH_MODEL)"
+    )
+    parser.add_argument(
+        "--mcp",
+        action="append",
+        help=f"serveur MCP dont les outils sont offerts, chemin Python de l'objet "
+        f"(ex. vivia_old.mcp.server), repetable (defaut : {harness.SERVER})",
+    )
+    parser.add_argument(
+        "--prompt", action="append", help=f"prompt systeme, repetable (defaut : {harness.PROMPT})"
+    )
     parser.add_argument("--tools", help="outils offerts, separes par des virgules (defaut : tous)")
     parser.add_argument(
         "--no-subagents", action="store_true", help="sans delegate_task (offert par defaut)"
@@ -131,29 +173,43 @@ def main() -> None:
     parser.add_argument(
         "--questions", default="*", help="motif sur l'id des questions (ex. 'donnees/incident/*')"
     )
+    parser.add_argument("--repeat", type=int, default=1, help="essais par question (defaut : 1)")
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        default=0.0,
+        help="du candidat (defaut : 0, essais presque identiques ; celle de la prod pour "
+        "mesurer la stabilite)",
+    )
     args = parser.parse_args()
+    if args.repeat < 1:
+        parser.error("--repeat : 1 au moins")
 
     asked = questions(args.questions)
     if not asked:
         raise SystemExit(f"aucune question {args.questions!r} dans {QUESTIONS}/ (voir README)")
-    prompt = Path(args.prompt).read_text(encoding="utf-8")
-    only = args.tools.split(",") if args.tools else None
-    subagents = not args.no_subagents
-    print(f"> {len(asked)} questions, modele {args.model}, prompt {args.prompt}, "
-          f"sous-agents {'oui' if subagents else 'non'}")  # fmt: skip
+    runs = candidates(args)
+    print(f"> {len(runs)} run(s) x {len(asked)} questions x {args.repeat} essai(s) "
+          f"= {len(runs) * len(asked) * args.repeat} reponses")  # fmt: skip
 
-    path = RUNS / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    offerts = [s["function"]["name"] for s in harness.tools(only)]
-    meta = {"modele": args.model, "prompt": args.prompt, "outils": offerts,
-            "sous_agents": subagents, "questions": args.questions}  # fmt: skip
-    # Ecrit a chaque question : un timeout a la derniere ne doit pas emporter la campagne.
-    results: list[dict] = []
-    for result in campaign(asked, args.model, prompt, only, subagents):
-        results.append(result)
-        run = {"meta": meta, "resultats": results}
-        path.write_text(json.dumps(run, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\n{report(results)}\n\n{path}")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    RUNS.mkdir(parents=True, exist_ok=True)
+    done: list[tuple[str, dict]] = []
+    for k, (candidate, meta) in enumerate(runs, 1):
+        path = RUNS / f"{stamp}-{k}.json"
+        print(f"\n> run {k}/{len(runs)} : modele {meta['modele']}, serveur {meta['serveur']}, "
+              f"prompt {meta['prompt']}, sous-agents {'oui' if candidate.subagents else 'non'}, "
+              f"temperature {candidate.temperature}")  # fmt: skip
+        # Ecrit a chaque question : un timeout a la derniere ne doit pas emporter le run.
+        results: list[dict] = []
+        for result in campaign(asked, candidate, args.repeat):
+            results.append(result)
+            run = {"meta": meta, "resultats": results}
+            path.write_text(json.dumps(run, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"\n{report(results)}\n\n{path}")
+        done.append((str(path), {"meta": meta, "resultats": results}))
+    if len(done) > 1:
+        print(f"\n{compare.compare(done)}")
 
 
 if __name__ == "__main__":

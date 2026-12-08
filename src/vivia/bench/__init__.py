@@ -1,14 +1,14 @@
 """Bench de l'agent : mesurer l'effet d'un prompt systeme et d'un jeu d'outils.
 
 Le modele est interroge directement sur son API OpenAI-compatible, sans Open WebUI : le prompt
-systeme est le fichier du depot, les outils sont ceux de `vivia.tools`, et la boucle d'appels
-d'outils tourne ici. Ce que mesure le bench est donc attribuable a ce qu'on change, pas a la
-version d'Open WebUI.
+systeme est un fichier, les outils sont ceux d'un serveur MCP importe (celui du depot par
+defaut), et la boucle d'appels d'outils tourne ici. Ce que mesure le bench est donc attribuable
+a ce qu'on change, pas a la version d'Open WebUI.
 
-Une chaine, une commande (`vivia-bench`) :
+Une chaine, une commande (`vivia-bench`), un run par candidat :
 
-    benchmark_questions/  ->  harness.ask  ->  judge.score  ->  rapport
-    le dataset                la reponse       les notes
+    benchmark_questions/  ->  harness.ask  ->  judge.score  ->  rapport  ->  compare
+    le dataset                la reponse       les notes                    les runs entre eux
 
 Les questions et leurs references (`<type>/[<categorie>/]<slug>.md`) sont ecrites a la main et
 commitees : une reference tiree de la reponse d'un modele ne mesurerait que la capacite a

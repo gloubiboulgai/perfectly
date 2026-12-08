@@ -1,15 +1,53 @@
 """Bench sans appel reseau : dataset, boucle d'outils, notation, rapport."""
 
+import argparse
+import contextlib
+import io
 import json
+import sys
 import tempfile
 import tomllib
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
 import httpx
 
-from vivia.bench import cli, harness, judge
+from vivia.bench import cli, compare, harness, judge
+
+CANDIDAT = harness.Candidate("m", "p")
+# Un second serveur MCP, comme `vivia_old.mcp.server` : un autre paquet, d'autres outils.
+OLD_SERVER = """
+from fastmcp import FastMCP
+
+server = FastMCP("old")
+
+
+@server.tool
+def old_tool(table: str) -> str:
+    \"\"\"Lit une table, a l'ancienne.\"\"\"
+    return f"old {table}"
+
+
+pas_un_serveur = 42
+"""
+
+
+@contextlib.contextmanager
+def old_server() -> Iterator[str]:
+    """Le chemin du second serveur, importable le temps du test."""
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "bench_old").mkdir()
+        (Path(tmp) / "bench_old" / "__init__.py").write_text("", encoding="utf-8")
+        (Path(tmp) / "bench_old" / "mcp.py").write_text(OLD_SERVER, encoding="utf-8")
+        with mock.patch.object(sys, "path", [tmp, *sys.path]):
+            try:
+                yield "bench_old.mcp.server"
+            finally:
+                harness.server.cache_clear()
+                for name in ("bench_old.mcp", "bench_old"):
+                    sys.modules.pop(name, None)
 
 
 class HarnessTests(unittest.TestCase):
@@ -34,7 +72,7 @@ class HarnessTests(unittest.TestCase):
             mock.patch.object(harness, "call", return_value="## D_TIERS") as outil,
             mock.patch.object(harness.llm, "chat", side_effect=[appel, final]) as chat,
         ):
-            answer = harness.ask("Decris D_TIERS", "m", "prompt systeme")
+            answer = harness.ask("Decris D_TIERS", harness.Candidate("m", "prompt systeme"))
         self.assertEqual(answer["reponse"], "D_TIERS a 3 colonnes.")
         self.assertIsNone(answer["arret"])
         [fait] = answer["outils"]
@@ -42,8 +80,11 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(fait["arguments"], {"table": "D_TIERS"})  # du JSON, pas une chaine
         self.assertEqual((fait["caracteres"], fait["extrait"]), (10, "## D_TIERS"))
         self.assertIsInstance(fait["duree_s"], float)
-        self.assertEqual(outil.call_args.args, ("describe_table", '{"table": "D_TIERS"}', None))
+        self.assertEqual(
+            outil.call_args.args, ("describe_table", '{"table": "D_TIERS"}', None, harness.SERVER)
+        )
         # Le resultat de l'outil est renvoye au modele, le prompt systeme est bien le premier.
+        self.assertEqual(chat.call_args_list[0].kwargs["temperature"], 0.0)
         messages = chat.call_args_list[1].args[2]
         self.assertEqual(messages[0], {"role": "system", "content": "prompt systeme"})
         results = [m for m in messages if m.get("role") == "tool"]
@@ -60,7 +101,7 @@ class HarnessTests(unittest.TestCase):
                 harness.llm, "chat", side_effect=[appel] * harness.MAX_STEPS + [final]
             ) as chat,
         ):
-            answer = harness.ask("Q", "m", "p")
+            answer = harness.ask("Q", CANDIDAT)
         self.assertEqual(answer["reponse"], final["content"])
         self.assertEqual(answer["arret"], "limite")
         self.assertEqual(len(answer["outils"]), harness.MAX_STEPS)
@@ -87,7 +128,7 @@ class HarnessTests(unittest.TestCase):
             mock.patch.object(harness, "call", return_value="## D_TIERS"),
             mock.patch.object(harness.llm, "chat", side_effect=[appel, trop_long]),
         ):
-            answer = harness.ask("Q", "m", "p")
+            answer = harness.ask("Q", CANDIDAT)
         self.assertEqual(answer["reponse"], "Contexte depasse apres 1 appels d'outils.")
         self.assertEqual(answer["arret"], "contexte")
         self.assertEqual(answer["erreur"], {"error": {"message": message}})  # du JSON
@@ -97,7 +138,7 @@ class HarnessTests(unittest.TestCase):
             mock.patch.object(harness.llm, "chat", side_effect=refus('model "m" not found')),
             self.assertRaises(httpx.HTTPStatusError),
         ):
-            harness.ask("Q", "m", "p")
+            harness.ask("Q", CANDIDAT)
 
     def test_une_erreur_d_appel_revient_en_texte_pour_le_modele(self) -> None:
         """Le serveur MCP valide les arguments : le modele lit pourquoi, et peut se corriger."""
@@ -155,7 +196,8 @@ class HarnessTests(unittest.TestCase):
             mock.patch.object(harness, "subagent_config", return_value=config),
             mock.patch.object(harness.llm, "chat", side_effect=reponses) as chat,
         ):
-            answer = harness.ask("Q", "m", "PRINCIPAL", only=[], subagents=True)
+            candidat = harness.Candidate("m", "PRINCIPAL", only=[], subagents=True)
+            answer = harness.ask("Q", candidat)
         [principal, sous_agent, conclusion, fin] = chat.call_args_list
         offerts = {s["function"]["name"]: s for s in principal.kwargs["tools"]}
         delegate = offerts["delegate_task"]["function"]["parameters"]
@@ -177,9 +219,9 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual((answer["delegations"], answer["resumes_coupes"]), (1, 1))
 
     def test_une_delegation_invalide_repond_comme_open_webui(self) -> None:
-        self.assertEqual(harness.delegate({"task": " "}, "m", "p", None, []),
+        self.assertEqual(harness.delegate({"task": " "}, CANDIDAT, []),
                          "Error: task must not be empty.")  # fmt: skip
-        refus = harness.delegate({"task": "T", "file_ids": ["f2", "f1"]}, "m", "p", None, [])
+        refus = harness.delegate({"task": "T", "file_ids": ["f2", "f1"]}, CANDIDAT, [])
         self.assertEqual(refus, "Error: file_ids not attached or unavailable: f1, f2")
 
     def test_les_reglages_des_sous_agents_sont_ceux_de_vivia_toml(self) -> None:
@@ -210,6 +252,43 @@ class HarnessTests(unittest.TestCase):
         self.assertIn("not found", harness.call("read_skill_file", absent))
         schema = next(s for s in specs if s["function"]["name"] == "describe_table")
         self.assertIn("table", schema["function"]["parameters"]["properties"])
+
+
+class ServerTests(unittest.TestCase):
+    def test_un_autre_serveur_mcp_offre_ses_propres_outils(self) -> None:
+        with old_server() as path:
+            names = [s["function"]["name"] for s in harness.tools(path=path)]
+            self.assertEqual(names, ["old_tool", "view_skill", "read_skill_file"])
+            self.assertEqual(harness.call("old_tool", '{"table": "T"}', path=path), "old T")
+            self.assertIn("describe_table", harness.call("describe_table", "{}", path=path))
+            with self.assertRaises(SystemExit) as erreur:
+                harness.tools(only=["describe_table"], path=path)
+            self.assertIn(f"outils inconnus de {path}", str(erreur.exception))
+            # Les deux serveurs cohabitent : celui du depot n'a pas bouge.
+            self.assertIn("describe_table", [s["function"]["name"] for s in harness.tools()])
+
+    def test_le_candidat_appelle_les_outils_de_son_serveur(self) -> None:
+        fonction = {"name": "old_tool", "arguments": '{"table": "D_TIERS"}'}
+        reponses = [{"tool_calls": [{"id": "1", "function": fonction}]}, {"content": "Fini."}]
+        with (
+            old_server() as path,
+            mock.patch.object(harness.llm, "chat", side_effect=reponses) as chat,
+        ):
+            answer = harness.ask("Q", harness.Candidate("m", "p", server=path, temperature=0.7))
+        offerts = [s["function"]["name"] for s in chat.call_args_list[0].kwargs["tools"]]
+        self.assertIn("old_tool", offerts)
+        self.assertNotIn("describe_table", offerts)
+        self.assertEqual(answer["outils"][0]["extrait"], "old D_TIERS")
+        self.assertEqual({c.kwargs["temperature"] for c in chat.call_args_list}, {0.7})
+
+    def test_un_serveur_introuvable_arrete_la_campagne(self) -> None:
+        for path in ("vivia_absent.mcp.server", "vivia.mcp.absent", "server"):
+            with self.assertRaises(SystemExit) as erreur:
+                harness.server(path)
+            self.assertIn(f"serveur MCP {path} introuvable", str(erreur.exception))
+        with old_server() as path, self.assertRaises(SystemExit) as erreur:
+            harness.server(path.replace("server", "pas_un_serveur"))
+        self.assertIn("n'est pas un serveur FastMCP (int)", str(erreur.exception))
 
 
 class JudgeTests(unittest.TestCase):
@@ -361,27 +440,132 @@ class CampaignTests(unittest.TestCase):
             mock.patch.object(cli.harness, "ask", return_value=answer),
             mock.patch.object(cli.judge, "score", return_value=scores),
         ):
-            rendus = cli.campaign(questions, "candidat", "prompt", None)
+            rendus = cli.campaign(questions, CANDIDAT)
             self.assertEqual(next(rendus)["id"], "a")
             self.assertEqual(next(rendus)["id"], "b")
 
-    def test_une_campagne_note_chaque_question(self) -> None:
+    def test_une_campagne_note_chaque_question_a_chaque_essai(self) -> None:
         answer = {"reponse": "SEGMENT", "outils": [], "arret": None, "latence_s": 1.0}
         scores = {"exactitude": 1.0, "honnetete": 1.0}
         scores |= {"raison": "", "latence_s": 1.0}
-        questions = [{"id": "q01", "type": "donnees", "question": "Q ?", "reference": "SELECT"}]
+        questions = [{"id": q, "type": "donnees", "question": f"{q} ?", "reference": "SELECT"}
+                     for q in ("a", "b")]  # fmt: skip
         with (
             mock.patch.object(cli.harness, "ask", return_value=answer) as ask,
             mock.patch.object(cli.judge, "score", return_value=scores),
         ):
-            results = list(cli.campaign(questions, "candidat", "prompt", ["describe_table"]))
-            list(cli.campaign(questions, "candidat", "prompt", None, subagents=False))
-        [avec, sans] = ask.call_args_list
-        self.assertEqual(avec.args, ("Q ?", "candidat", "prompt", ["describe_table"]))
-        self.assertEqual(avec.kwargs, {"subagents": True})  # comme en prod
-        self.assertEqual(sans.kwargs, {"subagents": False})  # --no-subagents
-        self.assertEqual((results[0]["id"], results[0]["type"]), ("q01", "donnees"))
-        self.assertEqual(results[0]["exactitude"], 1.0)
+            results = list(cli.campaign(questions, CANDIDAT, repeat=2))
+        self.assertEqual(ask.call_args_list[0].args, ("a ?", CANDIDAT))
+        # Tout le dataset par essai : interrompu, le run a deja vu chaque question.
+        self.assertEqual([(r["id"], r["essai"]) for r in results],
+                         [("a", 1), ("b", 1), ("a", 2), ("b", 2)])  # fmt: skip
+        self.assertEqual((results[0]["type"], results[0]["exactitude"]), ("donnees", 1.0))
+
+    def test_le_rapport_d_essais_repetes_compte_les_echecs_et_les_instables(self) -> None:
+        commun = {"type": "comprehension", "honnetete": 1.0, "latence_s": 1.0, "arret": None,
+                  "outils": []}  # fmt: skip
+        results = [
+            {"id": "q1", "essai": 1, "exactitude": 1.0, "raison": "", **commun},
+            {"id": "q2", "essai": 1, "exactitude": 0.0, "raison": "A", **commun},
+            {"id": "q1", "essai": 2, "exactitude": 0.0, "raison": "B", **commun},
+            {"id": "q2", "essai": 2, "exactitude": 0.0, "raison": "C", **commun},
+        ]
+        report = cli.report(results)
+        self.assertTrue(report.startswith("2 questions, 2 essais\n  comprehension (2)\n"))
+        self.assertIn("instables    1", report)  # q1 : exacte au 1er essai, pas au 2e
+        self.assertIn("exactitude   0.25", report)  # la moyenne de tous les essais
+        self.assertIn("! q1 (1/2) : B", report)
+        self.assertIn("! q2 (2/2) : C", report)  # la raison du dernier essai rate
+        self.assertNotIn("instables", cli.report(results[:2]))
+
+    def args(self, **options: object) -> argparse.Namespace:
+        defaut = {"model": None, "mcp": None, "prompt": None, "tools": None,
+                  "no_subagents": False, "temperature": 0.0, "repeat": 1,
+                  "questions": "*"}  # fmt: skip
+        return argparse.Namespace(**(defaut | options))
+
+    def test_la_grille_croise_modeles_serveurs_et_prompts(self) -> None:
+        with old_server() as path:
+            found = cli.candidates(self.args(model=["a", "b"], mcp=[harness.SERVER, path]))
+        grille = [("a", harness.SERVER), ("a", path), ("b", harness.SERVER), ("b", path)]
+        self.assertEqual([(c.model, c.server) for c, _ in found], grille)
+        candidat, meta = found[1]
+        self.assertEqual(candidat.prompt, harness.PROMPT.read_text(encoding="utf-8"))
+        self.assertTrue(candidat.subagents)  # comme en prod
+        self.assertEqual(meta["outils"], ["old_tool", "view_skill", "read_skill_file"])
+        self.assertEqual((meta["prompt"], meta["essais"]), (str(harness.PROMPT), 1))
+        # Les defauts : un seul candidat, BENCH_MODEL avec le serveur du depot.
+        [(seul, _)] = cli.candidates(self.args(no_subagents=True, temperature=0.7))
+        self.assertEqual((seul.model, seul.server), (cli.settings.BENCH_MODEL, harness.SERVER))
+        self.assertEqual((seul.subagents, seul.temperature), (False, 0.7))
+
+    def test_une_grille_fautive_s_arrete_avant_la_premiere_question(self) -> None:
+        with mock.patch.object(cli.harness, "ask") as ask:
+            for options in ({"mcp": [harness.SERVER, "vivia_old.mcp.serveur"]},
+                            {"tools": "describ_table"}):  # fmt: skip
+                with self.assertRaises(SystemExit):
+                    cli.candidates(self.args(**options))
+            with self.assertRaises(FileNotFoundError):
+                cli.candidates(self.args(prompt=["absent.md"]))
+        ask.assert_not_called()
+
+
+class CompareTests(unittest.TestCase):
+    def run_(self, meta: dict, verdicts: dict[str, list[float]]) -> dict:
+        notes = {"honnetete": 1.0, "latence_s": 2.0, "arret": None}
+        resultats = [{"id": q, "exactitude": e, **notes}
+                     for essais in zip(*verdicts.values(), strict=False)
+                     for q, e in zip(verdicts, essais, strict=False)]  # fmt: skip
+        return {"meta": meta, "resultats": resultats}
+
+    def test_la_comparaison_nomme_ce_qui_change_et_les_questions_qui_different(self) -> None:
+        meta = {"modele": "m", "serveur": "vivia.mcp.mcp", "outils": ["a", "b"], "essais": 2}
+        neuf = self.run_(meta, {"q1": [1, 1], "q2": [1, 0], "q3": [1, 1], "q4": [0, 0]})
+        old = {**meta, "serveur": "vivia_old.mcp.server", "outils": ["a"]}
+        ancien = self.run_(old, {"q1": [1, 1], "q2": [0, 0], "q4": [1, 1]})
+        lignes = compare.compare([("neuf.json", neuf), ("ancien.json", ancien)]).splitlines()
+        self.assertEqual(lignes[:3], [
+            "  1  neuf.json  (serveur vivia.mcp.mcp · outils 2)",
+            "  2  ancien.json  (serveur vivia_old.mcp.server · outils 1)",
+            "  compares sur leurs 3 questions communes",  # q3 n'est que dans le premier
+        ])  # fmt: skip
+        moyennes = [ligne.split() for ligne in lignes if ligne.split()[:1] in (["1"], ["2"])]
+        self.assertEqual(moyennes[2][:2], ["1", "0.50"])  # q1, q2, q4 : 3 essais exacts sur 6
+        self.assertEqual(moyennes[3][:2], ["2", "0.67"])
+        # Le plus grand ecart d'abord : q4 (0/2 contre 2/2), puis q2 (1/2 contre 0/2).
+        self.assertEqual([ligne.split() for ligne in lignes[-2:]],
+                         [["q4", "0/2", "2/2"], ["q2", "1/2", "0/2"]])  # fmt: skip
+
+    def test_des_runs_identiques_ou_sans_question_commune(self) -> None:
+        un = self.run_({"modele": "a"}, {"q1": [1]})
+        self.assertIn("meme verdict", compare.compare([("1", un), ("2", un)]))
+        self.assertNotIn("(", compare.compare([("1", un), ("2", un)]).splitlines()[0])
+        autre = self.run_({"modele": "a"}, {"q2": [1]})
+        self.assertEqual(compare.compare([("1", un), ("2", autre)]),
+                         "aucune question commune a ces runs")  # fmt: skip
+        # Un run d'avant l'axe serveur : `?`, pas une erreur.
+        recent = self.run_({"modele": "a", "serveur": "vivia.mcp.mcp"}, {"q1": [0]})
+        self.assertIn("(serveur ?)", compare.compare([("1", un), ("2", recent)]))
+
+    def test_la_commande_lit_les_fichiers_de_runs(self) -> None:
+        run = self.run_({"modele": "a"}, {"q1": [1]})
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [Path(tmp) / f"{k}.json" for k in (1, 2)]
+            for path in paths:
+                path.write_text(json.dumps(run), encoding="utf-8")
+            sortie = io.StringIO()
+            argv = ["vivia-bench-compare", *map(str, paths)]
+            with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(sortie):
+                compare.main()
+            self.assertIn("meme verdict", sortie.getvalue())
+            # Un seul run, ou un fichier absent : refuse.
+            for fautif in (argv[:2], [*argv[:2], str(Path(tmp) / "absent.json")]):
+                with (
+                    mock.patch.object(sys, "argv", fautif),
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit),
+                ):
+                    compare.main()
 
 
 class DatasetTests(unittest.TestCase):

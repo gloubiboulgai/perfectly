@@ -337,6 +337,15 @@ class ToolServerTests(unittest.TestCase):
         for server in cfg["api"]["configs/tool_servers"]["TOOL_SERVER_CONNECTIONS"]:
             self.assertEqual(server["config"]["access_grants"], PUBLIC_READ, server["url"])
 
+    def test_every_model_attaches_a_declared_server(self) -> None:
+        # Un id inconnu dans toolIds donne un modele sans outils, sans erreur.
+        cfg = tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))
+        servers = cfg["api"]["configs/tool_servers"]["TOOL_SERVER_CONNECTIONS"]
+        declared = {f"server:{s['type']}:{s['info']['id']}" for s in servers}
+        for model in cfg["models"]:
+            for tool_id in model.get("meta", {}).get("toolIds", []):
+                self.assertIn(tool_id, declared, model["id"])
+
 
 class SystemPromptTests(unittest.TestCase):
     def test_une_cle_file_envoie_le_contenu_du_fichier(self) -> None:

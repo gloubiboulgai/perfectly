@@ -56,7 +56,7 @@ appelee depuis le conteneur `open-webui`, ou `localhost` designe le conteneur. S
 doivent etre declares dans `[[models]]`, sinon `only_declared_models` les desactive.
 
 Un `[[models]]` avec `base_model_id` cree un modele derive : son propre id et nom, ses tools
-(`toolIds`, dont le serveur MCP `server:mcp:vivia`) et ses skills.
+(`toolIds`, dont un serveur MCP : `server:mcp:vivia` ou `server:mcp:vivia-ai`) et ses skills.
 
 `[model_defaults]` est fusionne sous chaque `[[models]]` (le modele l'emporte sur une meme
 clef). Il porte `meta.builtinTools`, les outils integres d'Open WebUI : seuls `time`,
@@ -137,7 +137,7 @@ La documentation des chaînes est un JSON par chaîne déposé dans
 `operations[]` : `operation_nr`, `description`, `source_tables`, `target`, `summary`,
 `key_transformations`, et tout autre champ, montré par `describe_operation`). Une valeur est lue
 quel que soit son type : une liste écrite en chaîne ne casse rien. Monté en lecture seule dans
-le conteneur `mcp`, un JSON nouveau ou modifié est relu sans redémarrage. La recherche
+les conteneurs `mcp-ha` et `mcp-ai`, un JSON nouveau ou modifié est relu sans redémarrage. La recherche
 (`src/vivia/documentation.py`) est une table SQLite FTS5 en mémoire, sans dépendance : accents
 et casse ignorés, `_` sépare les mots, tous les mots d'un terme requis, termes en OU,
 classement BM25 pondéré par champ (cible, sources et flux, puis résumé et description, puis
@@ -148,8 +148,9 @@ Un outil = un fichier `src/vivia/tools/<categorie>/<verbe_objet>.py` dont la fon
 nom est decoree par `@tool` (`vivia/tools/__init__.py`). Le fichier porte ses trois sections :
 `queries` (son SQL), `format` (son texte), `tool` (la fonction). `src/vivia/mcp.py` importe tous
 les modules de `vivia.tools` : chaque `@tool` s'y enregistre, sans liste a tenir a jour. Le
-serveur tourne en streamable-HTTP sur `http://mcp:8000/mcp`. L'image embarque le code : apres
-modification, `docker compose build mcp` puis `up -d`.
+serveur tourne en streamable-HTTP sur `http://mcp-ha:8000/mcp` et `http://mcp-ai:8000/mcp` (voir
+« Deux bases : HA et AI »). L'image embarque le code : apres modification,
+`docker compose build mcp-ha mcp-ai` puis `up -d`.
 
 L'interface que lit le modele (noms d'outils et d'arguments, docstrings, descriptions) est en
 anglais ; les messages renvoyes restent en francais. Les regles d'ecriture (nommage, longueurs,
@@ -411,6 +412,21 @@ Les outils `explore` lisent le DWH avec un compte en lecture seule. La connexion
 (`src/vivia/oracle/client.py`, `python-oracledb` en mode thin, pas de client Oracle a installer)
 lit `ORACLE_DSN`, `ORACLE_USER` et `ORACLE_PASSWORD` dans `vivia.settings`.
 
+### Deux bases : HA et AI
+
+Un serveur MCP par base Oracle, chacun dans son conteneur, sur la meme image : `mcp-ha`
+(acceptation, `ORACLE_*` du `.env`) et `mcp-ai` (integration, `ORACLE_AI_*` passes par
+`compose.yaml` comme `ORACLE_*` du conteneur). Le code ne connait qu'une connexion : celle de son
+conteneur. Aucun port publie : Open WebUI les joint sur le reseau interne, et chaque serveur est
+declare dans `TOOL_SERVER_CONNECTIONS` (`vivia.toml`), ids `vivia` (HA, id d'avant la separation,
+garde pour les modeles qui l'attachent deja) et `vivia-ai`. Un modele n'attache qu'un des deux :
+« Vivia HA » (`vivia-dwh`) et « Vivia AI » (`vivia-ai`) ne different que par lui ; `qwen3:8b`,
+`qwen/qwen3.8-27b` et `osiria` restent sur HA. Un sous-agent herite du serveur de son chat.
+
+Tout ce qui tourne sur l'hote (bench, retro-doc, `vivia-lineage-build`, pytest) lit les `ORACLE_*`
+du `.env`, donc HA. Le graphe de lignage et la documentation des chaines sont montes dans les deux
+conteneurs : construits depuis HA, ils decrivent le code de HA, meme vus depuis AI.
+
 Aucun outil n'a besoin de plus que `SELECT` : pas d'`EXPLAIN PLAN`, pas de DDL/DML, pas
 d'AWR/ASH/Diagnostics Pack. `run_select` valide le SQL libre par `sqlglot` (dialecte `oracle`,
 une seule instruction `SELECT`/`WITH`) avant toute execution, templates `#NOM#` masques puis
@@ -450,7 +466,7 @@ perime se voit a l'execution : `LookupError: ... colonne(s) chain_name, ... abse
 
 Le DSN n'a pas la meme valeur des deux cotes : depuis l'hote (`uv run`, `pytest`) la base de
 test est sur `localhost:1521`, depuis le conteneur `mcp` elle est sur `host.docker.internal:1521`
-(`localhost` y designerait le conteneur lui-meme). `.env` porte donc `ORACLE_DSN` pour l'hote et
+(`localhost` y designerait le conteneur lui-meme ; contre cette base, `ORACLE_AI_DSN` prend la meme valeur que `ORACLE_DSN_DOCKER`). `.env` porte donc `ORACLE_DSN` pour l'hote et
 `ORACLE_DSN_DOCKER` pour les conteneurs, que `compose.yaml` prefere quand il est defini. Avec un
 DSN de prod joignable des deux cotes, `ORACLE_DSN` seul suffit. Lancer un outil de l'hote avec le
 DSN du conteneur donne `socket.gaierror: Name or service not known`.
@@ -510,7 +526,7 @@ et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
   et detaille avec `zoom="CHAINE"`, puis `zoom="CHAINE.FLUX"` ; l'utilisateur voit tous les liens
   du zoom dans le tableau. Ils lisent
   `artifacts/lineage/edges.csv` (code partage : `vivia/lineage/graph.py`), ecrit par un run
-  complet de `vivia-lineage-build` et monte en lecture seule dans le conteneur `mcp` ; un
+  complet de `vivia-lineage-build` et monte en lecture seule dans `mcp-ha` et `mcp-ai` ; un
   nouveau fichier est relu sans redemarrage. Sans ce fichier, les deux outils disent de le
   produire.
 - **Markdown** : `--md` ecrit un bloc ` ```mermaid ` (flowchart gauche-droite, une boite par table en

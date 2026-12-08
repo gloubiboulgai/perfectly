@@ -1,5 +1,19 @@
 # Journal des changements
 
+## 08/12/2026 — deux bases Oracle : HA et AI, un modele chacune
+
+- `compose.yaml` : le service `mcp` devient `mcp-ha` (acceptation, `ORACLE_*` du `.env`) et
+  `mcp-ai` s'ajoute (integration, `ORACLE_AI_DSN`, `ORACLE_AI_USER`, `ORACLE_AI_PASSWORD`), sur
+  la meme image. Aucun port publie. Le conteneur `mcp` d'avant reste orphelin :
+  `docker compose up -d --remove-orphans` une fois.
+- `vivia.toml` : deux serveurs d'outils, `vivia` (HA, id inchange : les modeles qui l'attachent
+  gardent leurs outils) et `vivia-ai`. `vivia-dwh` s'appelle « Vivia HA » (id inchange, celui des
+  chats ouverts) ; « Vivia AI » (`vivia-ai`) est le meme modele sur `vivia-ai`. `qwen3:8b`,
+  `qwen/qwen3.8-27b` et `osiria` restent sur HA.
+- Bench, retro-doc et `vivia-lineage-build` restent sur HA (`ORACLE_*`). Graphe et documentation
+  sont partages : ceux de HA, meme vus depuis AI.
+- Test : chaque `toolIds` d'un modele nomme un serveur declare.
+
 ## 08/12/2026 — lignage : resume par chaine, puis zoom
 
 - `find_impacts` et `trace_column` : au-dela de `DETAILED` (50) liens, le texte du modele est un

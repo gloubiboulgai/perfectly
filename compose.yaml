@@ -82,7 +82,10 @@ services:
     depends_on: [ollama]
     restart: "no"
 
-  mcp:
+  # Un serveur MCP par base Oracle, meme image : seul le compte change. Open WebUI les joint sur
+  # le reseau interne (http://mcp-ha:8000/mcp, http://mcp-ai:8000/mcp), aucun port publie.
+  # Acceptation (HA) : les ORACLE_* du .env, ceux du bench et des outils lances de l'hote.
+  mcp-ha:
     build: { context: ., dockerfile: docker/mcp.Dockerfile }
     environment:
       ORACLE_DSN: ${ORACLE_DSN_DOCKER:-${ORACLE_DSN:?set it in .env}}
@@ -90,6 +93,20 @@ services:
       ORACLE_PASSWORD: ${ORACLE_PASSWORD:?set it in .env}
     # Graphe colonne ecrit par `vivia-lineage-build` ; relu par trace_column/find_impacts.
     # Documentation des chaines (<CHAINE>.json) ; relue par find_operations/find_tables.
+    volumes:
+      - ./artifacts/lineage:/app/artifacts/lineage:ro
+      - ./artifacts/documentation:/app/artifacts/documentation:ro
+    restart: unless-stopped
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+  # Integration (AI) : son propre compte (ORACLE_AI_*). Graphe et documentation sont ceux de
+  # mcp-ha, construits depuis l'hote donc depuis HA.
+  mcp-ai:
+    build: { context: ., dockerfile: docker/mcp.Dockerfile }
+    environment:
+      ORACLE_DSN: ${ORACLE_AI_DSN:?set it in .env}
+      ORACLE_USER: ${ORACLE_AI_USER:?set it in .env}
+      ORACLE_PASSWORD: ${ORACLE_AI_PASSWORD:?set it in .env}
     volumes:
       - ./artifacts/lineage:/app/artifacts/lineage:ro
       - ./artifacts/documentation:/app/artifacts/documentation:ro

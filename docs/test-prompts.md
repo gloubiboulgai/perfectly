@@ -1,7 +1,7 @@
 # Prompts de test — outils d'exploration Oracle
 
 A coller dans le chat Open WebUI (modele `qwen3:8b`), contre les donnees de
-`docker/oracle-test/init.sql`. Penser a rebuild/relancer le conteneur `mcp` avant.
+`docker/oracle-test/init.sql`. Penser a rebuild/relancer les conteneurs `mcp-ha` et `mcp-ai` avant.
 
 ## describe_table
 

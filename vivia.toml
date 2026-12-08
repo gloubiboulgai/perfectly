@@ -40,9 +40,12 @@ DEFAULT_MODELS = "qwen3:8b"
 # access_grants : sans eux, Open WebUI reserve le serveur a l'admin, et un modele qui l'attache
 # (toolIds) n'a aucun outil pour les autres comptes, sans erreur. Lisible par tous : qui s'en
 # sert se regle par modele ([[models]] public / groups). Le serveur est en lecture seule.
+# Un serveur par base Oracle, chacun son conteneur (compose.yaml) : acceptation (HA, id `vivia`,
+# garde pour les modeles qui l'attachent deja) et integration (AI, id `vivia-ai`).
 [api."configs/tool_servers"]
 TOOL_SERVER_CONNECTIONS = [
-  { url = "http://mcp:8000/mcp", type = "mcp", auth_type = "none", key = "", path = "", info = { id = "vivia", name = "vivia", description = "Exploration du DWH Oracle et lineage SQL" }, config = { enable = true, access_grants = [{ principal_type = "user", principal_id = "*", permission = "read" }] } },
+  { url = "http://mcp-ha:8000/mcp", type = "mcp", auth_type = "none", key = "", path = "", info = { id = "vivia", name = "vivia HA", description = "Exploration du DWH Oracle d'acceptation (HA) et lineage SQL" }, config = { enable = true, access_grants = [{ principal_type = "user", principal_id = "*", permission = "read" }] } },
+  { url = "http://mcp-ai:8000/mcp", type = "mcp", auth_type = "none", key = "", path = "", info = { id = "vivia-ai", name = "vivia AI", description = "Exploration du DWH Oracle d'integration (AI) et lineage SQL" }, config = { enable = true, access_grants = [{ principal_type = "user", principal_id = "*", permission = "read" }] } },
 ]
 
 # ---------------------------------------------------------------------------
@@ -144,7 +147,8 @@ notifications = false
 
 # Entrees de modele : attache les tools au modele pour qu'ils soient toujours
 # disponibles, sans que l'utilisateur ait a les cocher dans le chat.
-# L'id d'un tool server est "server:<type>:<info.id>", d'ou "server:mcp:vivia".
+# L'id d'un tool server est "server:<type>:<info.id>" : "server:mcp:vivia" (HA) ou
+# "server:mcp:vivia-ai" (AI). Un modele n'attache qu'un des deux : il travaille sur une base.
 # function_calling = "native" fait passer les tools dans l'API tools d'Ollama ;
 # "default" laisse Open WebUI les decrire dans le prompt (plus fragile).
 # system_prompt : chemin d'un Markdown poste comme `params.system`. Le prompt vit hors du TOML
@@ -161,7 +165,7 @@ notifications = false
 id = "qwen3:8b"
 name = "qwen3:8b"
 is_active = true
-meta = { description = "Qwen3 8B + tools MCP vivia", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt"] }
+meta = { description = "Qwen3 8B + tools MCP vivia (HA)", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt"] }
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/agent.md"
 
@@ -171,16 +175,16 @@ system_prompt = "src/openwebui/prompts/agent.md"
 id = "qwen/qwen3.8-27b"
 name = "qwen/qwen3.8-27b"
 is_active = true
-meta = { description = "Qwen3.8 27B (OpenRouter) + tools MCP vivia", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt"] }
+meta = { description = "Qwen3.8 27B (OpenRouter) + tools MCP vivia (HA)", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt"] }
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/agent.md"
 
 # Modele de base des modeles derives ci-dessous. Open WebUI exige que le compte qui utilise un
-# modele derive puisse aussi lire sa base : memes comptes que les derives (vivia-dwh est public,
-# donc public). hidden : hors du selecteur, sans le bloquer (un compte qui le lit peut toujours
+# modele derive puisse aussi lire sa base : memes comptes que les derives (vivia-dwh et vivia-ai
+# sont publics, donc public). hidden : hors du selecteur, sans le bloquer (un compte qui le lit peut toujours
 # l'appeler par son id, par l'API). Le reafficher demande hidden = false, pas de retirer la ligne.
 [[models]]
-id = "qwen/qwen3.6-35b-a3b"  # OpenRouter ; le base_model_id de vivia-dwh et osiria
+id = "qwen/qwen3.6-35b-a3b"  # OpenRouter ; le base_model_id de vivia-dwh, vivia-ai et osiria
 name = "qwen/qwen3.6-35b-a3b"
 is_active = true
 public = true
@@ -189,18 +193,34 @@ meta = { hidden = true }
 # Modele derive d'un modele de la connexion ci-dessus : son propre id et son nom, le serveur
 # MCP vivia et les skills ; outils integres de [model_defaults].
 # public = true : visible de tous les comptes ; pour quelques groupes : groups = ["dwh"].
+# Base d'acceptation (HA) ; l'id reste vivia-dwh, celui des chats deja ouverts.
 [[models]]
 id = "vivia-dwh"
 base_model_id = "qwen/qwen3.6-35b-a3b"
-name = "Vivia DWH"
+name = "Vivia HA"
 is_active = true
 public = true
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/agent.md"
 
 [models.meta]
-description = "Assistant DWH Oracle : tools MCP vivia + skill oracle-elt"
+description = "Assistant DWH Oracle, acceptation (HA) : tools MCP vivia + skill oracle-elt"
 toolIds = ["server:mcp:vivia"]
+skillIds = ["oracle-elt"]
+
+# Le meme sur la base d'integration (AI) : seul le serveur MCP change.
+[[models]]
+id = "vivia-ai"
+base_model_id = "qwen/qwen3.6-35b-a3b"
+name = "Vivia AI"
+is_active = true
+public = true
+params = { function_calling = "native" }
+system_prompt = "src/openwebui/prompts/agent.md"
+
+[models.meta]
+description = "Assistant DWH Oracle, integration (AI) : tools MCP vivia-ai + skill oracle-elt"
+toolIds = ["server:mcp:vivia-ai"]
 skillIds = ["oracle-elt"]
 
 # Modele du groupe osiria : ses membres le configurent eux-memes (prompt, knowledge, tools,
@@ -209,7 +229,7 @@ skillIds = ["oracle-elt"]
 # integres de [model_defaults] sont imposes.
 [[models]]
 id = "osiria"
-base_model_id = "qwen/qwen3.6-35b-a3b"  # comme vivia-dwh
+base_model_id = "qwen/qwen3.6-35b-a3b"  # comme vivia-dwh et vivia-ai
 name = "Osiria"
 is_active = true
 editors = ["osiria"]

@@ -127,6 +127,12 @@ flowchart LR
 
   La partie lignes, courte, est toujours affichée ; c'est la partie valeurs qui est coupée si
   la réponse est trop longue.
+- L'utilisateur voit les liens de valeur en **graphe de colonnes** (`SCHEMA.TABLE.COLONNE`),
+  avec le tableau de tous les liens (filtres, chaîne, flux, opération) à côté. Le graphe se
+  replie pour rester lisible : les colonnes d'une table, puis les tables d'une zone, se
+  déplient au clic ou par la recherche. Les colonnes recopiées telles quelles (même nom que
+  leur seule source, une seule colonne alimentée : STG → TRG → vue) peuvent être masquées,
+  remplacées par un lien en pointillé. Survoler ou cliquer une colonne montre tout son chemin.
 
 Le graphe est une photo : il date du dernier run complet de `vivia-lineage-build`, et les
 outils affichent cette date. Il faut le relancer après des évolutions ETL, idéalement toutes

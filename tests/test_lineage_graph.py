@@ -71,6 +71,12 @@ class GraphTests(unittest.TestCase):
         self.use(None)
         self.assertIn("vivia-lineage-build", trace_column("SDETRG.T.A"))
 
+    def test_graph_written_in_cp1252_by_an_older_build_is_read(self) -> None:
+        self.use(None)
+        edges = "source,target,chain,flow,operation_nr\r\n'ÉCHU',SDETRG.T.A,CH,F_T,1\r\n"
+        graph.GRAPH.write_bytes(edges.encode("cp1252"))
+        self.assertIn("'ÉCHU'", trace_column("SDETRG.T.A"))
+
     def test_values_and_rows_touched_are_reported_apart(self) -> None:
         self.use([
             ("SDESTG.CLIENT.STATUT", "SDETRG.P_TIERS.STATUT", "CH", "F_T", 1, "valeur"),

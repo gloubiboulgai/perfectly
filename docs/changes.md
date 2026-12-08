@@ -1,5 +1,12 @@
 # Journal des changements
 
+## 08/12/2026 — graphe colonne ecrit en cp1252 relu
+
+- `edges.csv` ecrit sous Windows avant le 03/12 (encodage par defaut, cp1252) cassait
+  `trace_column`, `find_impacts` et `get_code_dependencies` depuis la lecture en UTF-8
+  (`can't decode byte 0xc9` : le `É` d'une constante). Le graphe est lu en UTF-8, sinon en
+  cp1252 ; un nouveau `vivia-lineage-build` l'ecrit en UTF-8.
+
 ## 08/12/2026 — get_code_dependencies : le lignage table calcule depuis le code
 
 - `get_code_dependencies(table, direction)` : meme forme que `get_dependencies`, mais a partir du

@@ -11,6 +11,7 @@ Le texte des outils separe les valeurs (chemins de liens `valeur` et `table`) de
 est touchee."""
 
 import csv
+import io
 import re
 from collections import defaultdict
 from collections.abc import Iterable
@@ -77,14 +78,18 @@ def _read(path: Path, mtime: float) -> Graph:
     up: Index = defaultdict(list)
     down: Index = defaultdict(list)
     tables: dict[str, set[str]] = defaultdict(set)
-    with path.open(encoding="utf-8", newline="") as f:
-        for row in list(csv.reader(f))[1:]:
-            source, target, chain, flow, nr, *kind = row  # sans nature : graphe d'avant les filtres
-            edge = Edge(source, target, chain, flow, int(nr), *kind)
-            up[edge.target].append(edge)
-            down[edge.source].append(edge)
-            for node in (edge.source, edge.target):
-                tables[_table(node)].add(node)
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:  # graphe ecrit sous Windows avant le 03/12/2026 : cp1252
+        text = data.decode("cp1252")
+    for row in list(csv.reader(io.StringIO(text, newline="")))[1:]:
+        source, target, chain, flow, nr, *kind = row  # sans nature : graphe d'avant les filtres
+        edge = Edge(source, target, chain, flow, int(nr), *kind)
+        up[edge.target].append(edge)
+        down[edge.source].append(edge)
+        for node in (edge.source, edge.target):
+            tables[_table(node)].add(node)
     return Graph(dict(up), dict(down), dict(tables))
 
 

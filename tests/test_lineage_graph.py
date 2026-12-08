@@ -6,8 +6,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from vivia.display import Display
 from vivia.lineage import graph
 from vivia.tools.lineage.find_impacts import find_impacts
+from vivia.tools.lineage.get_code_dependencies import get_code_dependencies
 from vivia.tools.lineage.trace_column import trace_column
 
 EDGES = [
@@ -146,6 +148,39 @@ class GraphTests(unittest.TestCase):
         self.assertIn("- `SDEINT.V_MID.X` <- `SDESTG.SRC.X` — vue SDEINT.V_MID", shown)
         self.assertNotIn("F_T", shown)
         self.assertEqual(len((shown.meta or {})["rows"]), 1)
+
+    def test_code_dependencies_follow_only_the_columns_really_read(self) -> None:
+        # I est alimentee par A (colonne X) et par B (colonne Y) ; T ne lit que I.X, et F filtre
+        # les lignes de T. T est lue par R a travers sa vue d'interface V_T$C.
+        self.use([
+            ("SDATRG.A.K", "SDESTG.I.X", "CH", "F_I", 1),
+            ("SDATRG.B.K", "SDESTG.I.Y", "CH", "F_I", 1),
+            ("SDESTG.I.X", "DMDTRG.T.C", "CH2", "F_T", 1),
+            ("SDESTG.I.Y", "DMDTRG.U.D", "CH2", "F_U", 1),
+            ("SDATRG.F.K", "DMDTRG.T.*", "CH2", "F_T", 1, "filtre"),
+            ("DMDTRG.T.C", "DMDINT.V_T$C.C", graph.VIEW, "DMDINT.V_T$C", 0),
+            ("DMDINT.V_T$C.C", "DMDTRG.R.M", "CH3", "F_R", 1),
+            ("X.HORS.Z", "DMDTRG.R.M", "CH3", "F_R", 1),
+        ])  # fmt: skip
+        up = get_code_dependencies("T")
+        self.assertIn("## Sources de T selon le code (lignage colonne du ", up)
+        self.assertIn("- Niveau 1 (2) : `F` (SDA), `I` (SDE)", up)  # F : un filtre compte
+        self.assertIn("- Niveau 2 (1) : `A` (SDA)", up)
+        self.assertNotIn("`B`", up)  # alimente I.Y, que T ne lit pas
+
+        down = get_code_dependencies("SDATRG.B", direction="down")
+        self.assertIn("Tables finales (1) : `U` (DMD)", down)
+        self.assertNotIn("`T`", down)
+
+        down = get_code_dependencies("DMDTRG.T", direction="down")
+        assert isinstance(down, Display) and down.meta
+        self.assertEqual([n["id"] for n in down.meta["nodes"]], ["T", "R"])  # la vue est T
+        self.assertIn("- Niveau 1 (1) : `R` (DMD)", down)
+        self.assertIn("`HORS` (?)", get_code_dependencies("R"))  # hors des zones de donnees
+
+    def test_code_dependencies_of_an_unknown_table_say_what_to_try(self) -> None:
+        self.assertIn("search_objects", get_code_dependencies("NULLE_PART"))
+        self.assertIn("Aucune source pour SRC selon le code", get_code_dependencies("SRC"))
 
     def test_a_wide_graph_is_cut_with_a_count(self) -> None:
         self.use([("S.T.K", f"S.U{i}.C", "CH", "F", i) for i in range(2000)])

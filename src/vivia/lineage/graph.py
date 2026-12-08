@@ -11,6 +11,7 @@ Le texte des outils separe les valeurs (chemins de liens `valeur` et `table`) de
 est touchee."""
 
 import csv
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime
@@ -21,6 +22,7 @@ from typing import NamedTuple
 from vivia.display import Display, table
 from vivia.lineage import FILTER, TABLE, VALUE
 from vivia.oracle.format import MAX_CHARS, markdown_table
+from vivia.oracle.framework import DATA_SCHEMAS, base_name
 
 GRAPH = Path("artifacts/lineage/edges.csv")
 VIEW = "VUE"  # `chain` d'une arete issue du texte d'une vue (`flow` = SCHEMA.VUE)
@@ -168,10 +170,9 @@ def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
     index = _index(graph, upstream)
     path = [node, *(_end(e, upstream) for level in levels for e in level)]
     filters = list(dict.fromkeys(e for n in path for e in _next(n, index, graph, FILTERS)))
-    date = datetime.fromtimestamp(GRAPH.stat().st_mtime).strftime("%d/%m/%Y %H:%M")
     zoom = (zoom or "").strip().upper()
     scope = f", zoom `{zoom}`" if zoom else ""
-    head = f"{'Sources' if upstream else 'Impacts'} de `{node}`{scope} (graphe du {date}) :"
+    head = f"{'Sources' if upstream else 'Impacts'} de `{node}`{scope} (graphe du {built()}) :"
     if not levels and not filters:
         nothing = "aucune source : constante, ou table chargee hors des operations ELT."
         return Display(f"{head} {nothing if upstream else 'aucune operation ni vue ne la lit.'}")
@@ -192,6 +193,41 @@ def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
     rows = _rows(filters, graph, upstream)
     values = _values(levels, graph, upstream, MAX_CHARS - len("\n".join(rows)))
     return table("\n".join([head, *values, *rows]), EDGE_COLUMNS, edges)
+
+
+def built() -> str:
+    """Date du graphe : un lignage dit de quand il date."""
+    return datetime.fromtimestamp(GRAPH.stat().st_mtime).strftime("%d/%m/%Y %H:%M")
+
+
+def table_links(name: str, upstream: bool) -> tuple[str, list[tuple[str, str]], dict[str, str]]:
+    """Le lignage colonne de toutes les colonnes de la table `name`, filtres compris, ramene aux
+    tables : (table, liens (source, cible), zones). Une table n'y entre que par les colonnes
+    vraiment lues, jamais par une autre colonne d'une table intermediaire. Noms communs
+    (`base_name`, comme V_M_TRAC_DATA) : une vue d'interface compte comme sa table, et la table
+    de depart avec ses vues. Zone : celle du schema (SDETRG -> SDE)."""
+    graph = load()
+    root = base_name(name)
+    starts = [n for t, nodes in graph.tables.items() if base_name(t) == root for n in nodes]
+    if not starts:
+        raise LookupError(
+            f"`{name}` absente du graphe : aucune operation ni vue ne la lit ni ne l'ecrit "
+            "(verifier le nom avec search_objects)."
+        )
+    links, tables = set(), {_table(n) for n in starts}
+    for e in (e for level in walk(starts, graph, upstream, ANY) for e in level):
+        source, target = _table(e.source), _table(e.target)
+        tables.update((source, target))
+        if source == target or base_name(source) != base_name(target):  # pas une vue vers sa table
+            links.add((base_name(source), base_name(target)))
+    zones = {base_name(t): zone for t in sorted(tables) if (zone := _zone(t))}
+    return root, sorted(links), zones
+
+
+def _zone(table: str) -> str | None:
+    """SDE pour SDETRG.T ; None hors des schemas de donnees (zone inconnue)."""
+    schema, dot, _ = table.partition(".")
+    return schema[:3] if dot and re.match(DATA_SCHEMAS, schema) else None
 
 
 def _edge(e: Edge) -> tuple:

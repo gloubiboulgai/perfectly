@@ -15,26 +15,27 @@ from vivia.tools.explore.search_sql import search_sql
 
 SQL = "SELECT ID_TIERS,\n  NVL(SEGMENT, 'X') SEGMENT\nFROM SDAINT.V_TIERS"
 OP = ("SDE_LOAD", "P_TIERS", 1, "Alimente P_TIERS", "SDETRG.P_TIERS")
-# (zone de la source, source, cible) : un losange (P_TIERS par deux chemins), une table qui se
-# relit (W_AGG), un cycle (TIERS <-> REF) et un doublon.
+# (zone de la source, source, zone de la cible, cible) : un losange (P_TIERS par deux chemins),
+# une table qui se relit (W_AGG), un cycle (TIERS <-> REF), un doublon, et D_OPE jamais source.
 TRAC = [
-    ("SDE", "P_TIERS", "F_OPE"),
-    ("SDE", "W_AGG", "F_OPE"),
-    ("SDA", "COMPTE", "F_OPE"),
-    ("SDE", "P_TIERS", "W_AGG"),
-    ("SDE", "W_AGG", "W_AGG"),
-    ("SDA", "TIERS", "P_TIERS"),
-    ("SDA", "REF", "TIERS"),
-    ("SDA", "TIERS", "REF"),
-    ("SDA", "TIERS", "P_TIERS"),
-    ("DMD", "F_OPE", "D_OPE"),
+    ("SDE", "P_TIERS", "DMD", "F_OPE"),
+    ("SDE", "W_AGG", "DMD", "F_OPE"),
+    ("SDA", "COMPTE", "DMD", "F_OPE"),
+    ("SDE", "P_TIERS", "SDE", "W_AGG"),
+    ("SDE", "W_AGG", "SDE", "W_AGG"),
+    ("SDA", "TIERS", "SDE", "P_TIERS"),
+    ("SDA", "REF", "SDA", "TIERS"),
+    ("SDA", "TIERS", "SDA", "REF"),
+    ("SDA", "TIERS", "SDE", "P_TIERS"),
+    ("DMD", "F_OPE", "DMD", "D_OPE"),
 ]
 
 
 REAL_COLUMNS = [  # colonnes des vues du framework en prod
     "CHAIN_NAME", "FLOW_NAME", "OPERATION_NR", "OPERATION", "OPERATION_DESCRIPTION",
     "TARGET_SCHEMA", "TARGET_TABLE", "VALIDITY_END_DATE", "INSTRUCTION",
-    "SOURCE_APPLICATION_CODE", "SOURCE_NAME", "TARGET_NAME", "TARGET_TYPE",
+    "SOURCE_APPLICATION_CODE", "SOURCE_NAME", "TARGET_APPLICATION_CODE", "TARGET_NAME",
+    "TARGET_TYPE",
 ]  # fmt: skip
 
 
@@ -104,7 +105,8 @@ class OperationToolsTests(unittest.TestCase):
         self.assertEqual(
             result.splitlines()[:5],
             [
-                "## Sources de F_OPE : 5 tables sur 3 niveau(x), lignage complet",
+                "## Sources de F_OPE selon V_M_TRAC_DATA : 5 tables sur 3 niveau(x), "
+                "lignage complet",
                 "",
                 "Origines (1) : `COMPTE` (SDA)",  # TIERS et REF se lisent : ni l'une ni l'autre
                 "",
@@ -114,8 +116,8 @@ class OperationToolsTests(unittest.TestCase):
         self.assertIn("- Niveau 2 (1) : `TIERS` (SDA)", result)  # P_TIERS vu au niveau 1
         self.assertIn("- Niveau 3 (1) : `REF` (SDA)", result)
         self.assertNotIn("D_OPE", result)
-        nodes = {n["id"]: n["level"] for n in result.meta["nodes"]}
-        self.assertEqual(nodes["F_OPE"], 0)
+        nodes = {n["id"]: n for n in result.meta["nodes"]}
+        self.assertEqual(nodes["F_OPE"], {"id": "F_OPE", "zone": "DMD", "level": 0})
         links = result.meta["edges"]
         self.assertEqual(len(links), len({tuple(e) for e in links}))  # doublon retire
         self.assertIn(["W_AGG", "W_AGG"], links)  # se relit : garde pour l'app
@@ -124,7 +126,7 @@ class OperationToolsTests(unittest.TestCase):
 
     def test_dependencies_down_reach_the_last_tables(self) -> None:
         result = get_dependencies("TIERS", direction="down")
-        self.assertIn("Tables finales (1) : `D_OPE` (?)", result)
+        self.assertIn("Tables finales (1) : `D_OPE` (DMD)", result)  # jamais source
         self.assertIn("- Niveau 1 (2) : `P_TIERS` (SDE), `REF` (SDA)", result)
 
     def test_dependencies_are_one_select_on_the_current_links(self) -> None:
@@ -134,7 +136,7 @@ class OperationToolsTests(unittest.TestCase):
         self.assertIn("WHERE validity_end_date > SYSDATE", reads[0])
 
     def test_a_long_lineage_is_cut_for_the_model_only(self) -> None:
-        with mock.patch("vivia.tools.explore.get_dependencies.MAX_CHARS", 180):
+        with mock.patch("vivia.lineage.tables.MAX_CHARS", 180):
             result = get_dependencies("F_OPE")
         assert isinstance(result, Display) and result.meta
         self.assertIn("Niveaux 2 a 3 : non detailles ici, voir le graphe.", result)
@@ -142,7 +144,7 @@ class OperationToolsTests(unittest.TestCase):
 
     def test_a_table_without_source_says_so(self) -> None:
         self.assertEqual(
-            get_dependencies("RACINE"), "Aucune source declaree dans V_M_TRAC_DATA pour RACINE."
+            get_dependencies("RACINE"), "Aucune source pour RACINE selon V_M_TRAC_DATA."
         )
 
     def test_dependencies_are_read_from_the_view_of_all_schemas(self) -> None:

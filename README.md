@@ -123,7 +123,7 @@ recoit que la question posee.
 - `src/vivia/tools/explore/` : `describe_table`, `search_objects`, `run_select`, `check_grain`,
   `list_distinct_values`, `get_dependencies`, `lookup_glossary`, `get_operation`,
   `search_sql`, `list_operations` ;
-- `src/vivia/tools/lineage/` : `trace_column`, `find_impacts` ;
+- `src/vivia/tools/lineage/` : `trace_column`, `find_impacts`, `get_code_dependencies` ;
 - `src/vivia/tools/documentation/` : `find_operations`, `find_tables`, `describe_operation`.
 
 Les opérations ont trois outils, un par besoin : `find_operations` les trouve par sujet métier
@@ -449,8 +449,15 @@ seule la source `V_M_OPERATION_ALL` est partagee (`framework.operations()`, auss
 `get_operation(flow, operation_nr, chain)` (SQL d'un flux ou d'une operation, 200 000
 caracteres au plus), `search_sql(text)` (fragment de code exact dans le SQL, avec les lignes
 trouvees), `list_operations(chain, flow)` (numero, description, table cible, taille du SQL ;
-toute la chaine si le flux est omis). `get_dependencies("P_FLUX")` : un seul `SELECT` sur `V_M_TRAC_DATA`
-(`target_name`), les sources avec leur zone ; pour remonter, rappeler l'outil sur une source.
+toute la chaine si le flux est omis). `get_dependencies("P_FLUX")` : un seul `SELECT` sur `V_M_TRAC_DATA`,
+tout le lignage declare parcouru par niveau ; zone d'une source par `source_application_code`,
+d'une cible par `target_application_code` (une table finale n'est jamais source).
+`get_code_dependencies` rend la meme forme a partir du graphe colonne (`vivia/lineage/graph.py`,
+`table_links`) : il part de toutes les colonnes de la table, suit valeurs et filtres, et ne
+garde que les tables traversees, sous leur nom commun (`base_name` : une vue d'interface est sa
+table) et la zone de leur schema. Une table alimentant seulement une autre colonne d'une table
+intermediaire n'y entre pas, la ou le lignage declare la compte. Les deux partagent leur texte
+et leur graphe (`vivia/lineage/tables.py`) ; le titre dit d'ou vient le lignage.
 
 ```sh
 docker compose -f docker/oracle-test/docker-compose.yml up -d   # Oracle Free, schemas zone+type

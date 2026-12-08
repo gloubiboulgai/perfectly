@@ -1,5 +1,18 @@
 # Journal des changements
 
+## 08/12/2026 — get_code_dependencies : le lignage table calcule depuis le code
+
+- `get_code_dependencies(table, direction)` : meme forme que `get_dependencies`, mais a partir du
+  graphe colonne. Le parcours part de toutes les colonnes de la table (et de ses vues
+  d'interface), suit valeurs et filtres, et ne garde que les tables traversees : une table qui
+  n'alimente qu'une autre colonne d'une table intermediaire n'y entre pas. Noms communs
+  (`base_name`, comme `V_M_TRAC_DATA`), zone du schema.
+- Texte et graphe partages dans `vivia/lineage/tables.py` ; le titre nomme l'origine
+  (« selon V_M_TRAC_DATA », « selon le code (lignage colonne du ...) ») pour comparer les deux.
+- `get_dependencies` lit `target_application_code` : une table finale, jamais source, a sa zone
+  au lieu de `?`. `docker/oracle-test` : colonne ajoutee a `M_TRAC_DATA` (recreer le conteneur).
+- Message vide : « Aucune source pour T selon V_M_TRAC_DATA. »
+
 ## 08/12/2026 — graphe de lignage : zones choisies par la legende
 
 - `display.html` : chaque zone de la legende est un bouton. Un clic l'ajoute aux zones

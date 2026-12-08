@@ -65,7 +65,7 @@ class SemanticLayerOracleTests(unittest.TestCase):
 
     def test_get_dependencies_down_reaches_the_last_tables(self) -> None:
         result = get_dependencies("P_FLUX", direction="down")
-        self.assertIn("`STG_FLUX` (?)", result)  # jamais source : zone inconnue
+        self.assertIn("`STG_FLUX` (SDE)", result)  # jamais source : zone de la cible
         self.assertIn("`W_CLIENT_360`", result)
 
     def test_get_dependencies_on_a_root_table_is_empty(self) -> None:

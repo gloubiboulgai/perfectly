@@ -18,12 +18,20 @@ def find_impacts(
             "'TABLE.COLUMN' (e.g. 'SDESTG.T_CLIENT.CD_TIERS')."
         ),
     ],
+    zoom: Annotated[
+        str | None,
+        Field(
+            description="Chain, then 'CHAIN.FLOW', to detail a lineage too large to list "
+            "(e.g. 'DMD_LOAD' then 'DMD_LOAD.D_TIERS')."
+        ),
+    ] = None,
 ) -> Display:
     """List every column fed or filtered by a column, across every ETL operation and view.
 
     Use it before changing or dropping a column. Values touched and rows touched (the column
     filters or joins a table) are listed apart. get_operation(flow, operation_nr) shows a hop.
+    A large lineage is summarized by chain: zoom on one, then on one of its flows.
 
     Example: find_impacts("SDESTG.T_CLIENT.CD_TIERS")
     """
-    return graph.report(column, upstream=False)
+    return graph.report(column, upstream=False, zoom=zoom)

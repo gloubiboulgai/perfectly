@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 from vivia.display import Display, table
 from vivia.lineage import FILTER, TABLE, VALUE
-from vivia.oracle.format import MAX_CHARS
+from vivia.oracle.format import MAX_CHARS, markdown_table
 
 GRAPH = Path("artifacts/lineage/edges.csv")
 VIEW = "VUE"  # `chain` d'une arete issue du texte d'une vue (`flow` = SCHEMA.VUE)
@@ -29,6 +29,7 @@ FILTERS = frozenset({FILTER})  # liens qui choisissent des lignes
 ANY = DATA | FILTERS
 EDGE_COLUMNS = ["niveau", "nature", "source", "cible", "chaine", "flux", "op"]
 SHOWN = 30  # noms affiches au plus dans une liste
+DETAILED = 50  # liens detailles au modele, ou lignes de resume, au plus ; au-dela, resume
 FILTERS_UP = (
     "Ces colonnes choisissent les lignes des tables du chemin (WHERE, jointure, GROUP BY) ; "
     "get_operation montre la condition."
@@ -153,11 +154,14 @@ def walk(
     return levels
 
 
-def report(column: str, upstream: bool) -> Display:
+def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
     """Texte renvoye par trace_column (`upstream`) et find_impacts : d'abord les valeurs (liens
     par niveau, extremites), puis les lignes (filtres qui touchent ce chemin). La partie lignes,
-    courte, est toujours affichee ; la partie valeurs est coupee si elle depasse. Tous les
-    liens, sans coupe, vont au tableau montre a l'utilisateur."""
+    courte, est toujours affichee ; la partie valeurs est coupee si elle depasse.
+
+    Au-dela de `DETAILED` liens, un resume par chaine remplace le detail (par flux s'il n'y a
+    qu'une chaine) ; `zoom` ('CHAINE', puis 'CHAINE.FLUX') ne garde que les liens d'une chaine
+    ou d'un flux. Tous les liens du zoom, sans coupe, vont au tableau montre a l'utilisateur."""
     graph = load()
     node = resolve(column, graph)
     levels = walk([node], graph, upstream)
@@ -165,14 +169,28 @@ def report(column: str, upstream: bool) -> Display:
     path = [node, *(_end(e, upstream) for level in levels for e in level)]
     filters = list(dict.fromkeys(e for n in path for e in _next(n, index, graph, FILTERS)))
     date = datetime.fromtimestamp(GRAPH.stat().st_mtime).strftime("%d/%m/%Y %H:%M")
-    head = f"{'Sources' if upstream else 'Impacts'} de `{node}` (graphe du {date}) :"
+    zoom = (zoom or "").strip().upper()
+    scope = f", zoom `{zoom}`" if zoom else ""
+    head = f"{'Sources' if upstream else 'Impacts'} de `{node}`{scope} (graphe du {date}) :"
     if not levels and not filters:
         nothing = "aucune source : constante, ou table chargee hors des operations ELT."
         return Display(f"{head} {nothing if upstream else 'aucune operation ni vue ne la lit.'}")
-    rows = _rows(filters, graph, upstream)
-    values = _values(levels, graph, upstream, MAX_CHARS - len("\n".join(rows)))
+    if zoom:
+        levels, filters = _zoom(zoom, levels, filters)
     edges = [(depth, *_edge(e)) for depth, level in enumerate(levels, 1) for e in level]
     edges += [(None, *_edge(e)) for e in filters]
+    links = [e for level in levels for e in level] + filters
+    by_chain = not zoom and len({e.chain for e in links}) > 1
+    groups = _groups(links, by_chain)
+    if len(links) > DETAILED and len(groups) > 1:
+        tool = "trace_column" if upstream else "find_impacts"
+        summary = _summary(groups, levels, upstream, by_chain)
+        why = f"{len(links)} liens, trop pour les detailler : resume par "
+        why += "chaine" if by_chain else "flux"
+        hint = f'Detailler : {tool}("{node}", zoom="<zoom>").'
+        return table(f"{head} {why}.\n\n{summary}\n\n{hint}", EDGE_COLUMNS, edges)
+    rows = _rows(filters, graph, upstream)
+    values = _values(levels, graph, upstream, MAX_CHARS - len("\n".join(rows)))
     return table("\n".join([head, *values, *rows]), EDGE_COLUMNS, edges)
 
 
@@ -180,9 +198,58 @@ def _edge(e: Edge) -> tuple:
     return e.kind, e.source, e.target, e.chain, e.flow, e.operation_nr
 
 
+def _zoom(
+    zoom: str, levels: list[list[Edge]], filters: list[Edge]
+) -> tuple[list[list[Edge]], list[Edge]]:
+    """Les liens de la chaine ou du flux `zoom` ('CHAINE' ou 'CHAINE.FLUX'). Un niveau vide
+    reste a sa place : les suivants gardent leur distance a la colonne de depart."""
+    chain, _, flow = zoom.partition(".")
+
+    def kept(e: Edge) -> bool:
+        return e.chain == chain and flow in ("", e.flow)
+
+    zoomed = [[e for e in level if kept(e)] for level in levels]
+    rows = [e for e in filters if kept(e)]
+    if any(zoomed) or rows:
+        return zoomed, rows
+    every = [e for level in levels for e in level] + filters
+    flows = sorted({f"{e.chain}.{e.flow}" for e in every if e.chain == chain})
+    known = f"Flux de {chain} : " if flows else "Chaines : "
+    found = flows or sorted({e.chain for e in every})
+    raise LookupError(f"zoom `{zoom}` absent de ce lignage. {known}{', '.join(found)}.")
+
+
+def _groups(links: list[Edge], by_chain: bool) -> dict[str, list[Edge]]:
+    """Les liens par valeur de `zoom` : la chaine, ou 'CHAINE.FLUX'."""
+    groups: dict[str, list[Edge]] = defaultdict(list)
+    for e in links:
+        groups[e.chain if by_chain else f"{e.chain}.{e.flow}"].append(e)
+    return groups
+
+
+def _summary(
+    groups: dict[str, list[Edge]], levels: list[list[Edge]], upstream: bool, by_chain: bool
+) -> str:
+    """Une ligne par chaine ou par flux, la plus proche de la colonne de depart d'abord."""
+    depth = {e: d for d, level in enumerate(levels, 1) for e in level}
+    rows = []
+    for zoom, edges in groups.items():
+        values = [_end(e, upstream) for e in edges if e.kind != FILTER]
+        near = min((depth[e] for e in edges if e in depth), default=None)
+        flows = [len({e.flow for e in edges})] if by_chain else []
+        tables = len({_table(_end(e, upstream)) for e in edges})
+        columns = len({n for n in values if not n.endswith(".*")})
+        rows.append((zoom, near, *flows, tables, columns, len(edges) - len(values)))
+    rows.sort(key=lambda r: (r[1] is None, r[1] or 0, r[0]))
+    head = ["zoom", "niveau", *(["flux"] if by_chain else []), "tables", "colonnes", "filtres"]
+    legend = ("niveau : distance a la colonne de depart (1 : lien direct) ; filtres : liens qui "
+              "choisissent des lignes.")  # fmt: skip
+    return f"{markdown_table(head, rows, DETAILED)}\n\n{legend}"
+
+
 def _values(levels: list[list[Edge]], graph: Graph, upstream: bool, budget: int) -> list[str]:
     title = "Origines des valeurs" if upstream else "Valeurs touchees"
-    if not levels:
+    if not any(levels):
         return ["", f"{title} : aucune."]
     index = _index(graph, upstream)
     reached = {_end(e, upstream) for level in levels for e in level}
@@ -194,6 +261,8 @@ def _values(levels: list[list[Edge]], graph: Graph, upstream: bool, budget: int)
                      "on sait quelle table alimente l'autre, pas quelles colonnes.")  # fmt: skip
     arrow, total, shown = "<-" if upstream else "->", sum(map(len, levels)), 0
     for depth, level in enumerate(levels, 1):
+        if not level:  # vide apres un zoom
+            continue
         lines += ["", f"Niveau {depth}"]
         for e in level:
             a, b = (e.target, e.source) if upstream else (e.source, e.target)

@@ -505,7 +505,10 @@ et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
   remplacer un bout de requete (`#WHERE_CLAUSE#`).
 - **Graphe colonne** : `trace_column(column)` remonte aux origines d'une colonne,
   `find_impacts(column)` descend vers tout ce qu'elle alimente, a travers toutes les operations et
-  les vues. Chaque saut nomme son operation (`get_operation` en montre le SQL). Ils lisent
+  les vues. Chaque saut nomme son operation (`get_operation` en montre le SQL). Au-dela de 50
+  liens, le modele recoit un resume par chaine (zoom, distance, flux, tables, colonnes, filtres)
+  et detaille avec `zoom="CHAINE"`, puis `zoom="CHAINE.FLUX"` ; l'utilisateur voit tous les liens
+  du zoom dans le tableau. Ils lisent
   `artifacts/lineage/edges.csv` (code partage : `vivia/lineage/graph.py`), ecrit par un run
   complet de `vivia-lineage-build` et monte en lecture seule dans le conteneur `mcp` ; un
   nouveau fichier est relu sans redemarrage. Sans ce fichier, les deux outils disent de le

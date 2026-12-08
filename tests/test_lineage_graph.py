@@ -113,6 +113,40 @@ class GraphTests(unittest.TestCase):
         self.assertIn("liens de plus", text)
         self.assertIn("`S.V` filtree par `S.T.K`", text)
 
+    def test_a_large_lineage_is_summarized_by_chain_then_by_flow(self) -> None:
+        self.use([
+            *[("S.T.K", f"S.U{i}.C", "CH1", f"F{i % 2}", 1) for i in range(60)],
+            *[("S.U0.C", f"D.R{i}.M", "CH2", "F_R", 1) for i in range(10)],
+            ("S.T.K", "S.V.*", "CH2", "F_V", 1, "filtre"),
+        ])  # fmt: skip
+        text = find_impacts("S.T.K")
+        self.assertIn("71 liens, trop pour les detailler : resume par chaine", text)
+        self.assertIn("| CH1 | 1 | 2 | 60 | 60 | 0 |", text)
+        self.assertIn("| CH2 | 2 | 2 | 11 | 10 | 1 |", text)
+        self.assertIn('find_impacts("S.T.K", zoom="<zoom>")', text)
+        self.assertNotIn("Niveau 1", text)
+        self.assertEqual(len((graph.report("S.T.K", upstream=False).meta or {})["rows"]), 71)
+
+        self.assertIn("| CH1.F0 | 1 | 30 | 30 | 0 |", find_impacts("S.T.K", zoom="ch1"))
+        text = find_impacts("S.T.K", zoom="CH1.F0")
+        self.assertIn("- `S.T.K` -> `S.U0.C` — flux F0 op 1 (chaine CH1)", text)
+        self.assertNotIn("S.U1.C", text)
+
+        text = find_impacts("S.T.K", zoom="CH2")
+        self.assertIn("Niveau 2", text)
+        self.assertNotIn("Niveau 1", text)  # vide dans ce zoom : la distance reste 2
+        self.assertIn("`S.V` filtree par `S.T.K`", text)
+
+    def test_an_unknown_zoom_lists_what_exists(self) -> None:
+        self.assertIn("Chaines : CH, CH2", find_impacts("SRC.X", zoom="CH9"))
+        self.assertIn("Flux de CH2 : CH2.F_R", find_impacts("SRC.X", zoom="CH2.F9"))
+
+    def test_a_view_is_zoomed_with_its_dotted_name(self) -> None:
+        shown = graph.report("SDETRG.T.A", upstream=True, zoom="vue.sdeint.v_mid")
+        self.assertIn("- `SDEINT.V_MID.X` <- `SDESTG.SRC.X` — vue SDEINT.V_MID", shown)
+        self.assertNotIn("F_T", shown)
+        self.assertEqual(len((shown.meta or {})["rows"]), 1)
+
     def test_a_wide_graph_is_cut_with_a_count(self) -> None:
         self.use([("S.T.K", f"S.U{i}.C", "CH", "F", i) for i in range(2000)])
         text = find_impacts("S.T.K")

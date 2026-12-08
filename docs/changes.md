@@ -1,5 +1,17 @@
 # Journal des changements
 
+## 08/12/2026 — lignage : resume par chaine, puis zoom
+
+- `find_impacts` et `trace_column` : au-dela de `DETAILED` (50) liens, le texte du modele est un
+  tableau par chaine (une ligne par chaine : distance a la colonne de depart, flux, tables,
+  colonnes, filtres), la plus proche d'abord, au lieu d'un detail coupe a `MAX_CHARS`. S'il n'y a
+  qu'une chaine, le resume est par flux.
+- Argument `zoom` : `'CHAINE'` ne garde que les liens de cette chaine (resumee par flux si elle
+  depasse encore), `'CHAINE.FLUX'` ceux d'un flux, en detail. Une vue se zoome en
+  `'VUE.SCHEMA.VUE'`. Les niveaux gardent leur distance a la colonne de depart. Un zoom absent
+  du lignage liste les chaines, ou les flux de la chaine, qui existent.
+- Le tableau montre a l'utilisateur porte tous les liens du zoom, sans coupe.
+
 ## 08/12/2026 — bench : grille de candidats, essais repetes, comparaison
 
 - `--mcp` choisit le serveur MCP dont les outils sont offerts, par le chemin Python de l'objet

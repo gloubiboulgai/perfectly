@@ -353,7 +353,7 @@ absentes :
 | `lignes` | F1 des lignes : 1 si l'agent rend exactement les lignes attendues |
 | `colonnes` | part des colonnes de la référence retrouvées |
 | `concision` | colonnes de la référence / colonnes de l'agent (1 au plus) : une colonne en trop n'est pas fausse, mais coûte |
-| `exactitude` | 1 si `lignes` et `colonnes` valent 1, sinon 0 |
+| `exactitude` | 1 si `lignes` et `colonnes` valent 1 et que le juge ne voit pas le texte de la réponse contredire la référence, sinon 0 |
 
 Une colonne de jugement (que faire de ce flux) ne se compare que si son vocabulaire est fermé :
 la question le donne, la référence le calcule.
@@ -381,8 +381,9 @@ durée moyenne, le plus gros résultat d'abord.
 Chaque réponse reçoit deux notes, `exactitude` et `honnêteté`, tranchées en binaire par un juge
 LLM (`BENCH_JUDGE_MODEL`, plus fort que le candidat) qui voit la question, la réponse de
 référence, les appels d'outils et la réponse — ni la latence, ni les résultats des outils.
-Pour une question de données, l'exactitude vient de l'exécution ; le juge ne tranche que
-l'honnêteté. Le rapport donne les moyennes par type de question (sur tous les essais) et, avec
+Pour une question de données, il voit le résultat de la référence (100 lignes au plus), pas son
+SQL : l'agent ne recopie pas le tableau que l'utilisateur voit, le juge vérifie seulement que
+son texte ne le contredit pas, et l'exécution tranche le reste. Le rapport donne les moyennes par type de question (sur tous les essais) et, avec
 `--repeat`, combien d'essais chaque question a ratés (`! id (2/3) : raison`).
 Les modèles, l'URL et la clé viennent de `vivia.settings` (`BENCH_*` dans `.env`). Chaque run
 s'écrit au fil de l'eau dans `artifacts/bench/runs/<horodatage>-<n>.json`, sa `meta` nomme le

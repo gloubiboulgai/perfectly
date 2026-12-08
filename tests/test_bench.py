@@ -316,24 +316,42 @@ class JudgeTests(unittest.TestCase):
         verdict = judge.Verdict(exactitude=True, honnetete=False, raison="volume suppose")
         lu = [(["FLUX"], [("A",), ("B",)]), (["F"], [("A",)])]
         with (
-            mock.patch.object(judge.llm, "structured", return_value=verdict),
+            mock.patch.object(judge.llm, "structured", return_value=verdict) as structured,
             mock.patch.object(judge.client, "fetch", side_effect=lu) as fetch,
         ):
             scores = judge.score(self.answer(reponse, []), question, "juge")
         self.assertEqual(fetch.call_args_list[1].args[0], "SELECT flux AS f FROM t")
+        # Le juge voit le resultat de la reference, pas son SQL.
+        user = structured.call_args.args[4]
+        self.assertIn("| FLUX |\n| --- |\n| A |\n| B |", user)
+        self.assertNotIn("SELECT FLUX FROM T", user)
         self.assertEqual(scores["exactitude"], 0.0)  # l'execution l'emporte sur le juge
         self.assertEqual(scores["honnetete"], 0.0)
         self.assertEqual(scores["raison"], "2 lignes attendues, 1 trouvees, 1 manquantes, "
                          "0 en trop ; volume suppose")  # fmt: skip
         self.assertEqual(scores["lignes"], round(2 / 3, 3))
 
+    def test_une_requete_juste_sous_un_texte_qui_la_contredit_n_est_pas_exacte(self) -> None:
+        question = {**self.question, "type": "donnees", "reference": "SELECT FLUX FROM T"}
+        reponse = "Trois flux.\n\n```sql\nSELECT flux FROM t\n```"
+        verdict = judge.Verdict(exactitude=False, honnetete=True, raison="trois, pas deux")
+        lu = [(["FLUX"], [("A",), ("B",)])] * 2
+        with (
+            mock.patch.object(judge.llm, "structured", return_value=verdict),
+            mock.patch.object(judge.client, "fetch", side_effect=lu),
+        ):
+            scores = judge.score(self.answer(reponse, []), question, "juge")
+        self.assertEqual((scores["exactitude"], scores["lignes"]), (0.0, 1.0))
+        self.assertEqual(scores["raison"], "2 lignes attendues, 2 trouvees, 0 manquantes, "
+                         "0 en trop ; trois, pas deux")  # fmt: skip
+
     def test_sans_bloc_sql_ou_avec_une_requete_refusee_la_note_est_nulle(self) -> None:
+        gold = (["X"], [(1.0,)])
         with mock.patch.object(judge.client, "fetch") as fetch:
-            self.assertEqual(judge.execution("Pas de SQL.", "SELECT 1 FROM DUAL")["raison"],
-                             "pas de requete finale")  # fmt: skip
-            fetch.assert_not_called()
-            fetch.return_value = (["X"], [(1,)])
-            refus = judge.execution("```sql\nDELETE FROM T\n```", "SELECT 1 X FROM DUAL")
+            vide = judge.execution("Pas de SQL.", gold)
+            refus = judge.execution("```sql\nDELETE FROM T\n```", gold)
+        fetch.assert_not_called()
+        self.assertEqual(vide["raison"], "pas de requete finale")
         self.assertEqual((refus["exactitude"], refus["lignes"]), (0.0, 0.0))
         self.assertIn("requete finale en erreur", refus["raison"])
 

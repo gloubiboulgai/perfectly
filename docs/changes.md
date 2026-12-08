@@ -1,7 +1,12 @@
 # Journal des changements
 
-## 08/12/2026 — bench : colonnes appariees par inclusion
+## 08/12/2026 — bench : le juge voit le resultat attendu, colonnes appariees par inclusion
 
+- Question de donnees : le juge recoit le resultat de la reference (100 lignes au plus), et
+  non plus son SQL. Son verdict d'exactitude compte : `exactitude` vaut 1 si l'execution rend
+  les lignes attendues et que le texte de la reponse ne contredit pas la reference (« trois
+  flux » quand il y en a deux). Sa raison s'ajoute a celle de l'execution des qu'un verdict est
+  faux.
 - Deux colonnes s'apparient si au moins 50 % des valeurs de la plus courte se retrouvent dans
   l'autre (et non plus Jaccard) : une requete qui rend toutes les executions au lieu de la
   derniere, ou un `WHERE` de trop, garde ses colonnes, et `lignes` et la raison disent ce qui

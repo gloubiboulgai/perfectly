@@ -1,5 +1,21 @@
 # Journal des changements
 
+## 08/12/2026 — graphe de lignage lisible sur un gros lignage
+
+- `display.html` regroupe les tables d'une meme zone a un meme niveau, au-dela de 8, en une
+  boite (« DMD · 140 tables ▸ ») : un clic la deplie, Entree dans la recherche deplie les groupes
+  qui contiennent la table cherchee, « Regrouper » replie tout. Les liens d'un groupe vers une
+  meme boite n'en font qu'un, plus epais selon leur nombre. La table de depart n'est jamais
+  regroupee.
+- Seuls les liens d'un niveau au suivant sont dessines ; les autres (niveau saute, meme niveau,
+  cycle) apparaissent au survol ou au clic d'une table qu'ils relient. Le compteur dit combien.
+- Le surlignage suit les liens entre tables, pas les boites : survoler un groupe montre le
+  lignage de ses tables, sans relier ses membres entre eux.
+- « Ajuster » ne grossit plus un petit graphe et ne reduit plus sous 75 % : au-dela, la page
+  defile. La marge des liens en retour est reservee : ils ne sont plus coupes au bord.
+- Sur un lignage synthetique de 305 tables et 634 liens : 29 boites et 58 liens dessines, au
+  lieu de 305 et 634 sur 7 000 px de haut.
+
 ## 07/12/2026 — bench : sous-agents et questions de donnees
 
 - `delegate_task` dans le harness, comme Open WebUI 0.13.5 : memes arguments, prompt systeme

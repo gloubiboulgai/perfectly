@@ -2,7 +2,8 @@
 <!-- App MCP `ui://vivia/display` (voir vivia/display.py) : affiche le `_meta` d'un resultat
      d'outil, selon `view` :
        table   {columns, rows, cut}                          tri, filtre, pages, CSV
-       lineage {nodes: [{id, zone, level}], edges, upstream, cut}  graphe par niveau, CSV
+       lineage {nodes: [{id, zone, level}], edges, upstream, cut}  graphe par niveau, groupes
+                                                                    par zone a deplier, CSV
      Sans `_meta` (erreur, resultat vide) : le texte tel quel. Protocole MCP Apps en JSON-RPC
      sur postMessage, sans SDK : l'iframe d'Open WebUI interdit tout chargement externe. -->
 <html lang="fr">
@@ -140,8 +141,14 @@
       svg {
         display: block;
       }
+      .node {
+        cursor: pointer;
+      }
       .node rect {
         stroke-width: 1.5;
+      }
+      .node.group rect {
+        stroke-dasharray: 4 2;
       }
       .node text {
         fill: var(--fg);
@@ -162,6 +169,9 @@
       }
       .edge.back {
         stroke-dasharray: 4 3;
+      }
+      .edge.extra:not(.hot) {
+        display: none;
       }
       .edge.hot {
         stroke: var(--hot);
@@ -213,7 +223,7 @@
       function show(result) {
         const meta = result._meta || {};
         if (meta.view === "table") return showTable(meta);
-        if (meta.view === "lineage") return showLineage(meta);
+        if (meta.view === "lineage" && meta.nodes?.length) return showLineage(meta);
         const pre = document.createElement("pre");
         pre.textContent = (result.content || []).map((c) => c.text || "").join("\n");
         app.replaceChildren(pre);
@@ -342,65 +352,154 @@
         ROW = 32,
         GAP = 90,
         PAD = 16;
+      const GROUP = 8; // tables d'une meme zone a un meme niveau : au-dela, une seule boite
+      const MIN_SCALE = 0.75; // « Ajuster » ne reduit pas plus : le texte reste lisible
+      const SHOWN = 30; // noms au plus dans l'infobulle d'un groupe
       const COLORS = ["#4c8bf5", "#2da44e", "#bf8700", "#cf222e", "#8250df", "#1b7c83", "#bc4c00", "#6e7781"];
-      let graph = null; // layout(meta), plus fit et pinned
+      // meta, les voisins de chaque table, et l'etat de l'affichage : groupes ouverts, recherche,
+      // boite epinglee, mode ajuste ; `at` et `drawn` sont refaits a chaque rendu.
+      let graph = null;
+
+      const zoneOf = (n) => n.zone || "?";
+      // Le saut de ligne separe la zone du niveau : jamais dans un nom de table, pas de collision.
+      const groupId = (n) => `${zoneOf(n)}\n${n.level}`;
 
       function showLineage(meta) {
-        graph = { ...layout(meta), fit: true, pinned: null };
+        const ups = new Map(meta.nodes.map((n) => [n.id, []]));
+        const downs = new Map(meta.nodes.map((n) => [n.id, []]));
+        for (const [s, t] of meta.edges)
+          if (s !== t) {
+            downs.get(s).push(t);
+            ups.get(t).push(s);
+          }
+        graph = {
+          ...meta,
+          ups,
+          downs,
+          zones: [...new Set(meta.nodes.map(zoneOf))].sort(),
+          loops: new Set(meta.edges.filter(([s, t]) => s === t).map(([s]) => s)),
+          open: new Set(),
+          query: "",
+          pinned: null,
+          fit: true,
+        };
         renderLineage();
       }
 
-      // Colonnes par niveau (sources a gauche), puis ordre dans chaque colonne par barycentre
-      // des voisins deja places, en un aller puis un retour : moins de croisements.
-      function layout({ nodes, edges, upstream, cut }) {
-        const max = Math.max(...nodes.map((n) => n.level));
-        const cols = [];
-        for (const n of nodes) (cols[upstream ? max - n.level : n.level] ||= []).push(n);
-        const near = new Map(nodes.map((n) => [n.id, []]));
-        for (const [s, t] of edges)
-          if (s !== t) {
-            near.get(s).push(t);
-            near.get(t).push(s);
+      // Les boites a dessiner : une par table, sauf les tables d'une meme zone a un meme niveau,
+      // au-dela de GROUP et tant que le groupe n'est pas ouvert. La table de depart n'est jamais
+      // regroupee. `of` donne la boite de chaque table.
+      function boxes() {
+        const groups = new Map();
+        for (const n of graph.nodes) {
+          const id = groupId(n);
+          if (!groups.has(id)) groups.set(id, []);
+          groups.get(id).push(n);
+        }
+        const list = [],
+          of = new Map();
+        for (const [id, members] of groups) {
+          const { level } = members[0];
+          const zone = zoneOf(members[0]);
+          const folded = level > 0 && members.length > GROUP && !graph.open.has(id);
+          const made = folded
+            ? [{ id, zone, level, group: true, members: members.map((n) => n.id) }]
+            : members.map((n) => ({ id: n.id, zone, level, group: false, members: [n.id] }));
+          for (const box of made) {
+            list.push(box);
+            for (const m of box.members) of.set(m, box);
           }
+        }
+        return { list, of };
+      }
+
+      // Les liens entre boites : ceux d'un groupe vers une meme boite n'en font qu'un, qui garde
+      // les liens entre tables qu'il porte (`pairs`). Une table qui se relit est marquee ↻, un lien
+      // entre deux tables d'un meme groupe ne se dessine pas.
+      function links(of) {
+        const merged = new Map();
+        for (const [s, t] of graph.edges) {
+          const a = of.get(s),
+            b = of.get(t);
+          if (a === b) continue;
+          const key = JSON.stringify([a.id, b.id]);
+          if (!merged.has(key)) merged.set(key, { a, b, pairs: [] });
+          merged.get(key).pairs.push([s, t]);
+        }
+        return [...merged.values()];
+      }
+
+      // Colonnes par niveau (sources a gauche), puis ordre dans chaque colonne par barycentre
+      // des voisins deja places, en un aller puis un retour : moins de croisements. Un lien d'une
+      // colonne a la suivante est dessine ; les autres (`extra` : niveau saute, meme niveau,
+      // retour) ne s'affichent qu'au survol d'une table qu'ils relient. Un lien `back` (vers sa
+      // colonne ou une colonne a gauche) fait un detour a droite et en dessous : la marge est
+      // reservee.
+      function layout() {
+        const { list, of } = boxes();
+        const edges = links(of);
+        const max = Math.max(...list.map((b) => b.level));
+        const col = (b) => (graph.upstream ? max - b.level : b.level);
+        const cols = Array.from({ length: max + 1 }, () => []);
+        for (const b of list) cols[col(b)].push(b);
+        for (const e of edges) {
+          e.extra = col(e.b) - col(e.a) !== 1;
+          e.back = col(e.b) <= col(e.a);
+        }
+
+        const near = new Map(list.map((b) => [b.id, []]));
+        for (const { a, b } of edges) {
+          near.get(a.id).push(b.id);
+          near.get(b.id).push(a.id);
+        }
         const row = new Map();
-        cols.forEach((c) => c.forEach((n, i) => row.set(n.id, i)));
-        const mean = (n) => {
-          const ys = near.get(n.id).map((m) => row.get(m));
-          return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : row.get(n.id);
+        cols.forEach((c) => c.forEach((b, i) => row.set(b.id, i)));
+        const mean = (b) => {
+          const ys = near.get(b.id).map((id) => row.get(id));
+          return ys.length ? ys.reduce((x, y) => x + y, 0) / ys.length : row.get(b.id);
         };
         for (const pass of [cols.slice(1), cols.slice(0, -1).reverse()])
           for (const c of pass) {
-            const key = new Map(c.map((n) => [n.id, mean(n)]));
-            c.sort((a, b) => key.get(a.id) - key.get(b.id));
-            c.forEach((n, i) => row.set(n.id, i));
+            const key = new Map(c.map((b) => [b.id, mean(b)]));
+            c.sort((x, y) => key.get(x.id) - key.get(y.id));
+            c.forEach((b, i) => row.set(b.id, i));
           }
 
-        const longest = Math.max(...nodes.map((n) => n.id.length));
+        for (const b of list) b.label = label(b);
+        const longest = Math.max(...list.map((b) => b.label.length));
         const w = Math.min(W_MAX, Math.max(W_MIN, longest * 7 + 24));
         const tallest = Math.max(...cols.map((c) => c.length));
         const at = new Map();
         cols.forEach((c, x) =>
-          c.forEach((n, i) =>
-            at.set(n.id, {
-              n,
-              x: PAD + x * (w + GAP),
-              y: PAD + ((tallest - c.length) * ROW) / 2 + i * ROW,
-            }),
+          c.forEach((b, i) =>
+            at.set(b.id, { b, x: PAD + x * (w + GAP), y: PAD + ((tallest - c.length) * ROW) / 2 + i * ROW }),
           ),
         );
+        const detour = edges.some((e) => e.back);
         return {
           at,
+          edges,
           w,
-          cut,
-          zones: [...new Set(nodes.map((n) => n.zone || "?"))].sort(),
-          loops: new Set(edges.filter(([s, t]) => s === t).map(([s]) => s)),
-          edges: edges.filter(([s, t]) => s !== t),
-          width: PAD * 2 + cols.length * w + (cols.length - 1) * GAP,
-          height: PAD * 2 + tallest * ROW,
+          width: PAD * 2 + cols.length * w + (cols.length - 1) * GAP + (detour ? GAP : 0),
+          height: PAD * 2 + tallest * ROW + (detour ? ROW * 2 : 0),
         };
       }
 
-      const color = (zone) => COLORS[graph.zones.indexOf(zone || "?") % COLORS.length];
+      function label(b) {
+        if (b.group) return `${b.zone} · ${b.members.length} tables ▸`;
+        return b.id + (graph.loops.has(b.id) ? " ↻" : "");
+      }
+
+      function tooltip(b) {
+        const where = `${b.zone}, niveau ${b.level}`;
+        if (!b.group) return `${b.id} (${where})${graph.loops.has(b.id) ? ", se relit elle-même" : ""}`;
+        const more = b.members.length - SHOWN;
+        const names = b.members.slice(0, SHOWN).map((m) => m + (graph.loops.has(m) ? " ↻" : ""));
+        if (more > 0) names.push(`… et ${more} de plus`);
+        return `${b.members.length} tables (${where}), clic pour déplier :\n${names.join("\n")}`;
+      }
+
+      const color = (zone) => COLORS[graph.zones.indexOf(zone) % COLORS.length];
 
       function svgEl(tag, attrs) {
         const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -409,122 +508,166 @@
       }
 
       function renderLineage() {
-        const { at, w, zones, loops, edges, cut, width, height, fit } = graph;
+        const { at, edges, w, width, height } = layout();
+        graph.at = at;
+        graph.drawn = { nodes: [], edges: [] };
+        const total = graph.edges.filter(([s, t]) => s !== t).length;
+        const hidden = edges.filter((e) => e.extra).reduce((sum, e) => sum + e.pairs.length, 0);
+        const folded = [...at.values()].filter(({ b }) => b.group).length;
         app.className = "";
         app.innerHTML = `
           <div class="bar">
-            <input id="q" placeholder="Chercher une table…" aria-label="Chercher une table">
-            <span class="count">${at.size} table(s), ${edges.length} lien(s)${cut ? " — graphe coupé" : ""}</span>
-            <button id="fit">${fit ? "Taille réelle" : "Ajuster"}</button>
+            <input id="q" placeholder="Chercher une table… (Entrée : déplier)" aria-label="Chercher une table">
+            <span class="count">${graph.nodes.length} table(s), ${total} lien(s)${
+              hidden ? `, dont ${hidden} au survol` : ""
+            }${graph.cut ? " — graphe coupé" : ""}</span>
+            ${graph.open.size ? `<button id="fold">Regrouper</button>` : ""}
+            <button id="fit">${graph.fit ? "Taille réelle" : "Ajuster"}</button>
             <button id="csv">CSV</button>
           </div>
           <div class="legend"></div>
           <div class="wrap"></div>`;
-        for (const z of zones) {
+        for (const z of graph.zones) {
           const span = document.createElement("span");
           span.innerHTML = `<i style="background:${color(z)}"></i>`;
           span.append(z);
           app.querySelector(".legend").append(span);
         }
+        if (folded) {
+          const span = document.createElement("span");
+          span.textContent = `${folded} groupe(s) : clic pour déplier`;
+          app.querySelector(".legend").append(span);
+        }
 
         const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, role: "img" });
-        svg.style.width = fit ? "100%" : `${width}px`;
-        if (!fit) svg.style.height = `${height}px`;
-        for (const [s, t] of edges) {
-          const a = at.get(s),
-            b = at.get(t);
-          const x1 = a.x + w,
-            y1 = a.y + H / 2,
-            x2 = b.x,
-            y2 = b.y + H / 2;
-          // Un cycle (cible a gauche de sa source) repart vers la droite puis revient.
-          const back = x2 <= a.x;
-          const bend = back ? GAP : (x2 - x1) / 2;
-          const d = back
-            ? `M${x1},${y1} C${x1 + bend},${y1 + ROW * 2} ${x2 - bend},${y2 + ROW * 2} ${x2},${y2}`
-            : `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`;
-          const path = svgEl("path", { d, class: back ? "edge back" : "edge" });
-          path.dataset.s = s;
-          path.dataset.t = t;
-          svg.append(path);
-        }
-        for (const { n, x, y } of at.values()) {
-          const g = svgEl("g", { class: n.level === 0 ? "node root" : "node", transform: `translate(${x},${y})` });
-          g.dataset.id = n.id;
-          const fill = color(n.zone);
-          g.append(svgEl("rect", { width: w, height: H, rx: 5, fill: fill + "22", stroke: fill }));
-          const label = svgEl("text", { x: 8, y: H / 2 + 4 });
-          const short = n.id.length * 7 + 24 > w ? n.id.slice(0, Math.floor((w - 30) / 7)) + "…" : n.id;
-          label.textContent = short + (loops.has(n.id) ? " ↻" : "");
-          const title = svgEl("title", {});
-          const loop = loops.has(n.id) ? ", se relit elle-même" : "";
-          title.textContent = `${n.id} (${n.zone || "?"}), niveau ${n.level}${loop}`;
-          g.append(label, title);
-          g.onmouseenter = () => graph.pinned || highlight(n.id);
-          g.onmouseleave = () => graph.pinned || highlight(null);
-          g.onclick = () => {
-            graph.pinned = graph.pinned === n.id ? null : n.id;
-            highlight(graph.pinned);
-          };
-          svg.append(g);
-        }
+        // Ajuste : a la largeur de la page, sans grossir ni descendre sous MIN_SCALE.
+        svg.style.width = graph.fit ? `clamp(${Math.ceil(width * MIN_SCALE)}px, 100%, ${width}px)` : `${width}px`;
+        if (!graph.fit) svg.style.height = `${height}px`;
+        for (const e of edges) svg.append(edgePath(e, at, w));
+        for (const { b, x, y } of at.values()) svg.append(boxElement(b, x, y, w));
         app.querySelector(".wrap").append(svg);
 
         const q = app.querySelector("#q");
-        q.oninput = () => search(q.value);
+        q.value = graph.query;
+        q.oninput = () => {
+          graph.query = q.value;
+          graph.pinned = null;
+          rest();
+        };
+        q.onkeydown = (event) => {
+          if (event.key === "Enter") unfold(q.value);
+        };
+        app.querySelector("#fold")?.addEventListener("click", () => {
+          graph.open.clear();
+          renderLineage();
+        });
         app.querySelector("#fit").onclick = () => {
           graph.fit = !graph.fit;
           renderLineage();
         };
-        app.querySelector("#csv").onclick = () =>
-          csv([["source", "cible"], ...edges, ...[...loops].map((n) => [n, n])]);
-        if (graph.pinned) highlight(graph.pinned);
+        app.querySelector("#csv").onclick = () => csv([["source", "cible"], ...graph.edges]);
+        rest();
         resize();
       }
 
-      // Survol ou clic : la table, tout ce qui l'alimente et tout ce qu'elle alimente.
-      function highlight(id) {
-        const svg = app.querySelector("svg");
-        if (!id) {
-          svg.querySelectorAll(".dim, .hot").forEach((e) => e.classList.remove("dim", "hot"));
-          return;
-        }
-        const keep = new Set([id]);
-        // Un parcours par sens, chacun avec ses vus : un cycle ne boucle pas.
-        for (const [from, to] of [
-          ["t", "s"],
-          ["s", "t"],
-        ]) {
-          const seen = new Set([id]),
-            todo = [id];
-          while (todo.length) {
-            const cur = todo.pop();
-            for (const p of svg.querySelectorAll(`path[data-${from}="${CSS.escape(cur)}"]`)) {
-              const next = p.dataset[to];
-              if (!seen.has(next)) {
-                seen.add(next);
-                keep.add(next);
-                todo.push(next);
-              }
-            }
-          }
-        }
-        for (const g of svg.querySelectorAll(".node")) g.classList.toggle("dim", !keep.has(g.dataset.id));
-        for (const p of svg.querySelectorAll(".edge")) {
-          const on = keep.has(p.dataset.s) && keep.has(p.dataset.t);
-          p.classList.toggle("dim", !on);
-          p.classList.toggle("hot", on);
-        }
+      function edgePath(e, at, w) {
+        const a = at.get(e.a.id),
+          b = at.get(e.b.id);
+        const x1 = a.x + w,
+          y1 = a.y + H / 2,
+          x2 = b.x,
+          y2 = b.y + H / 2;
+        const bend = e.back ? GAP : (x2 - x1) / 2;
+        const d = e.back
+          ? `M${x1},${y1} C${x1 + bend},${y1 + ROW * 2} ${x2 - bend},${y2 + ROW * 2} ${x2},${y2}`
+          : `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`;
+        const classes = ["edge", e.back && "back", e.extra && "extra"].filter(Boolean).join(" ");
+        const path = svgEl("path", { d, class: classes });
+        const n = e.pairs.length;
+        if (n > 1) path.style.strokeWidth = Math.min(5, 1.2 + Math.log2(n)); // epaisseur : nombre de liens
+        const title = svgEl("title", {});
+        title.textContent = n > 1 ? `${n} liens` : `${e.pairs[0][0]} → ${e.pairs[0][1]}`;
+        path.append(title);
+        graph.drawn.edges.push([path, e]);
+        return path;
       }
 
-      function search(text) {
-        const needle = text.trim().toUpperCase();
+      function boxElement(b, x, y, w) {
+        const classes = ["node", b.level === 0 && "root", b.group && "group"].filter(Boolean).join(" ");
+        const g = svgEl("g", { class: classes, transform: `translate(${x},${y})` });
+        const fill = color(b.zone);
+        g.append(svgEl("rect", { width: w, height: H, rx: 5, fill: fill + "22", stroke: fill }));
+        const text = svgEl("text", { x: 8, y: H / 2 + 4 });
+        const fits = Math.floor((w - 30) / 7);
+        text.textContent = b.label.length * 7 + 24 > w ? b.label.slice(0, fits) + "…" : b.label;
+        const title = svgEl("title", {});
+        title.textContent = tooltip(b);
+        g.append(text, title);
+        g.onmouseenter = () => graph.pinned || highlight(b);
+        g.onmouseleave = () => graph.pinned || rest();
+        g.onclick = () => {
+          if (b.group) {
+            graph.open.add(b.id);
+            return renderLineage();
+          }
+          graph.pinned = graph.pinned === b.id ? null : b.id;
+          rest();
+        };
+        graph.drawn.nodes.push([g, b]);
+        return g;
+      }
+
+      // L'etat de repos : la boite epinglee, sinon la recherche, sinon tout.
+      function rest() {
+        const pinned = graph.at.get(graph.pinned);
+        if (pinned) return highlight(pinned.b);
         graph.pinned = null;
         highlight(null);
+        const needle = graph.query.trim().toUpperCase();
         if (!needle) return;
-        const svg = app.querySelector("svg");
-        for (const g of svg.querySelectorAll(".node")) g.classList.toggle("dim", !g.dataset.id.includes(needle));
-        svg.querySelectorAll(".edge").forEach((p) => p.classList.add("dim"));
+        for (const [el, b] of graph.drawn.nodes) el.classList.toggle("dim", !contains(b, needle));
+        for (const [el] of graph.drawn.edges) el.classList.add("dim");
+      }
+
+      const contains = (b, needle) => b.members.some((m) => m.toUpperCase().includes(needle));
+
+      // Entree dans la recherche : deplie les groupes qui contiennent une table cherchee.
+      function unfold(text) {
+        const needle = text.trim().toUpperCase();
+        const found = graph.drawn.nodes.filter(([, b]) => b.group && needle && contains(b, needle));
+        if (!found.length) return;
+        for (const [, b] of found) graph.open.add(b.id);
+        renderLineage();
+        app.querySelector("#q").focus();
+      }
+
+      // Survol ou clic : la boite, tout ce qui alimente ses tables et tout ce qu'elles alimentent.
+      // Le parcours suit les liens entre tables, pas les boites : un groupe ne relie pas ses
+      // membres entre eux. Un parcours par sens, chacun avec ses vus : un cycle ne boucle pas.
+      function highlight(box) {
+        const { nodes, edges } = graph.drawn;
+        if (!box) {
+          for (const [el] of [...nodes, ...edges]) el.classList.remove("dim", "hot");
+          return;
+        }
+        const keep = new Set(box.members);
+        for (const next of [graph.ups, graph.downs]) {
+          const seen = new Set(box.members),
+            todo = [...box.members];
+          while (todo.length)
+            for (const m of next.get(todo.pop()))
+              if (!seen.has(m)) {
+                seen.add(m);
+                keep.add(m);
+                todo.push(m);
+              }
+        }
+        for (const [el, b] of nodes) el.classList.toggle("dim", !b.members.some((m) => keep.has(m)));
+        for (const [el, e] of edges) {
+          const on = e.pairs.some(([s, t]) => keep.has(s) && keep.has(t));
+          el.classList.toggle("dim", !on);
+          el.classList.toggle("hot", on);
+        }
       }
 
       // --- demarrage ---

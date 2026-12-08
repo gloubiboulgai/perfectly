@@ -341,8 +341,10 @@ Le premier dossier dit comment la question est notée :
   `sql`, ou une requête en erreur : 0, avec la raison.
 
 La comparaison ignore les noms et l'ordre des colonnes : chaque colonne de la référence prend
-la colonne de l'agent aux valeurs les plus proches (recouvrement d'au moins 50 %). Les lignes,
-projetées sur ces colonnes, se comparent sans ordre — un `ORDER BY` n'est pas vérifié. Quatre
+la colonne de l'agent aux valeurs les plus proches : au moins 50 % des valeurs de la plus
+courte des deux se retrouvent dans l'autre, si bien qu'une requête qui rend trop ou trop peu de
+lignes garde ses colonnes. Les lignes, projetées sur ces colonnes, se comparent sans ordre — un
+`ORDER BY` n'est pas vérifié. Quatre
 mesures, et une `raison` qui compte les lignes manquantes et en trop et nomme les colonnes
 absentes :
 

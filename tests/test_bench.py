@@ -366,6 +366,22 @@ class JudgeTests(unittest.TestCase):
         rien = judge.compare(gold, (["X"], [("Y",)]))
         self.assertEqual((rien["colonnes"], rien["lignes"]), (0.0, 0.0))
 
+    def test_trop_ou_trop_peu_de_lignes_garde_les_colonnes(self) -> None:
+        gold = (["FLUX", "STATUT"], [("A", "OK"), ("B", "OK"), ("C", "OK"), ("D", "OK")])
+        trop = judge.compare(gold, (["FLUX", "STATUT"], gold[1] * 5))
+        self.assertEqual((trop["colonnes"], trop["lignes"]), (1.0, round(8 / 24, 3)))
+        self.assertIn("0 manquantes, 16 en trop", trop["raison"])
+        peu = judge.compare(gold, (["FLUX", "STATUT"], gold[1][:1]))
+        self.assertEqual((peu["colonnes"], peu["lignes"]), (1.0, 0.4))
+        self.assertIn("3 manquantes, 0 en trop", peu["raison"])
+
+    def test_une_colonne_constante_ne_prend_pas_la_place_de_la_bonne(self) -> None:
+        gold = (["N"], [(1.0,), (2.0,), (3.0,)])
+        got = (["N", "RANG"], [(1.0, 1.0), (2.0, 1.0), (3.0, 1.0)])
+        self.assertEqual(judge.compare(gold, got)["exactitude"], 1.0)
+        self.assertEqual(judge.compare(gold, (["RANG", "N"], [r[::-1] for r in got[1]]))
+                         ["exactitude"], 1.0)  # fmt: skip
+
     def test_les_valeurs_sont_normalisees(self) -> None:
         with mock.patch.object(judge.client, "fetch", return_value=(["N"], [(1, " A ", None)])):
             self.assertEqual(judge.read("SELECT 1 FROM DUAL;")[1], [(1.0, "A", None)])

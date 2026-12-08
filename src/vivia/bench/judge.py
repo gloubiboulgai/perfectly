@@ -134,6 +134,8 @@ def compare(gold: tuple[list[str], list[tuple]], got: tuple[list[str], list[tupl
 
 
 def _overlap(a: Counter, b: Counter) -> float:
-    """Recouvrement de deux multiensembles de valeurs (Jaccard), 1 si les deux sont vides."""
-    total = (a | b).total()
-    return (a & b).total() / total if total else 1.0
+    """Part du plus petit multiensemble de valeurs retrouvee dans l'autre : une requete qui rend
+    trop ou trop peu de lignes garde ses colonnes, et une colonne constante (`rang` = 1) ne
+    s'apparie pas a une colonne qui contient sa valeur une fois. 1 si les deux sont vides."""
+    smaller = min(a.total(), b.total())
+    return (a & b).total() / smaller if smaller else float(a == b)

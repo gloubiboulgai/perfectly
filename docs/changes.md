@@ -1,5 +1,12 @@
 # Journal des changements
 
+## 08/12/2026 — bench : colonnes appariees par inclusion
+
+- Deux colonnes s'apparient si au moins 50 % des valeurs de la plus courte se retrouvent dans
+  l'autre (et non plus Jaccard) : une requete qui rend toutes les executions au lieu de la
+  derniere, ou un `WHERE` de trop, garde ses colonnes, et `lignes` et la raison disent ce qui
+  manque ou est en trop, au lieu de 0 et de colonnes toutes « absentes ».
+
 ## 08/12/2026 — bench : grille de candidats, essais repetes, comparaison
 
 - `--mcp` choisit le serveur MCP dont les outils sont offerts, par le chemin Python de l'objet

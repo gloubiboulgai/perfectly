@@ -1,5 +1,15 @@
 # Journal des changements
 
+## 08/12/2026 — graphe de lignage : zones choisies par la legende
+
+- `display.html` : chaque zone de la legende est un bouton. Un clic l'ajoute aux zones
+  affichees ou l'en retire ; aucune choisie, toutes s'affichent ; « Toutes les zones » remet
+  tout. La table de depart reste toujours affichee.
+- Un chemin qui passe par des tables masquees devient un lien direct entre ses tables visibles,
+  en pointille, « via des tables masquees » au survol. Un niveau entierement masque ne laisse
+  pas de colonne vide. Le compteur dit `affichees / total`.
+- Le surlignage au survol et le CSV portent toujours sur tout le lignage.
+
 ## 08/12/2026 — deux bases Oracle : HA et AI, un modele chacune
 
 - `compose.yaml` : le service `mcp` devient `mcp-ha` (acceptation, `ORACLE_*` du `.env`) et

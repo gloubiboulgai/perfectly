@@ -3,7 +3,8 @@
      d'outil, selon `view` :
        table   {columns, rows, cut}                          tri, filtre, pages, CSV
        lineage {nodes: [{id, zone, level}], edges, upstream, cut}  graphe par niveau, groupes
-                                                                    par zone a deplier, CSV
+                                                                    par zone a deplier, zones
+                                                                    choisies par la legende, CSV
      Sans `_meta` (erreur, resultat vide) : le texte tel quel. Protocole MCP Apps en JSON-RPC
      sur postMessage, sans SDK : l'iframe d'Open WebUI interdit tout chargement externe. -->
 <html lang="fr">
@@ -138,6 +139,25 @@
         border-radius: 3px;
         margin-right: 4px;
       }
+      .legend .zone {
+        padding: 1px 6px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      .legend .zone:hover {
+        border-color: var(--line);
+      }
+      .legend .zone[aria-pressed="true"] {
+        border-color: var(--hot);
+        color: var(--fg);
+      }
+      .legend .zone.off {
+        opacity: 0.4;
+      }
       svg {
         display: block;
       }
@@ -169,6 +189,9 @@
       }
       .edge.back {
         stroke-dasharray: 4 3;
+      }
+      .edge.via {
+        stroke-dasharray: 1 3;
       }
       .edge.extra:not(.hot) {
         display: none;
@@ -356,8 +379,9 @@
       const MIN_SCALE = 0.75; // « Ajuster » ne reduit pas plus : le texte reste lisible
       const SHOWN = 30; // noms au plus dans l'infobulle d'un groupe
       const COLORS = ["#4c8bf5", "#2da44e", "#bf8700", "#cf222e", "#8250df", "#1b7c83", "#bc4c00", "#6e7781"];
-      // meta, les voisins de chaque table, et l'etat de l'affichage : groupes ouverts, recherche,
-      // boite epinglee, mode ajuste ; `at` et `drawn` sont refaits a chaque rendu.
+      // meta, les voisins de chaque table, et l'etat de l'affichage : zones choisies, groupes
+      // ouverts, recherche, boite epinglee, mode ajuste ; `at` et `drawn` sont refaits a chaque
+      // rendu.
       let graph = null;
 
       const zoneOf = (n) => n.zone || "?";
@@ -378,6 +402,7 @@
           downs,
           zones: [...new Set(meta.nodes.map(zoneOf))].sort(),
           loops: new Set(meta.edges.filter(([s, t]) => s === t).map(([s]) => s)),
+          only: new Set(), // zones choisies dans la legende ; vide : toutes
           open: new Set(),
           query: "",
           pinned: null,
@@ -386,12 +411,34 @@
         renderLineage();
       }
 
+      // Les tables des zones choisies (toutes si aucune), et toujours la table de depart. Un chemin
+      // qui passe par des tables masquees devient un lien direct entre ses extremites visibles,
+      // marque `via` : [source, cible, via].
+      function shown() {
+        const nodes = graph.nodes.filter((n) => !graph.only.size || n.level === 0 || graph.only.has(zoneOf(n)));
+        if (nodes.length === graph.nodes.length) return { nodes, edges: graph.edges };
+        const ids = new Set(nodes.map((n) => n.id));
+        const edges = [];
+        for (const s of ids) {
+          const seen = new Set([s]),
+            todo = graph.downs.get(s).map((t) => [t, false]);
+          while (todo.length) {
+            const [t, via] = todo.pop();
+            if (seen.has(t)) continue;
+            seen.add(t);
+            if (ids.has(t)) edges.push([s, t, via]);
+            else todo.push(...graph.downs.get(t).map((u) => [u, true]));
+          }
+        }
+        return { nodes, edges };
+      }
+
       // Les boites a dessiner : une par table, sauf les tables d'une meme zone a un meme niveau,
       // au-dela de GROUP et tant que le groupe n'est pas ouvert. La table de depart n'est jamais
       // regroupee. `of` donne la boite de chaque table.
-      function boxes() {
+      function boxes(nodes) {
         const groups = new Map();
-        for (const n of graph.nodes) {
+        for (const n of nodes) {
           const id = groupId(n);
           if (!groups.has(id)) groups.set(id, []);
           groups.get(id).push(n);
@@ -415,16 +462,19 @@
 
       // Les liens entre boites : ceux d'un groupe vers une meme boite n'en font qu'un, qui garde
       // les liens entre tables qu'il porte (`pairs`). Une table qui se relit est marquee ↻, un lien
-      // entre deux tables d'un meme groupe ne se dessine pas.
-      function links(of) {
+      // entre deux tables d'un meme groupe ne se dessine pas. Un lien n'est `via` que si tous ses
+      // liens passent par des tables masquees.
+      function links(of, pairs) {
         const merged = new Map();
-        for (const [s, t] of graph.edges) {
+        for (const [s, t, via] of pairs) {
           const a = of.get(s),
             b = of.get(t);
           if (a === b) continue;
           const key = JSON.stringify([a.id, b.id]);
-          if (!merged.has(key)) merged.set(key, { a, b, pairs: [] });
-          merged.get(key).pairs.push([s, t]);
+          if (!merged.has(key)) merged.set(key, { a, b, pairs: [], via: true });
+          const link = merged.get(key);
+          link.pairs.push([s, t]);
+          link.via &&= !!via;
         }
         return [...merged.values()];
       }
@@ -434,12 +484,16 @@
       // colonne a la suivante est dessine ; les autres (`extra` : niveau saute, meme niveau,
       // retour) ne s'affichent qu'au survol d'une table qu'ils relient. Un lien `back` (vers sa
       // colonne ou une colonne a gauche) fait un detour a droite et en dessous : la marge est
-      // reservee.
+      // reservee. Une colonne par niveau present : un niveau tout entier masque ne laisse pas de
+      // trou.
       function layout() {
-        const { list, of } = boxes();
-        const edges = links(of);
-        const max = Math.max(...list.map((b) => b.level));
-        const col = (b) => (graph.upstream ? max - b.level : b.level);
+        const { nodes, edges: pairs } = shown();
+        const { list, of } = boxes(nodes);
+        const edges = links(of, pairs);
+        const levels = [...new Set(list.map((b) => b.level))].sort((x, y) => x - y);
+        const rank = new Map(levels.map((level, i) => [level, i]));
+        const max = levels.length - 1;
+        const col = (b) => (graph.upstream ? max - rank.get(b.level) : rank.get(b.level));
         const cols = Array.from({ length: max + 1 }, () => []);
         for (const b of list) cols[col(b)].push(b);
         for (const e of edges) {
@@ -479,6 +533,7 @@
         return {
           at,
           edges,
+          count: nodes.length,
           w,
           width: PAD * 2 + cols.length * w + (cols.length - 1) * GAP + (detour ? GAP : 0),
           height: PAD * 2 + tallest * ROW + (detour ? ROW * 2 : 0),
@@ -508,7 +563,7 @@
       }
 
       function renderLineage() {
-        const { at, edges, w, width, height } = layout();
+        const { at, edges, count, w, width, height } = layout();
         graph.at = at;
         graph.drawn = { nodes: [], edges: [] };
         const total = graph.edges.filter(([s, t]) => s !== t).length;
@@ -518,7 +573,9 @@
         app.innerHTML = `
           <div class="bar">
             <input id="q" placeholder="Chercher une table… (Entrée : déplier)" aria-label="Chercher une table">
-            <span class="count">${graph.nodes.length} table(s), ${total} lien(s)${
+            <span class="count">${
+              count < graph.nodes.length ? `${count} / ${graph.nodes.length}` : count
+            } table(s), ${total} lien(s)${
               hidden ? `, dont ${hidden} au survol` : ""
             }${graph.cut ? " — graphe coupé" : ""}</span>
             ${graph.open.size ? `<button id="fold">Regrouper</button>` : ""}
@@ -527,11 +584,29 @@
           </div>
           <div class="legend"></div>
           <div class="wrap"></div>`;
+        // Un clic sur une zone l'ajoute aux zones affichees, ou l'en retire ; aucune : toutes.
         for (const z of graph.zones) {
-          const span = document.createElement("span");
-          span.innerHTML = `<i style="background:${color(z)}"></i>`;
-          span.append(z);
-          app.querySelector(".legend").append(span);
+          const chip = document.createElement("button");
+          chip.className = "zone" + (graph.only.size && !graph.only.has(z) ? " off" : "");
+          chip.setAttribute("aria-pressed", graph.only.has(z));
+          chip.title = graph.only.has(z) ? "Masquer cette zone" : "N'afficher que les zones choisies";
+          chip.innerHTML = `<i style="background:${color(z)}"></i>`;
+          chip.append(z);
+          chip.onclick = () => {
+            graph.only.has(z) ? graph.only.delete(z) : graph.only.add(z);
+            renderLineage();
+          };
+          app.querySelector(".legend").append(chip);
+        }
+        if (graph.only.size) {
+          const all = document.createElement("button");
+          all.className = "zone";
+          all.textContent = "Toutes les zones";
+          all.onclick = () => {
+            graph.only.clear();
+            renderLineage();
+          };
+          app.querySelector(".legend").append(all);
         }
         if (folded) {
           const span = document.createElement("span");
@@ -581,12 +656,13 @@
         const d = e.back
           ? `M${x1},${y1} C${x1 + bend},${y1 + ROW * 2} ${x2 - bend},${y2 + ROW * 2} ${x2},${y2}`
           : `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`;
-        const classes = ["edge", e.back && "back", e.extra && "extra"].filter(Boolean).join(" ");
+        const classes = ["edge", e.back && "back", e.extra && "extra", e.via && "via"].filter(Boolean).join(" ");
         const path = svgEl("path", { d, class: classes });
         const n = e.pairs.length;
         if (n > 1) path.style.strokeWidth = Math.min(5, 1.2 + Math.log2(n)); // epaisseur : nombre de liens
         const title = svgEl("title", {});
-        title.textContent = n > 1 ? `${n} liens` : `${e.pairs[0][0]} → ${e.pairs[0][1]}`;
+        title.textContent =
+          (n > 1 ? `${n} liens` : `${e.pairs[0][0]} → ${e.pairs[0][1]}`) + (e.via ? " (via des tables masquées)" : "");
         path.append(title);
         graph.drawn.edges.push([path, e]);
         return path;

@@ -44,7 +44,8 @@ Regles, verifiees par `tests/test_tools_architecture.py` :
   caracteres ; pour un texte libre, une valeur d'exemple `(e.g. ...)`.
 - Retour `str`. Un resultat que l'utilisateur doit voir en entier renvoie un `Display`
   (`vivia.display`, sous-classe de `str`), construit par `display.table(texte, colonnes,
-  lignes)` ou `display.lineage(texte, tables, liens, amont)` : le modele recoit le texte,
+  lignes)` ou `display.lineage(texte, noeuds, liens, amont, detail)` (tables, ou colonnes avec
+  leur `table` ; `detail` : un `display.table` montre a cote) : le modele recoit le texte,
   l'utilisateur voit le tableau ou le graphe complet dans l'app MCP `ui://vivia/display`
   (`display.html`), sans qu'il passe par le contexte. Le texte ne dit pas que l'utilisateur
   voit le resultat : un sous-agent recoit le meme, et ses tableaux ne sont montres a personne.

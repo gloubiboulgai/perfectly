@@ -1,5 +1,22 @@
 # Journal des changements
 
+## 08/12/2026 — lignage colonne en graphe
+
+- `trace_column` et `find_impacts` montrent les liens de valeur en graphe de colonnes
+  (`SCHEMA.TABLE.COLONNE`), avec la vue de `get_dependencies` : niveaux, zones de la legende,
+  recherche, CSV. Le bouton « Tableau » montre tous les liens (filtres, chaine, flux, op) comme
+  avant ; le CSV les exporte. Sans lien de valeur (filtres seulement) : le tableau seul.
+- Un lien `T.*` (toute la table) part des colonnes de T qui l'ont atteint. Les niveaux sont ceux
+  du lignage entier, meme apres un zoom.
+- Repli : dans une zone a un niveau qui compte plus de 8 colonnes, les colonnes d'une meme table
+  font une boite (« SDETRG.P_TIERS · 4 colonnes ▸ »), puis les boites d'une zone au-dela de 8
+  une boite de zone. On deplie zone, puis table ; Entree dans la recherche deplie jusqu'au bout.
+- « Masquer les passages » : une colonne recopiee (meme nom que sa seule source, une seule
+  colonne alimentee : STG -> TRG -> vue) est remplacee par un lien direct en pointille. Par
+  defaut affichees. Le survol ou le clic d'une colonne surligne tout son chemin, comme pour une
+  table.
+- `display.lineage` : `table` sur un noeud colonne, `detail` (un `display.table`) a cote.
+
 ## 08/12/2026 — graphe colonne ecrit en cp1252 relu
 
 - `edges.csv` ecrit sous Windows avant le 03/12 (encodage par defaut, cp1252) cassait

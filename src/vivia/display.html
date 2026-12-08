@@ -2,9 +2,10 @@
 <!-- App MCP `ui://vivia/display` (voir vivia/display.py) : affiche le `_meta` d'un resultat
      d'outil, selon `view` :
        table   {columns, rows, cut}                          tri, filtre, pages, CSV
-       lineage {nodes: [{id, zone, level}], edges, upstream, cut}  graphe par niveau, groupes
-                                                                    par zone a deplier, zones
-                                                                    choisies par la legende, CSV
+       lineage {nodes: [{id, zone, level, table?}], edges, upstream, cut, detail?}
+               graphe par niveau, de tables ou de colonnes (`table` : colonnes regroupees par
+               table, puis par zone), groupes a deplier, zones choisies par la legende, etapes
+               de passage masquables, `detail` (un `table`) montre sur demande, CSV
      Sans `_meta` (erreur, resultat vide) : le texte tel quel. Protocole MCP Apps en JSON-RPC
      sur postMessage, sans SDK : l'iframe d'Open WebUI interdit tout chargement externe. -->
 <html lang="fr">
@@ -277,10 +278,11 @@
       // --- tableau ---
 
       const PAGE = 25;
-      let table = null; // {columns, rows, cut, view, sort, page}
+      let table = null; // {columns, rows, cut, view, sort, page, back}
 
-      function showTable({ columns, rows, cut }) {
-        table = { columns, rows, cut, view: rows, sort: null, page: 0 };
+      // `back` : retour au graphe, pour le tableau de detail d'un lignage.
+      function showTable({ columns, rows, cut }, back = null) {
+        table = { columns, rows, cut, view: rows, sort: null, page: 0, back };
         filterTable("");
       }
 
@@ -313,6 +315,7 @@
           <div class="bar">
             <input id="q" placeholder="Filtrer…" aria-label="Filtrer les lignes">
             <span class="count">${total} ligne(s)${cut ? " — résultat coupé" : ""}</span>
+            ${table.back ? `<button id="back">Graphe</button>` : ""}
             <button id="csv">CSV</button>
           </div>
           <div class="wrap"><table><thead><tr></tr></thead><tbody></tbody></table></div>
@@ -328,6 +331,7 @@
           app.querySelector("#q").focus();
         };
         app.querySelector("#csv").onclick = () => csv([columns, ...table.view]);
+        app.querySelector("#back")?.addEventListener("click", table.back);
         const prev = app.querySelector("#prev"),
           next = app.querySelector("#next");
         prev.disabled = page === 0;
@@ -375,18 +379,16 @@
         ROW = 32,
         GAP = 90,
         PAD = 16;
-      const GROUP = 8; // tables d'une meme zone a un meme niveau : au-dela, une seule boite
+      const GROUP = 8; // boites d'une meme table ou zone a un meme niveau : au-dela, une seule
       const MIN_SCALE = 0.75; // « Ajuster » ne reduit pas plus : le texte reste lisible
       const SHOWN = 30; // noms au plus dans l'infobulle d'un groupe
       const COLORS = ["#4c8bf5", "#2da44e", "#bf8700", "#cf222e", "#8250df", "#1b7c83", "#bc4c00", "#6e7781"];
-      // meta, les voisins de chaque table, et l'etat de l'affichage : zones choisies, groupes
-      // ouverts, recherche, boite epinglee, mode ajuste ; `at` et `drawn` sont refaits a chaque
-      // rendu.
+      // meta, les voisins de chaque noeud (table ou colonne), et l'etat de l'affichage : zones
+      // choisies, passages masques, groupes ouverts, recherche, boite epinglee, mode ajuste ;
+      // `at` et `drawn` sont refaits a chaque rendu.
       let graph = null;
 
       const zoneOf = (n) => n.zone || "?";
-      // Le saut de ligne separe la zone du niveau : jamais dans un nom de table, pas de collision.
-      const groupId = (n) => `${zoneOf(n)}\n${n.level}`;
 
       function showLineage(meta) {
         const ups = new Map(meta.nodes.map((n) => [n.id, []]));
@@ -396,13 +398,23 @@
             downs.get(s).push(t);
             ups.get(t).push(s);
           }
+        // Une etape de passage : une colonne recopiee (meme nom que sa seule source, comme
+        // STG -> TRG -> vue), qui n'alimente qu'une colonne. Ni le depart ni une extremite.
+        const name = (id) => id.slice(id.lastIndexOf(".") + 1);
+        const passage = (n) => {
+          const [up, more] = ups.get(n.id);
+          return n.table && n.level > 0 && up && !more && name(up) === name(n.id) && downs.get(n.id).length === 1;
+        };
         graph = {
           ...meta,
           ups,
           downs,
+          unit: meta.nodes.some((n) => n.table) ? "colonne" : "table",
           zones: [...new Set(meta.nodes.map(zoneOf))].sort(),
           loops: new Set(meta.edges.filter(([s, t]) => s === t).map(([s]) => s)),
+          passages: new Set(meta.nodes.filter(passage).map((n) => n.id)),
           only: new Set(), // zones choisies dans la legende ; vide : toutes
+          bare: false, // etapes de passage masquees
           open: new Set(),
           query: "",
           pinned: null,
@@ -411,11 +423,13 @@
         renderLineage();
       }
 
-      // Les tables des zones choisies (toutes si aucune), et toujours la table de depart. Un chemin
-      // qui passe par des tables masquees devient un lien direct entre ses extremites visibles,
-      // marque `via` : [source, cible, via].
+      // Les noeuds des zones choisies (toutes si aucune), sans les etapes de passage si elles sont
+      // masquees, et toujours le noeud de depart. Un chemin qui passe par des noeuds masques
+      // devient un lien direct entre ses extremites visibles, marque `via` : [source, cible, via].
       function shown() {
-        const nodes = graph.nodes.filter((n) => !graph.only.size || n.level === 0 || graph.only.has(zoneOf(n)));
+        const zone = (n) => !graph.only.size || graph.only.has(zoneOf(n));
+        const bare = (n) => graph.bare && graph.passages.has(n.id);
+        const nodes = graph.nodes.filter((n) => n.level === 0 || (zone(n) && !bare(n)));
         if (nodes.length === graph.nodes.length) return { nodes, edges: graph.edges };
         const ids = new Set(nodes.map((n) => n.id));
         const edges = [];
@@ -433,31 +447,39 @@
         return { nodes, edges };
       }
 
-      // Les boites a dessiner : une par table, sauf les tables d'une meme zone a un meme niveau,
-      // au-dela de GROUP et tant que le groupe n'est pas ouvert. La table de depart n'est jamais
-      // regroupee. `of` donne la boite de chaque table.
+      // Les boites a dessiner : une par noeud. Des colonnes d'une zone a un niveau qui en compte
+      // plus de GROUP font une boite par table (de plus d'une colonne). Puis les boites d'une
+      // meme zone a un meme niveau, au-dela de GROUP, font une boite. Un groupe ouvert reste
+      // ouvert, le noeud de depart n'est jamais regroupe : on deplie zone, puis table, puis
+      // colonnes. `of` donne la boite de chaque noeud.
       function boxes(nodes) {
-        const groups = new Map();
-        for (const n of nodes) {
-          const id = groupId(n);
-          if (!groups.has(id)) groups.set(id, []);
-          groups.get(id).push(n);
+        let list = nodes.map((n) => ({ id: n.id, zone: zoneOf(n), level: n.level, table: n.table, members: [n.id] }));
+        if (graph.unit === "colonne") {
+          const crowd = new Map();
+          for (const b of list) crowd.set(`${b.zone}\n${b.level}`, (crowd.get(`${b.zone}\n${b.level}`) || 0) + 1);
+          const crowded = (made) => made.length > 1 && crowd.get(`${made[0].zone}\n${made[0].level}`) > GROUP;
+          list = fold(list, (b) => b.table, crowded);
         }
-        const list = [],
-          of = new Map();
-        for (const [id, members] of groups) {
-          const { level } = members[0];
-          const zone = zoneOf(members[0]);
-          const folded = level > 0 && members.length > GROUP && !graph.open.has(id);
-          const made = folded
-            ? [{ id, zone, level, group: true, members: members.map((n) => n.id) }]
-            : members.map((n) => ({ id: n.id, zone, level, group: false, members: [n.id] }));
-          for (const box of made) {
-            list.push(box);
-            for (const m of box.members) of.set(m, box);
-          }
-        }
+        list = fold(list, (b) => b.zone, (made) => made.length > GROUP);
+        const of = new Map();
+        for (const b of list) for (const m of b.members) of.set(m, b);
         return { list, of };
+      }
+
+      // Les boites de meme `name` a un meme niveau, si `crowded` : une seule, `group`. Le saut de
+      // ligne separe le nom du niveau : jamais dans un nom, pas de collision.
+      function fold(list, name, crowded) {
+        const groups = new Map();
+        for (const b of list) {
+          const id = `${name(b)}\n${b.level}`;
+          if (!groups.has(id)) groups.set(id, []);
+          groups.get(id).push(b);
+        }
+        return [...groups].flatMap(([id, made]) => {
+          const { zone, level } = made[0];
+          if (level === 0 || !crowded(made) || graph.open.has(id)) return made;
+          return [{ id, zone, level, name: name(made[0]), group: true, members: made.flatMap((b) => b.members) }];
+        });
       }
 
       // Les liens entre boites : ceux d'un groupe vers une meme boite n'en font qu'un, qui garde
@@ -541,7 +563,7 @@
       }
 
       function label(b) {
-        if (b.group) return `${b.zone} · ${b.members.length} tables ▸`;
+        if (b.group) return `${b.name} · ${b.members.length} ${graph.unit}s ▸`;
         return b.id + (graph.loops.has(b.id) ? " ↻" : "");
       }
 
@@ -551,7 +573,7 @@
         const more = b.members.length - SHOWN;
         const names = b.members.slice(0, SHOWN).map((m) => m + (graph.loops.has(m) ? " ↻" : ""));
         if (more > 0) names.push(`… et ${more} de plus`);
-        return `${b.members.length} tables (${where}), clic pour déplier :\n${names.join("\n")}`;
+        return `${b.members.length} ${graph.unit}s (${where}), clic pour déplier :\n${names.join("\n")}`;
       }
 
       const color = (zone) => COLORS[graph.zones.indexOf(zone) % COLORS.length];
@@ -572,14 +594,22 @@
         app.className = "";
         app.innerHTML = `
           <div class="bar">
-            <input id="q" placeholder="Chercher une table… (Entrée : déplier)" aria-label="Chercher une table">
+            <input id="q" placeholder="Chercher une ${graph.unit}… (Entrée : déplier)" aria-label="Chercher une ${graph.unit}">
             <span class="count">${
               count < graph.nodes.length ? `${count} / ${graph.nodes.length}` : count
-            } table(s), ${total} lien(s)${
+            } ${graph.unit}(s), ${total} lien(s)${
               hidden ? `, dont ${hidden} au survol` : ""
             }${graph.cut ? " — graphe coupé" : ""}</span>
             ${graph.open.size ? `<button id="fold">Regrouper</button>` : ""}
+            ${
+              graph.passages.size
+                ? `<button id="bare" title="Colonnes recopiées (même nom que leur seule source, une seule colonne alimentée) : remplacées par un lien direct en pointillé">${
+                    graph.bare ? "Afficher" : "Masquer"
+                  } les passages (${graph.passages.size})</button>`
+                : ""
+            }
             <button id="fit">${graph.fit ? "Taille réelle" : "Ajuster"}</button>
+            ${graph.detail ? `<button id="detail" title="Tous les liens, filtres et opérations compris">Tableau</button>` : ""}
             <button id="csv">CSV</button>
           </div>
           <div class="legend"></div>
@@ -613,6 +643,11 @@
           span.textContent = `${folded} groupe(s) : clic pour déplier`;
           app.querySelector(".legend").append(span);
         }
+        if (graph.detail) {
+          const span = document.createElement("span");
+          span.textContent = "Liens de valeur ; filtres et opérations : Tableau";
+          app.querySelector(".legend").append(span);
+        }
 
         const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, role: "img" });
         // Ajuste : a la largeur de la page, sans grossir ni descendre sous MIN_SCALE.
@@ -636,11 +671,18 @@
           graph.open.clear();
           renderLineage();
         });
+        app.querySelector("#bare")?.addEventListener("click", () => {
+          graph.bare = !graph.bare;
+          renderLineage();
+        });
         app.querySelector("#fit").onclick = () => {
           graph.fit = !graph.fit;
           renderLineage();
         };
-        app.querySelector("#csv").onclick = () => csv([["source", "cible"], ...graph.edges]);
+        const { detail } = graph;
+        app.querySelector("#detail")?.addEventListener("click", () => showTable(detail, renderLineage));
+        app.querySelector("#csv").onclick = () =>
+          csv(detail ? [detail.columns, ...detail.rows] : [["source", "cible"], ...graph.edges]);
         rest();
         resize();
       }
@@ -662,7 +704,8 @@
         if (n > 1) path.style.strokeWidth = Math.min(5, 1.2 + Math.log2(n)); // epaisseur : nombre de liens
         const title = svgEl("title", {});
         title.textContent =
-          (n > 1 ? `${n} liens` : `${e.pairs[0][0]} → ${e.pairs[0][1]}`) + (e.via ? " (via des tables masquées)" : "");
+          (n > 1 ? `${n} liens` : `${e.pairs[0][0]} → ${e.pairs[0][1]}`) +
+          (e.via ? ` (via des ${graph.unit}s masquées)` : "");
         path.append(title);
         graph.drawn.edges.push([path, e]);
         return path;
@@ -707,13 +750,15 @@
 
       const contains = (b, needle) => b.members.some((m) => m.toUpperCase().includes(needle));
 
-      // Entree dans la recherche : deplie les groupes qui contiennent une table cherchee.
+      // Entree dans la recherche : deplie les groupes qui contiennent un noeud cherche, jusqu'au
+      // bout (une zone depliee montre des groupes de table).
       function unfold(text) {
         const needle = text.trim().toUpperCase();
         const found = graph.drawn.nodes.filter(([, b]) => b.group && needle && contains(b, needle));
         if (!found.length) return;
         for (const [, b] of found) graph.open.add(b.id);
         renderLineage();
+        unfold(text);
         app.querySelector("#q").focus();
       }
 

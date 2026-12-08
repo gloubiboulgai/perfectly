@@ -47,9 +47,23 @@ class GraphTests(unittest.TestCase):
         self.assertNotIn("Niveau 3", text)  # la boucle T <- T n'est developpee qu'une fois
 
     def test_every_hop_goes_to_the_table_shown_to_the_user(self) -> None:
-        rows = (graph.report("SRC.X", upstream=False).meta or {})["rows"]
+        rows = (graph.report("SRC.X", upstream=False).meta or {})["detail"]["rows"]
         self.assertIn([2, "valeur", "SDEINT.V_MID.X", "SDETRG.T.A", "CH", "F_T", 3], rows)
         self.assertIn([3, "valeur", "SDETRG.T.A", "DMDTRG.R.M", "CH2", "F_R", 1], rows)
+
+    def test_the_user_sees_the_value_links_as_a_column_graph(self) -> None:
+        meta = graph.report("SDETRG.T.A", upstream=True).meta or {}
+        self.assertEqual(meta["view"], "lineage")
+        nodes = [(n["id"], n["level"], n["zone"], n["table"]) for n in meta["nodes"]]
+        self.assertEqual(nodes, [
+            ("SDETRG.T.A", 0, "SDE", "SDETRG.T"),
+            ("SDEINT.V_MID.X", 1, "SDE", "SDEINT.V_MID"),
+            ("SDESTG.OTHER.Y", 1, "SDE", "SDESTG.OTHER"),
+            ("SDESTG.SRC.X", 2, "SDE", "SDESTG.SRC"),
+        ])  # fmt: skip
+        self.assertIn(["SDESTG.SRC.X", "SDEINT.V_MID.X"], meta["edges"])
+        self.assertIn(["SDETRG.T.A", "SDETRG.T.A"], meta["edges"])  # T lit T : marquee ↻
+        self.assertEqual(len(meta["detail"]["rows"]), 4)  # tous les liens, a cote du graphe
 
     def test_impacts_accept_a_name_without_schema(self) -> None:
         text = find_impacts("SRC.X")
@@ -101,6 +115,8 @@ class GraphTests(unittest.TestCase):
         text = find_impacts("SDESTG.CLIENT.STATUT")
         self.assertIn("Valeurs touchees : aucune.", text)
         self.assertIn("`SDETRG.P_TIERS` filtree par", text)
+        shown = graph.report("SDESTG.CLIENT.STATUT", upstream=False)
+        self.assertEqual((shown.meta or {})["view"], "table")  # pas de graphe sans valeur
 
     def test_a_column_behind_an_unexpanded_star_falls_back_to_the_table_level(self) -> None:
         self.use([
@@ -113,6 +129,9 @@ class GraphTests(unittest.TestCase):
         self.assertIn("Colonnes finales : `DMDTRG.R.M`", text)
         self.assertNotIn("## Lignes touchees", text)
         self.assertIn("`SDETRG.T.*` <- `X.INCONNUE.*`", trace_column("SDETRG.T.A"))
+        # Dans le graphe, un lien de toute la table part des colonnes qui l'ont atteint.
+        edges = (graph.report("INCONNUE.K", upstream=False).meta or {})["edges"]
+        self.assertEqual(edges, [["SDETRG.T.*", "DMDTRG.R.M"], ["X.INCONNUE.K", "SDETRG.T.*"]])
 
     def test_a_long_value_section_never_hides_the_rows(self) -> None:
         wide = [("S.T.K", f"S.U{i}.C", "CH", "F", i, "valeur") for i in range(2000)]
@@ -133,7 +152,9 @@ class GraphTests(unittest.TestCase):
         self.assertIn("| CH2 | 2 | 2 | 11 | 10 | 1 |", text)
         self.assertIn('find_impacts("S.T.K", zoom="<zoom>")', text)
         self.assertNotIn("Niveau 1", text)
-        self.assertEqual(len((graph.report("S.T.K", upstream=False).meta or {})["rows"]), 71)
+        self.assertEqual(
+            len((graph.report("S.T.K", upstream=False).meta or {})["detail"]["rows"]), 71
+        )
 
         self.assertIn("| CH1.F0 | 1 | 30 | 30 | 0 |", find_impacts("S.T.K", zoom="ch1"))
         text = find_impacts("S.T.K", zoom="CH1.F0")
@@ -153,7 +174,11 @@ class GraphTests(unittest.TestCase):
         shown = graph.report("SDETRG.T.A", upstream=True, zoom="vue.sdeint.v_mid")
         self.assertIn("- `SDEINT.V_MID.X` <- `SDESTG.SRC.X` — vue SDEINT.V_MID", shown)
         self.assertNotIn("F_T", shown)
-        self.assertEqual(len((shown.meta or {})["rows"]), 1)
+        meta = shown.meta or {}
+        self.assertEqual(len(meta["detail"]["rows"]), 1)
+        self.assertEqual(meta["edges"], [["SDESTG.SRC.X", "SDEINT.V_MID.X"]])
+        levels = {n["id"]: n["level"] for n in meta["nodes"]}
+        self.assertEqual(levels["SDESTG.SRC.X"], 2)  # sa distance dans le lignage entier
 
     def test_code_dependencies_follow_only_the_columns_really_read(self) -> None:
         # I est alimentee par A (colonne X) et par B (colonne Y) ; T ne lit que I.X, et F filtre

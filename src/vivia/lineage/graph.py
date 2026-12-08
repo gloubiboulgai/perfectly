@@ -20,7 +20,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-from vivia.display import Display, table
+from vivia.display import Display, lineage, table
 from vivia.lineage import FILTER, TABLE, VALUE
 from vivia.oracle.format import MAX_CHARS, markdown_table
 from vivia.oracle.framework import DATA_SCHEMAS, base_name
@@ -168,10 +168,12 @@ def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
 
     Au-dela de `DETAILED` liens, un resume par chaine remplace le detail (par flux s'il n'y a
     qu'une chaine) ; `zoom` ('CHAINE', puis 'CHAINE.FLUX') ne garde que les liens d'une chaine
-    ou d'un flux. Tous les liens du zoom, sans coupe, vont au tableau montre a l'utilisateur."""
+    ou d'un flux. Tous les liens du zoom, sans coupe, vont a l'utilisateur : ceux de valeur en
+    graphe de colonnes, tous (filtres compris) dans le tableau a cote."""
     graph = load()
     node = resolve(column, graph)
     levels = walk([node], graph, upstream)
+    distance, pairs = _drawn(node, levels, upstream)
     index = _index(graph, upstream)
     path = [node, *(_end(e, upstream) for level in levels for e in level)]
     filters = list(dict.fromkeys(e for n in path for e in _next(n, index, graph, FILTERS)))
@@ -194,10 +196,48 @@ def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
         why = f"{len(links)} liens, trop pour les detailler : resume par "
         why += "chaine" if by_chain else "flux"
         hint = f'Detailler : {tool}("{node}", zoom="<zoom>").'
-        return table(f"{head} {why}.\n\n{summary}\n\n{hint}", EDGE_COLUMNS, edges)
-    rows = _rows(filters, graph, upstream)
-    values = _values(levels, graph, upstream, MAX_CHARS - len("\n".join(rows)))
-    return table("\n".join([head, *values, *rows]), EDGE_COLUMNS, edges)
+        text = f"{head} {why}.\n\n{summary}\n\n{hint}"
+    else:
+        rows = _rows(filters, graph, upstream)
+        values = _values(levels, graph, upstream, MAX_CHARS - len("\n".join(rows)))
+        text = "\n".join([head, *values, *rows])
+    detail = table(text, EDGE_COLUMNS, edges)
+    drawn = sorted({p for level in levels for e in level for p in pairs[e]})
+    if not drawn:  # filtres seulement
+        return detail
+    ids = sorted({node, *(n for p in drawn for n in p)}, key=lambda n: (distance[n], n))
+    nodes = [
+        {"id": n, "zone": _zone(_table(n)), "level": distance[n], "table": _table(n)} for n in ids
+    ]
+    return lineage(text, nodes, drawn, upstream, detail)
+
+
+def _drawn(
+    start: str, levels: list[list[Edge]], upstream: bool
+) -> tuple[dict[str, int], dict[Edge, list[tuple[str, str]]]]:
+    """Pour le graphe de colonnes : la distance de chaque noeud a `start` (la premiere, comme
+    `walk`), et pour chaque arete ses liens (source, cible) entre noeuds atteints. Le cote proche
+    d'une arete est le noeud du niveau precedent qui l'a developpee (`_next`) : son extremite
+    meme, ou une colonne de sa table quand l'un des deux est `T.*`. Calcule avant un zoom : les
+    distances restent celles du lignage entier."""
+    distance = {start: 0}
+    pairs: dict[Edge, list[tuple[str, str]]] = {}
+    for depth, level in enumerate(levels, 1):
+        frontier: dict[str, list[str]] = defaultdict(list)  # noeuds du niveau precedent par table
+        for n, d in distance.items():
+            if d == depth - 1:
+                frontier[_table(n)].append(n)
+        for e in level:
+            far, near = _end(e, upstream), _end(e, not upstream)
+            by = [n for n in frontier[_table(near)] if n == near or _whole(n, near)]
+            distance.setdefault(far, depth)
+            pairs[e] = [(far, n) if upstream else (n, far) for n in by]
+    return distance, pairs
+
+
+def _whole(a: str, b: str) -> bool:
+    """L'un des deux noeuds designe toute la table de l'autre (`T.*`)."""
+    return (a.endswith(".*") or b.endswith(".*")) and _table(a) == _table(b)
 
 
 def built() -> str:

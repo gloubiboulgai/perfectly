@@ -43,17 +43,23 @@ def table(text: str, columns: list[str], rows: list[tuple]) -> Display:
 
 
 def lineage(
-    text: str, nodes: list[dict[str, Any]], edges: list[tuple[str, str]], upstream: bool
+    text: str,
+    nodes: list[dict[str, Any]],
+    edges: list[tuple[str, str]],
+    upstream: bool,
+    detail: Display | None = None,
 ) -> Display:
-    """Graphe de tables, coupe a `NODES` tables. `nodes` : {id, zone, level}, du plus proche au
-    plus lointain ; `edges` : (source, cible) ; `upstream` : niveaux comptes vers les sources
-    (l'app les place a gauche)."""
+    """Graphe de tables ou de colonnes, coupe a `NODES` noeuds. `nodes` : {id, zone, level}, du
+    plus proche au plus lointain, plus `table` pour une colonne (l'app regroupe les colonnes
+    d'une table) ; `edges` : (source, cible) ; `upstream` : niveaux comptes vers les sources
+    (l'app les place a gauche) ; `detail` : un tableau (`table`) que l'app montre sur demande a
+    la place du graphe, et exporte en CSV."""
     kept = nodes[:NODES]
     ids = {n["id"] for n in kept}
     links = [[s, t] for s, t in edges if s in ids and t in ids]
     cut = len(kept) < len(nodes)
     meta = {"view": "lineage", "nodes": kept, "edges": links, "upstream": upstream, "cut": cut}
-    return _shown(text, meta)
+    return _shown(text, {**meta, "detail": detail.meta if detail else None})
 
 
 def _shown(text: str, meta: dict[str, Any]) -> Display:

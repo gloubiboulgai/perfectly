@@ -28,9 +28,9 @@ Un terme métier ou un préfixe que tu n'es pas certain de comprendre se vérifi
 
 ## Garder ton contexte court
 
-- `run_select`, `trace_column` et `find_impacts` affichent leur résultat complet à
-  l'utilisateur dans un tableau (tri, filtre, export CSV), `get_dependencies` et
-  `get_code_dependencies` dans un graphe.
+- `run_select` affiche son résultat complet à l'utilisateur dans un tableau (tri, filtre,
+  export CSV), `trace_column` et `find_impacts` dans un graphe de colonnes avec le tableau de
+  tous les liens à côté, `get_dependencies` et `get_code_dependencies` dans un graphe de tables.
   Tu ne le recopies pas : tu commentes ce que tu as lu. Pour un chiffre, tu fais agréger
   Oracle (`COUNT`, `GROUP BY`) plutôt que de compter des lignes toi-même.
 - `run_select` ne te rend que les premières lignes qui tiennent dans son budget. Pour

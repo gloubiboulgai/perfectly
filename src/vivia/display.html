@@ -1,8 +1,8 @@
 <!doctype html>
 <!-- App MCP `ui://vivia/display` (voir vivia/display.py) : affiche le `_meta` d'un resultat
-     d'outil, selon `view` :
-       table   {columns, rows, cut}                          tri, filtre, pages, CSV
-       lineage {nodes: [{id, zone, level, table?}], edges, upstream, cut, detail?}
+     d'outil, selon `view`, sous son `title` (le SQL de run_select, le depart d'un lignage) :
+       table   {title, columns, rows, cut}                   tri, filtre, pages, CSV
+       lineage {title, nodes: [{id, zone, level, table?}], edges, upstream, cut, detail?}
                graphe par niveau, de tables ou de colonnes (`table` : colonnes regroupees par
                table, puis par zone), groupes a deplier, zones choisies par la legende, etapes
                de passage masquables, `detail` (un `table`) montre sur demande, CSV
@@ -82,6 +82,30 @@
       pre {
         white-space: pre-wrap;
         margin: 0;
+      }
+      .title {
+        padding-top: 8px;
+        font-weight: 600;
+      }
+      .title summary {
+        cursor: pointer;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .title pre {
+        margin-top: 6px;
+        padding: 8px;
+        max-height: 320px;
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--head);
+        font:
+          12px/1.45 ui-monospace,
+          Menlo,
+          Consolas,
+          monospace;
       }
 
       /* --- tableau --- */
@@ -267,6 +291,37 @@
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       }
 
+      // En tete : ce qui est montre. Sur plusieurs lignes ou plus long que FOLD (un SQL), une
+      // ligne qui se deplie au clic ; deplie, il le reste d'un rendu a l'autre (filtre, page,
+      // tableau de detail d'un lignage).
+      const FOLD = 100;
+      let unfolded = false;
+
+      function header(title) {
+        const text = (title || "").trim();
+        if (!text) return []; // resultat d'avant les titres, garde dans le chat
+        const line = text.replace(/\s+/g, " ");
+        if (text === line && line.length <= FOLD) {
+          const div = document.createElement("div");
+          div.className = "title";
+          div.textContent = text;
+          return [div];
+        }
+        const details = document.createElement("details");
+        details.className = "title";
+        details.open = unfolded;
+        const summary = document.createElement("summary");
+        summary.textContent = line;
+        const pre = document.createElement("pre");
+        pre.textContent = text;
+        details.append(summary, pre);
+        details.ontoggle = () => {
+          unfolded = details.open;
+          resize();
+        };
+        return [details];
+      }
+
       function resize() {
         send({
           method: "ui/notifications/size-changed",
@@ -277,11 +332,11 @@
       // --- tableau ---
 
       const PAGE = 25;
-      let table = null; // {columns, rows, cut, view, sort, page, back}
+      let table = null; // {title, columns, rows, cut, view, sort, page, back}
 
       // `back` : retour au graphe, pour le tableau de detail d'un lignage.
-      function showTable({ columns, rows, cut }, back = null) {
-        table = { columns, rows, cut, view: rows, sort: null, page: 0, back };
+      function showTable({ title, columns, rows, cut }, back = null) {
+        table = { title, columns, rows, cut, view: rows, sort: null, page: 0, back };
         filterTable("");
       }
 
@@ -323,6 +378,7 @@
             <span class="count">${page + 1} / ${pages}</span>
             <button id="next" aria-label="Page suivante">›</button>
           </div>`;
+        app.prepend(...header(table.title));
         const q = app.querySelector("#q");
         q.value = text;
         q.oninput = () => {
@@ -617,6 +673,7 @@
           </div>
           <div class="legend"></div>
           <div class="wrap"></div>`;
+        app.prepend(...header(graph.title));
         // Un clic sur une zone l'ajoute aux zones affichees, ou l'en retire ; aucune : toutes.
         for (const z of graph.zones) {
           const chip = document.createElement("button");

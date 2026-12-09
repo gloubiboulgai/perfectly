@@ -178,8 +178,9 @@ def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
     path = [node, *(_end(e, upstream) for level in levels for e in level)]
     filters = list(dict.fromkeys(e for n in path for e in _next(n, index, graph, FILTERS)))
     zoom = (zoom or "").strip().upper()
-    scope = f", zoom `{zoom}`" if zoom else ""
-    head = f"{'Sources' if upstream else 'Impacts'} de `{node}`{scope} (graphe du {built()}) :"
+    kind, scope = "Sources" if upstream else "Impacts", f", zoom {zoom}" if zoom else ""
+    title = f"{kind} de {node}{scope} (graphe du {built()})"
+    head = f"{kind} de `{node}`{scope} (graphe du {built()}) :"
     if not levels and not filters:
         nothing = "aucune source : constante, ou table chargee hors des operations ELT."
         return Display(f"{head} {nothing if upstream else 'aucune operation ni vue ne la lit.'}")
@@ -201,7 +202,7 @@ def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
         rows = _rows(filters, graph, upstream)
         values = _values(levels, graph, upstream, MAX_CHARS - len("\n".join(rows)))
         text = "\n".join([head, *values, *rows])
-    detail = table(text, EDGE_COLUMNS, edges)
+    detail = table(text, title, EDGE_COLUMNS, edges)
     drawn = sorted({p for level in levels for e in level for p in pairs[e]})
     if not drawn:  # filtres seulement
         return detail
@@ -209,7 +210,7 @@ def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
     nodes = [
         {"id": n, "zone": _zone(_table(n)), "level": distance[n], "table": _table(n)} for n in ids
     ]
-    return lineage(text, nodes, drawn, upstream, detail)
+    return lineage(text, title, nodes, drawn, upstream, detail)
 
 
 def _drawn(

@@ -46,10 +46,10 @@ def report(
     ends = sorted(n for n in levels if n != table and n not in continued)
 
     depth = max(levels.values())
-    title = f"Sources de {table}" if upstream else f"Tables alimentees par {table}"
+    kind = "Sources de" if upstream else "Tables alimentees par"
+    title = f"{kind} {table} selon {origin}"
     lines = [
-        f"## {title} selon {origin} : {len(levels) - 1} tables sur {depth} niveau(x), "
-        "lignage complet",
+        f"## {title} : {len(levels) - 1} tables sur {depth} niveau(x), lignage complet",
         "",
         f"{'Origines' if upstream else 'Tables finales'} ({len(ends)}) : "
         + (_names(ends, zones) or "aucune"),
@@ -65,4 +65,4 @@ def report(
 
     order = sorted(levels, key=lambda n: (levels[n], n))
     nodes = [{"id": n, "zone": zones.get(n), "level": levels[n]} for n in order]
-    return lineage("\n".join(lines), nodes, kept, upstream)
+    return lineage("\n".join(lines), title, nodes, kept, upstream)

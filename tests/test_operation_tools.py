@@ -116,6 +116,7 @@ class OperationToolsTests(unittest.TestCase):
         self.assertIn("- Niveau 2 (1) : `TIERS` (SDA)", result)  # P_TIERS vu au niveau 1
         self.assertIn("- Niveau 3 (1) : `REF` (SDA)", result)
         self.assertNotIn("D_OPE", result)
+        self.assertEqual(result.meta["title"], "Sources de F_OPE selon V_M_TRAC_DATA")
         nodes = {n["id"]: n for n in result.meta["nodes"]}
         self.assertEqual(nodes["F_OPE"], {"id": "F_OPE", "zone": "DMD", "level": 0})
         links = result.meta["edges"]

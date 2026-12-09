@@ -43,11 +43,12 @@ Regles, verifiees par `tests/test_tools_architecture.py` :
 - Chaque argument : `Annotated[type, Field(description=...)]`, description de 20 a 200
   caracteres ; pour un texte libre, une valeur d'exemple `(e.g. ...)`.
 - Retour `str`. Un resultat que l'utilisateur doit voir en entier renvoie un `Display`
-  (`vivia.display`, sous-classe de `str`), construit par `display.table(texte, colonnes,
-  lignes)` ou `display.lineage(texte, noeuds, liens, amont, detail)` (tables, ou colonnes avec
-  leur `table` ; `detail` : un `display.table` montre a cote) : le modele recoit le texte,
+  (`vivia.display`, sous-classe de `str`), construit par `display.table(texte, titre, colonnes,
+  lignes)` ou `display.lineage(texte, titre, noeuds, liens, amont, detail)` (tables, ou colonnes
+  avec leur `table` ; `detail` : un `display.table` montre a cote) : le modele recoit le texte,
   l'utilisateur voit le tableau ou le graphe complet dans l'app MCP `ui://vivia/display`
-  (`display.html`), sans qu'il passe par le contexte. Le texte ne dit pas que l'utilisateur
+  (`display.html`), sans qu'il passe par le contexte, sous le `titre` qui dit ce qui est montre
+  (le SQL de `run_select`, le depart, le sens et l'origine d'un lignage). Le texte ne dit pas que l'utilisateur
   voit le resultat : un sous-agent recoit le meme, et ses tableaux ne sont montres a personne.
   Pour une erreur, lever `LookupError` ou `ValueError` avec un message qui dit quoi faire ;
   `@tool` le renvoie en texte, jamais en exception.

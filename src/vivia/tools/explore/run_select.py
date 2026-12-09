@@ -66,4 +66,4 @@ def run_select(
     """
     ensure_single_select(sql)
     columns, rows = client.fetch(CAPPED.format(sql=sql, limit=ROWS), max_rows=ROWS)
-    return table(_report(columns, rows), columns, rows)
+    return table(_report(columns, rows), sql, columns, rows)

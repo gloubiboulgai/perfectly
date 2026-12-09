@@ -1,5 +1,18 @@
 # Journal des changements
 
+## 09/12/2026 — l'app d'affichage dit ce qu'elle montre
+
+- Chaque tableau ou graphe de `ui://vivia/display` a un titre en tete. `run_select` : le SQL
+  execute, sur une ligne qui se deplie en requete complete (multi-lignes ou plus de 100
+  caracteres), et reste depliee quand on filtre ou change de page. `get_dependencies` et
+  `get_code_dependencies` : « Sources de T selon V_M_TRAC_DATA ». `trace_column` et
+  `find_impacts` : « Sources de SCHEMA.TABLE.COLONNE, zoom Z (graphe du ...) », garde sur le
+  tableau de tous les liens.
+- `display.table(texte, titre, colonnes, lignes)`, `display.lineage(texte, titre, ...)` : le
+  titre est obligatoire. Un tableau vide est montre aussi (titre et colonnes) : on voit quelle
+  requete n'a rien rendu.
+- `trace_column`, `find_impacts` : le zoom n'est plus entre backticks dans le texte du modele.
+
 ## 09/12/2026 — bench : synthese du run dans sa meta
 
 - La `meta` d'un run commence par `synthese` : `questions`, `reponses` (une par essai),

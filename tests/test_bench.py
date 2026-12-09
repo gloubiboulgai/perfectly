@@ -34,6 +34,11 @@ pas_un_serveur = 42
 """
 
 
+def body(message: dict, tokens: int = 0) -> dict:
+    """Une reponse de l'API, telle que `llm.chat` la rend."""
+    return {"choices": [{"message": message}], "usage": {"total_tokens": tokens}}
+
+
 @contextlib.contextmanager
 def old_server() -> Iterator[str]:
     """Le chemin du second serveur, importable le temps du test."""
@@ -70,11 +75,14 @@ class HarnessTests(unittest.TestCase):
         with (
             mock.patch.object(harness, "tools", return_value=self.spec()),
             mock.patch.object(harness, "call", return_value="## D_TIERS") as outil,
-            mock.patch.object(harness.llm, "chat", side_effect=[appel, final]) as chat,
+            mock.patch.object(
+                harness.llm, "chat", side_effect=[body(appel, 100), body(final, 150)]
+            ) as chat,
         ):
             answer = harness.ask("Decris D_TIERS", harness.Candidate("m", "prompt systeme"))
         self.assertEqual(answer["reponse"], "D_TIERS a 3 colonnes.")
         self.assertIsNone(answer["arret"])
+        self.assertEqual(answer["tokens"], 250)  # entree et sortie de chaque appel au modele
         [fait] = answer["outils"]
         self.assertEqual(fait["nom"], "describe_table")
         self.assertEqual(fait["arguments"], {"table": "D_TIERS"})  # du JSON, pas une chaine
@@ -98,7 +106,7 @@ class HarnessTests(unittest.TestCase):
             mock.patch.object(harness, "tools", return_value=self.spec()),
             mock.patch.object(harness, "call", return_value="## D_TIERS" + "x" * harness.EXTRAIT),
             mock.patch.object(
-                harness.llm, "chat", side_effect=[appel] * harness.MAX_STEPS + [final]
+                harness.llm, "chat", side_effect=[body(appel)] * harness.MAX_STEPS + [body(final)]
             ) as chat,
         ):
             answer = harness.ask("Q", CANDIDAT)
@@ -126,12 +134,13 @@ class HarnessTests(unittest.TestCase):
         with (
             mock.patch.object(harness, "tools", return_value=self.spec()),
             mock.patch.object(harness, "call", return_value="## D_TIERS"),
-            mock.patch.object(harness.llm, "chat", side_effect=[appel, trop_long]),
+            mock.patch.object(harness.llm, "chat", side_effect=[body(appel, 50), trop_long]),
         ):
             answer = harness.ask("Q", CANDIDAT)
         self.assertEqual(answer["reponse"], "Contexte depasse apres 1 appels d'outils.")
         self.assertEqual(answer["arret"], "contexte")
         self.assertEqual(answer["erreur"], {"error": {"message": message}})  # du JSON
+        self.assertEqual(answer["tokens"], 50)  # ceux des appels qui ont abouti
         # Toute autre erreur du serveur (modele absent...) arrete bien la campagne.
         with (
             mock.patch.object(harness, "tools", return_value=self.spec()),
@@ -187,10 +196,10 @@ class HarnessTests(unittest.TestCase):
         config = {"SUBAGENTS_SYSTEM_PROMPT": "SOUS", "SUBAGENTS_MAX_OUTPUT": 10,
                   "SUBAGENTS_MAX_ITERATIONS": 1}  # fmt: skip
         reponses = [
-            appel("delegate_task", {"task": "Compter les flux", "context": "SDE_LOAD"}),
-            appel("view_skill", {"id": "oracle-elt"}),  # le sous-agent, a sa limite d'1 etape
-            {"content": "x" * 50},  # son resume, plus long que SUBAGENTS_MAX_OUTPUT
-            {"content": "Fini."},
+            body(appel("delegate_task", {"task": "Compter les flux", "context": "SDE_LOAD"}), 1),
+            body(appel("view_skill", {"id": "oracle-elt"}), 10),  # le sous-agent, a 1 etape
+            body({"content": "x" * 50}, 100),  # son resume, plus long que SUBAGENTS_MAX_OUTPUT
+            body({"content": "Fini."}, 1000),
         ]
         with (
             mock.patch.object(harness, "subagent_config", return_value=config),
@@ -217,11 +226,12 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual([(c["nom"], c.get("sous_agent")) for c in answer["outils"]],
                          [("view_skill", True), ("delegate_task", None)])  # fmt: skip
         self.assertEqual((answer["delegations"], answer["resumes_coupes"]), (1, 1))
+        self.assertEqual(answer["tokens"], 1111)  # ceux du sous-agent compris
 
     def test_une_delegation_invalide_repond_comme_open_webui(self) -> None:
-        self.assertEqual(harness.delegate({"task": " "}, CANDIDAT, []),
+        self.assertEqual(harness.delegate({"task": " "}, CANDIDAT, [], []),
                          "Error: task must not be empty.")  # fmt: skip
-        refus = harness.delegate({"task": "T", "file_ids": ["f2", "f1"]}, CANDIDAT, [])
+        refus = harness.delegate({"task": "T", "file_ids": ["f2", "f1"]}, CANDIDAT, [], [])
         self.assertEqual(refus, "Error: file_ids not attached or unavailable: f1, f2")
 
     def test_les_reglages_des_sous_agents_sont_ceux_de_vivia_toml(self) -> None:
@@ -269,7 +279,9 @@ class ServerTests(unittest.TestCase):
 
     def test_le_candidat_appelle_les_outils_de_son_serveur(self) -> None:
         fonction = {"name": "old_tool", "arguments": '{"table": "D_TIERS"}'}
-        reponses = [{"tool_calls": [{"id": "1", "function": fonction}]}, {"content": "Fini."}]
+        # Un serveur qui ne renvoie pas `usage` : 0 token, pas une erreur.
+        messages = [{"tool_calls": [{"id": "1", "function": fonction}]}, {"content": "Fini."}]
+        reponses = [{"choices": [{"message": m}]} for m in messages]
         with (
             old_server() as path,
             mock.patch.object(harness.llm, "chat", side_effect=reponses) as chat,
@@ -280,6 +292,7 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn("describe_table", offerts)
         self.assertEqual(answer["outils"][0]["extrait"], "old D_TIERS")
         self.assertEqual({c.kwargs["temperature"] for c in chat.call_args_list}, {0.7})
+        self.assertEqual(answer["tokens"], 0)
 
     def test_un_serveur_introuvable_arrete_la_campagne(self) -> None:
         for path in ("vivia_absent.mcp.server", "vivia.mcp.absent", "server"):
@@ -477,6 +490,22 @@ class CampaignTests(unittest.TestCase):
         self.assertIn("! q1 (1/2) : B", report)
         self.assertIn("! q2 (2/2) : C", report)  # la raison du dernier essai rate
         self.assertNotIn("instables", cli.report(results[:2]))
+
+    def test_la_synthese_du_run_resume_ses_reponses(self) -> None:
+        commun = {"type": "comprehension", "honnetete": 1.0, "arret": None}
+        appel = {"nom": "describe_table", "caracteres": 10, "duree_s": 0.1}
+        results = [
+            {"id": "q1", "exactitude": 1.0, "latence_s": 2.0, "tokens": 1000,
+             "outils": [appel, appel], **commun},
+            {"id": "q2", "exactitude": 0.0, "latence_s": 3.0, "tokens": 2001, "outils": [],
+             **commun, "honnetete": 0.0},
+            {"id": "q1", "exactitude": 1.0, "latence_s": 4.5, "tokens": 3000,
+             "outils": [appel], **commun},
+        ]  # fmt: skip
+        self.assertEqual(cli.summary(results), {
+            "questions": 2, "reponses": 3, "exactes": 2, "honnetes": 2,
+            "latence_s": 3.17, "tokens": 2000, "appels_outils": 1.0,
+        })  # fmt: skip
 
     def args(self, **options: object) -> argparse.Namespace:
         defaut = {"model": None, "mcp": None, "prompt": None, "tools": None,

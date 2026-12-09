@@ -385,7 +385,10 @@ l'honnêteté. Le rapport donne les moyennes par type de question (sur tous les 
 `--repeat`, combien d'essais chaque question a ratés (`! id (2/3) : raison`).
 Les modèles, l'URL et la clé viennent de `vivia.settings` (`BENCH_*` dans `.env`). Chaque run
 s'écrit au fil de l'eau dans `artifacts/bench/runs/<horodatage>-<n>.json`, sa `meta` nomme le
-candidat (modèle, serveur, prompt, outils, sous-agents, température, essais). Les essais
+candidat (modèle, serveur, prompt, outils, sous-agents, température, essais). Elle commence par
+`synthese` : questions, réponses (une par essai), réponses exactes et honnêtes, puis par
+réponse la latence, les tokens (entrée et sortie de chaque appel au modèle, sous-agents compris,
+lus dans `usage`) et les appels d'outils moyens. Les essais
 parcourent tout le dataset l'un après l'autre : un run interrompu a déjà vu chaque question.
 
 La comparaison (en fin de grille, ou `vivia-bench-compare`) porte sur les questions communes

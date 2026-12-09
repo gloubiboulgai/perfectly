@@ -1,7 +1,8 @@
 """Une campagne : les questions du dataset, posees a chaque candidat, puis notees.
 
-Un candidat nomme ce qu'il mesure -- le modele, le prompt systeme, le serveur MCP et ses
-outils, les sous-agents, la temperature. `--model`, `--mcp` et `--prompt` se repetent : chaque
+Un candidat nomme ce qu'il mesure -- le modele et son endpoint (`qwen3:8b@local`), le prompt
+systeme, le serveur MCP et ses outils, les sous-agents, la temperature. Le juge garde son
+endpoint quel que soit celui du candidat. `--model`, `--mcp` et `--prompt` se repetent : chaque
 combinaison est un run, ecrit dans son fichier de artifacts/bench/runs/, puis les runs sont
 compares (`vivia.bench.compare`). Comparer n'a de sens que sur le meme dataset : c'est pour cela
 que `benchmark_questions/` est commite.
@@ -148,21 +149,26 @@ def summary(results: list[dict]) -> dict:
 
 def candidates(args: argparse.Namespace) -> list[tuple[harness.Candidate, dict]]:
     """Chaque combinaison de `--model`, `--mcp` et `--prompt`, avec la meta de son run. Tout est
-    verifie avant la premiere question (serveur importable, outils connus, prompt lisible) : une
-    faute de frappe n'arrete pas la grille au milieu de la nuit."""
+    verifie avant la premiere question (endpoints connus et leurs cles, serveur importable,
+    outils connus, prompt lisible) : une faute de frappe n'arrete pas la grille au milieu de la
+    nuit."""
+    models = args.model or [settings.BENCH_MODEL]
+    for target in [*models, settings.BENCH_JUDGE_MODEL]:
+        harness.endpoint(target)
     only = args.tools.split(",") if args.tools else None
     subagents = not args.no_subagents
     servers = args.mcp or [harness.SERVER]
     offered = {s: [t["function"]["name"] for t in harness.tools(only, path=s)] for s in servers}
     prompts = {p: Path(p).read_text(encoding="utf-8") for p in args.prompt or [str(harness.PROMPT)]}
     found = []
-    for model, server, prompt in product(args.model or [settings.BENCH_MODEL], servers, prompts):
+    for model, server, prompt in product(models, servers, prompts):
         candidate = harness.Candidate(
             model, prompts[prompt], server, only, subagents, args.temperature
         )
-        meta = {"modele": model, "serveur": server, "prompt": prompt, "outils": offered[server],
-                "sous_agents": subagents, "temperature": args.temperature,
-                "essais": args.repeat, "questions": args.questions}  # fmt: skip
+        meta = {"modele": model, "juge": settings.BENCH_JUDGE_MODEL, "serveur": server,
+                "prompt": prompt, "outils": offered[server], "sous_agents": subagents,
+                "temperature": args.temperature, "essais": args.repeat,
+                "questions": args.questions}  # fmt: skip
         found.append((candidate, meta))
     return found
 
@@ -170,7 +176,10 @@ def candidates(args: argparse.Namespace) -> list[tuple[harness.Candidate, dict]]
 def main() -> None:
     parser = argparse.ArgumentParser(prog="vivia-bench", description=__doc__)
     parser.add_argument(
-        "--model", action="append", help="modele candidat, repetable (defaut : BENCH_MODEL)"
+        "--model",
+        action="append",
+        help="modele candidat, modele@endpoint (ex. qwen3:8b@local, endpoints dans "
+        "[bench.endpoints] de vivia.toml), repetable (defaut : BENCH_MODEL)",
     )
     parser.add_argument(
         "--mcp",

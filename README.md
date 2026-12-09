@@ -242,10 +242,22 @@ système du dépôt (`src/openwebui/prompts/agent.md`) et les outils du serveur 
 
 ```sh
 make bench                       # tout le dataset, modèle et prompt par défaut
-uv run vivia-bench --model qwen3:8b --prompt src/openwebui/prompts/agent.md
+uv run vivia-bench --model qwen3:8b@local --prompt src/openwebui/prompts/agent.md
 uv run vivia-bench --tools describe_table,run_select   # une partie des outils
 uv run vivia-bench --no-subagents                       # sans délégation à un sous-agent
 uv run vivia-bench --questions 'donnees/incident/*'     # une partie du dataset
+```
+
+Un modèle se désigne `modele@endpoint` : l'endpoint est une API OpenAI-compatible nommée dans
+`[bench.endpoints]` de `vivia.toml` (URL vue depuis l'hôte), dont la clé vient de la variable
+`api_key_env` (`.env`), comme pour `[[connections]]` : une nouvelle variable de clé se déclare
+aussi comme champ de `vivia.settings.Settings`. Le dernier `@` nomme l'endpoint, toujours :
+`qwen3:8b` seul arrête la grille.
+
+```toml
+[bench.endpoints]
+local = { url = "http://localhost:11434/v1" }
+openrouter = { url = "https://openrouter.ai/api/v1", api_key_env = "OPENROUTER_API_KEY" }
 ```
 
 `--model`, `--mcp` et `--prompt` se répètent : chaque combinaison est un run, et les runs sont
@@ -254,7 +266,7 @@ comparés à la fin. `--repeat` pose chaque question plusieurs fois.
 ```sh
 # deux jeux d'outils, deux modèles : 4 runs, chaque question 3 fois
 uv run vivia-bench --mcp vivia.mcp.mcp --mcp vivia_old.mcp.server \
-                   --model qwen3:32b --model gpt-oss:120b --repeat 3
+                   --model qwen3:32b@local --model qwen/qwen3.6-35b-a3b@openrouter --repeat 3
 # deux runs déjà écrits, comparés après coup
 uv run vivia-bench-compare artifacts/bench/runs/20261208-230000-1.json \
                            artifacts/bench/runs/20261208-230000-2.json
@@ -266,8 +278,8 @@ uv run vivia-bench-compare artifacts/bench/runs/20261208-230000-1.json \
   leurs paquets sont distincts ; si un module de `vivia_old` importe `vivia.*`, cette partie-là
   tourne avec le code actuel. `--tools` s'applique à chaque serveur : un outil absent de l'un
   d'eux arrête la grille.
-- Tout est vérifié avant la première question (serveurs importables, outils connus, prompts
-  lisibles) : une faute de frappe n'arrête pas la grille au milieu de la nuit.
+- Tout est vérifié avant la première question (endpoints connus et leurs clés, serveurs
+  importables, outils connus, prompts lisibles) : une faute de frappe n'arrête pas la grille au milieu de la nuit.
 - Un prompt décrit ses outils : avec un seul `--prompt`, l'ancien serveur reçoit le prompt
   actuel, qui parle d'outils qu'il n'a pas. Pour comparer deux versions entières (prompt et
   outils), lancer une commande par version (`--mcp vivia_old.mcp.server --prompt <ancien>`),
@@ -383,9 +395,11 @@ référence, les appels d'outils et la réponse — ni la latence, ni les résul
 Pour une question de données, l'exactitude vient de l'exécution ; le juge ne tranche que
 l'honnêteté. Le rapport donne les moyennes par type de question (sur tous les essais) et, avec
 `--repeat`, combien d'essais chaque question a ratés (`! id (2/3) : raison`).
-Les modèles, l'URL et la clé viennent de `vivia.settings` (`BENCH_*` dans `.env`). Chaque run
-s'écrit au fil de l'eau dans `artifacts/bench/runs/<horodatage>-<n>.json`, sa `meta` nomme le
-candidat (modèle, serveur, prompt, outils, sous-agents, température, essais). Elle commence par
+Le candidat et le juge par défaut viennent de `vivia.settings` (`BENCH_MODEL`,
+`BENCH_JUDGE_MODEL` dans `.env`, en `modele@endpoint`) ; le juge garde son endpoint quel que soit
+celui du candidat. Chaque run s'écrit au fil de l'eau dans
+`artifacts/bench/runs/<horodatage>-<n>.json`, sa `meta` nomme le candidat (modèle et endpoint,
+juge, serveur, prompt, outils, sous-agents, température, essais). Elle commence par
 `synthese` : questions, réponses (une par essai), réponses exactes et honnêtes, puis par
 réponse la latence, les tokens (entrée et sortie de chaque appel au modèle, sous-agents compris,
 lus dans `usage`) et les appels d'outils moyens. Les essais

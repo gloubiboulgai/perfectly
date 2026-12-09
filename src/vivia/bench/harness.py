@@ -29,9 +29,9 @@ from fastmcp.exceptions import FastMCPError, NotFoundError
 from mcp.types import TextContent
 
 from vivia import llm
+from vivia.configure.connections import api_key
 from vivia.configure.settings import read_files
 from vivia.configure.skills import read_skill
-from vivia.settings import settings
 
 PROMPT = Path("src/openwebui/prompts/agent.md")
 SERVER = "vivia.mcp.mcp"  # le serveur MCP du depot : chemin Python de l'objet FastMCP
@@ -56,10 +56,11 @@ CONTEXT_OVERFLOW = re.compile(r"context.?(length|size|window)", re.IGNORECASE)
 
 @dataclass(frozen=True)
 class Candidate:
-    """Ce que le bench evalue. `prompt` : le texte du prompt systeme ; `server` : le serveur MCP
-    dont les outils sont offerts, `only` en restreint la liste (defaut : tous) ; `subagents` :
-    `delegate_task` en plus. `temperature` 0 rend deux essais presque identiques, celle de la
-    production mesure la stabilite des reponses."""
+    """Ce que le bench evalue. `model` : `modele@endpoint` (`endpoint`) ; `prompt` : le texte
+    du prompt systeme ; `server` : le serveur MCP dont les outils sont offerts, `only` en
+    restreint la liste (defaut : tous) ; `subagents` : `delegate_task` en plus. `temperature` 0
+    rend deux essais presque identiques, celle de la production mesure la stabilite des
+    reponses."""
 
     model: str
     prompt: str
@@ -149,6 +150,25 @@ def subagent_config() -> dict:
     l'envoie a Open WebUI : une seule source pour la prod et le bench."""
     cfg = tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))
     return read_files(cfg["api"]["configs/subagents"])
+
+
+@cache
+def endpoints() -> dict[str, dict]:
+    """`[bench.endpoints]` de vivia.toml : les API OpenAI-compatibles du bench, par nom."""
+    return tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))["bench"]["endpoints"]
+
+
+def endpoint(target: str) -> tuple[str, str, str]:
+    """`qwen3:8b@local` : le modele, l'URL et la cle de l'endpoint `local`. Le dernier `@` nomme
+    l'endpoint, toujours. Un endpoint inconnu, ou dont la cle manque dans .env, arrete tout."""
+    model, _, name = target.rpartition("@")
+    if not model or name not in endpoints():
+        raise SystemExit(
+            f"modele {target!r} : modele@endpoint, endpoint parmi "
+            f"{', '.join(endpoints())} ([bench.endpoints] de vivia.toml)"
+        )
+    found = endpoints()[name]
+    return model, found["url"], api_key(found)
 
 
 def delegate(args: dict, candidate: Candidate, calls: list[dict], tokens: list[int]) -> str:
@@ -270,11 +290,11 @@ def call(
 
 
 def turn(messages: list[dict], candidate: Candidate, tokens: list[int], **options: object) -> dict:
-    """Un appel au candidat ; sa reponse rejoint `messages`, ses tokens (entree et sortie)
-    `tokens`, 0 si le serveur ne renvoie pas `usage`."""
-    url, key = settings.BENCH_LLM_URL, settings.BENCH_API_KEY
+    """Un appel au candidat, sur son endpoint ; sa reponse rejoint `messages`, ses tokens (entree
+    et sortie) `tokens`, 0 si le serveur ne renvoie pas `usage`."""
+    model, url, key = endpoint(candidate.model)
     options = {"temperature": candidate.temperature, **options}
-    body = llm.chat(url, candidate.model, messages, key, **options)
+    body = llm.chat(url, model, messages, key, **options)
     message = body["choices"][0]["message"]
     messages.append(message)
     tokens.append((body.get("usage") or {}).get("total_tokens", 0))

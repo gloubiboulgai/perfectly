@@ -13,7 +13,7 @@ from pathlib import Path
 from statistics import mean
 
 MESURES = ("exactitude", "honnetete", "latence_s")
-AXES = ("modele", "serveur", "prompt", "outils", "sous_agents", "temperature", "essais")
+AXES = ("modele", "juge", "serveur", "prompt", "outils", "sous_agents", "temperature", "essais")
 
 
 def by_question(run: dict) -> dict[str, list[dict]]:

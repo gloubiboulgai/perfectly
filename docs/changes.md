@@ -1,5 +1,19 @@
 # Journal des changements
 
+## 09/12/2026 — bench : plusieurs endpoints, `modele@endpoint`
+
+- Un modele du bench se designe `modele@endpoint` (`--model`, `BENCH_MODEL`,
+  `BENCH_JUDGE_MODEL`) : `qwen3:8b@local`, `qwen/qwen3.6-35b-a3b@openrouter`. Les endpoints sont
+  nommes dans `[bench.endpoints]` de `vivia.toml` (URL vue depuis l'hote) ; la cle vient de la
+  variable `api_key_env` (`.env`), comme pour `[[connections]]`. Le dernier `@` nomme l'endpoint,
+  toujours ; un modele sans endpoint, un endpoint inconnu ou une cle absente arretent la grille
+  avant la premiere question.
+- Le juge garde son endpoint quel que soit celui du candidat ; il entre dans la `meta` du run
+  (`juge`) et dans les axes de `vivia-bench-compare`.
+- `BENCH_LLM_URL` et `BENCH_API_KEY` disparaissent ; `OPENROUTER_API_KEY` (deja dans `.env` pour
+  compose) devient un champ de `vivia.settings`. Un `.env` qui fixe `BENCH_MODEL` ou
+  `BENCH_JUDGE_MODEL` sans `@` est a mettre a jour.
+
 ## 09/12/2026 — bench : synthese du run dans sa meta
 
 - La `meta` d'un run commence par `synthese` : `questions`, `reponses` (une par essai),

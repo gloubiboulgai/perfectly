@@ -54,6 +54,8 @@ class GraphTests(unittest.TestCase):
     def test_the_user_sees_the_value_links_as_a_column_graph(self) -> None:
         meta = graph.report("SDETRG.T.A", upstream=True).meta or {}
         self.assertEqual(meta["view"], "lineage")
+        self.assertRegex(meta["title"], r"^Sources de SDETRG\.T\.A \(graphe du .+\)$")
+        self.assertEqual(meta["detail"]["title"], meta["title"])  # le meme, en tableau
         nodes = [(n["id"], n["level"], n["zone"], n["table"]) for n in meta["nodes"]]
         self.assertEqual(nodes, [
             ("SDETRG.T.A", 0, "SDE", "SDETRG.T"),
@@ -117,6 +119,7 @@ class GraphTests(unittest.TestCase):
         self.assertIn("`SDETRG.P_TIERS` filtree par", text)
         shown = graph.report("SDESTG.CLIENT.STATUT", upstream=False)
         self.assertEqual((shown.meta or {})["view"], "table")  # pas de graphe sans valeur
+        self.assertTrue((shown.meta or {})["title"].startswith("Impacts de SDESTG.CLIENT.STATUT"))
 
     def test_a_column_behind_an_unexpanded_star_falls_back_to_the_table_level(self) -> None:
         self.use([
@@ -175,6 +178,7 @@ class GraphTests(unittest.TestCase):
         self.assertIn("- `SDEINT.V_MID.X` <- `SDESTG.SRC.X` — vue SDEINT.V_MID", shown)
         self.assertNotIn("F_T", shown)
         meta = shown.meta or {}
+        self.assertIn("Sources de SDETRG.T.A, zoom VUE.SDEINT.V_MID (graphe du", meta["title"])
         self.assertEqual(len(meta["detail"]["rows"]), 1)
         self.assertEqual(meta["edges"], [["SDESTG.SRC.X", "SDEINT.V_MID.X"]])
         levels = {n["id"]: n["level"] for n in meta["nodes"]}
@@ -206,6 +210,7 @@ class GraphTests(unittest.TestCase):
         down = get_code_dependencies("DMDTRG.T", direction="down")
         assert isinstance(down, Display) and down.meta
         self.assertEqual([n["id"] for n in down.meta["nodes"]], ["T", "R"])  # la vue est T
+        self.assertTrue(down.meta["title"].startswith("Tables alimentees par T selon le code"))
         self.assertIn("- Niveau 1 (1) : `R` (DMD)", down)
         self.assertIn("`HORS` (?)", get_code_dependencies("R"))  # hors des zones de donnees
 

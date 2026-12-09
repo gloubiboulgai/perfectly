@@ -1,24 +1,60 @@
 # Journal des changements
 
-## 09/12/2026 — endpoints LLM par label
+## 09/12/2026 — endpoints LLM par label, dans `settings.py`
 
 - Les URL et cles des LLM sont declarees une fois dans `src/vivia/settings.py`, par label :
   `LLM_<LABEL>_URL` (en `/v1`) et `LLM_<LABEL>_API_KEY` (`local`, `gpu`, `cluster`,
-  `openrouter`), remplies dans `.env`. `settings.endpoint(label)` les lit.
-- Le bench et la retro-doc designent un modele par `nom@label` (`qwen3:8b@local`) :
-  `BENCH_MODEL`, `BENCH_JUDGE_MODEL`, `RETRODOC_MODEL`, `--model`. Un meme run compare un modele
-  local et un modele du cluster (`--model qwen3:8b@local --model qwen3.6:35b@cluster`), notes par
-  le juge de son choix ; la meta du run garde l'endpoint. La retro-doc envoie la cle de son
-  endpoint. `llm.chat` et `llm.structured` prennent le modele seul.
+  `openrouter`), remplies dans `.env`. `settings.endpoint(label)` les lit. Remplace
+  `[bench.endpoints]` de `vivia.toml` (entree suivante) : une URL ne s'ecrit plus qu'a un endroit.
+  Une cle vide n'arrete rien : un endpoint peut n'en demander aucune.
+- `modele@endpoint` vaut pour tout ce qui appelle un LLM hors d'Open WebUI : le bench
+  (`--model`, `BENCH_MODEL`, `BENCH_JUDGE_MODEL`) et la retro-doc (`RETRODOC_MODEL`, qui envoie
+  desormais la cle de son endpoint). `llm.chat` et `llm.structured` prennent le modele seul et en
+  tirent l'URL et la cle (`llm.target`).
 - Les `[[connections]]` de `vivia.toml` designent un endpoint par son label
-  (`endpoint = "openrouter"`, `settings.endpoint`). Une connexion `type = "ollama"` prend l'URL
-  sans `/v1`.
+  (`endpoint = "openrouter"`). Une connexion `type = "ollama"` prend l'URL sans `/v1`.
 - `compose.yaml` ne declare plus la connexion OpenRouter (`OPENAI_API_BASE_URLS`,
   `OPENAI_API_KEYS`) : `make configure` la cree et y met la cle. Seul `OLLAMA_BASE_URL` (le
   conteneur `ollama` de la stack) reste.
 - Renommages dans `.env` : `OPENROUTER_API_KEY` -> `LLM_OPENROUTER_API_KEY`,
-  `LLM_GATEWAY_API_KEY` -> `LLM_CLUSTER_API_KEY` ; `BENCH_LLM_URL`, `RETRODOC_LLM_URL`,
-  `BENCH_API_KEY` -> `LLM_<LABEL>_URL` / `_API_KEY` ; les modeles prennent leur `@label`.
+  `LLM_GATEWAY_API_KEY` -> `LLM_CLUSTER_API_KEY`, `RETRODOC_LLM_URL` -> `LLM_<LABEL>_URL` ;
+  `RETRODOC_MODEL` prend son `@endpoint`.
+
+## 09/12/2026 — bench : plusieurs endpoints, `modele@endpoint`
+
+- Un modele du bench se designe `modele@endpoint` (`--model`, `BENCH_MODEL`,
+  `BENCH_JUDGE_MODEL`) : `qwen3:8b@local`, `qwen/qwen3.6-35b-a3b@openrouter`. Les endpoints sont
+  nommes dans `[bench.endpoints]` de `vivia.toml` (URL vue depuis l'hote) ; la cle vient de la
+  variable `api_key_env` (`.env`), comme pour `[[connections]]`. Le dernier `@` nomme l'endpoint,
+  toujours ; un modele sans endpoint, un endpoint inconnu ou une cle absente arretent la grille
+  avant la premiere question.
+- Le juge garde son endpoint quel que soit celui du candidat ; il entre dans la `meta` du run
+  (`juge`) et dans les axes de `vivia-bench-compare`.
+- `BENCH_LLM_URL` et `BENCH_API_KEY` disparaissent ; `OPENROUTER_API_KEY` (deja dans `.env` pour
+  compose) devient un champ de `vivia.settings`. Un `.env` qui fixe `BENCH_MODEL` ou
+  `BENCH_JUDGE_MODEL` sans `@` est a mettre a jour.
+
+## 09/12/2026 — l'app d'affichage dit ce qu'elle montre
+
+- Chaque tableau ou graphe de `ui://vivia/display` a un titre en tete. `run_select` : le SQL
+  execute, sur une ligne qui se deplie en requete complete (multi-lignes ou plus de 100
+  caracteres), et reste depliee quand on filtre ou change de page. `get_dependencies` et
+  `get_code_dependencies` : « Sources de T selon V_M_TRAC_DATA ». `trace_column` et
+  `find_impacts` : « Sources de SCHEMA.TABLE.COLONNE, zoom Z (graphe du ...) », garde sur le
+  tableau de tous les liens.
+- `display.table(texte, titre, colonnes, lignes)`, `display.lineage(texte, titre, ...)` : le
+  titre est obligatoire. Un tableau vide est montre aussi (titre et colonnes) : on voit quelle
+  requete n'a rien rendu.
+- `trace_column`, `find_impacts` : le zoom n'est plus entre backticks dans le texte du modele.
+
+## 09/12/2026 — bench : synthese du run dans sa meta
+
+- La `meta` d'un run commence par `synthese` : `questions`, `reponses` (une par essai),
+  `exactes`, `honnetes`, puis les moyennes par reponse de `latence_s`, `tokens` et
+  `appels_outils`. Recalculee a chaque question, comme le reste du JSON.
+- Chaque reponse porte `tokens` : la somme de `usage.total_tokens` de ses appels au modele,
+  sous-agents compris (0 si le serveur ne renvoie pas `usage`). `llm.chat` rend le corps de la
+  reponse de l'API, plus seulement le message.
 
 ## 08/12/2026 — lignage colonne en graphe
 
@@ -92,6 +128,20 @@
   `'VUE.SCHEMA.VUE'`. Les niveaux gardent leur distance a la colonne de depart. Un zoom absent
   du lignage liste les chaines, ou les flux de la chaine, qui existent.
 - Le tableau montre a l'utilisateur porte tous les liens du zoom, sans coupe.
+
+## 08/12/2026 — bench : le juge voit le resultat attendu, colonnes appariees par inclusion
+
+- Question de donnees : le juge recoit le resultat de la reference (100 lignes au plus), et
+  non plus son SQL. Son verdict d'exactitude compte : `exactitude` vaut 1 si l'execution rend
+  les lignes attendues et que le texte de la reponse ne contredit pas la reference (« trois
+  flux » quand il y en a deux). Sa raison s'ajoute a celle de l'execution des qu'un verdict est
+  faux.
+- Deux colonnes s'apparient si au moins 50 % des valeurs de la plus courte se retrouvent dans
+  l'autre (et non plus Jaccard) : une requete qui rend toutes les executions au lieu de la
+  derniere, ou un `WHERE` de trop, garde ses colonnes, et `lignes` et la raison disent ce qui
+  manque ou est en trop, au lieu de 0 et de colonnes toutes « absentes ».
+- Les runs d'avant ne se comparent plus a ceux d'apres sur les questions de donnees :
+  `exactitude` n'y mesure plus la meme chose.
 
 ## 08/12/2026 — bench : grille de candidats, essais repetes, comparaison
 

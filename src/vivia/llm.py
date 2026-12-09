@@ -1,8 +1,9 @@
 """Appels a une API OpenAI-compatible (Ollama, vLLM, passerelle) : un tour brut, ou une reponse
 JSON validee par un schema Pydantic. Les prompts sont des templates Jinja d'un dossier.
 
-Partage par la retro-doc et le bench : chacun passe son modele, `nom@label` (`qwen3:8b@local`),
-et son dossier de prompts. L'URL et la cle de l'endpoint `label` viennent de `vivia.settings`.
+Partage par la retro-doc et le bench : chacun passe son modele, `modele@endpoint`
+(`qwen3:8b@local`), et son dossier de prompts. L'URL et la cle de l'endpoint viennent de
+`vivia.settings`.
 
 Avec Ollama, fixer le contexte cote serveur (ex. OLLAMA_CONTEXT_LENGTH=131072) : l'API
 OpenAI-compatible ne le transmet pas et le defaut est trop court pour le SQL des flux.
@@ -21,10 +22,10 @@ RETRIES = 3  # essais pour obtenir un JSON valide ; entre deux, l'erreur repart 
 
 
 def target(model: str) -> tuple[str, str, str]:
-    """URL, cle et nom du modele `nom@label` : le nom tel que l'endpoint `label` le sert."""
+    """URL, cle et nom du modele `modele@endpoint` : le nom tel que l'endpoint le sert."""
     name, _, label = model.rpartition("@")
     if not name:
-        raise SystemExit(f"modele `{model}` : nom@endpoint attendu (ex. qwen3:8b@local)")
+        raise SystemExit(f"modele `{model}` : modele@endpoint attendu (ex. qwen3:8b@local)")
     return *settings.endpoint(label), name
 
 
@@ -45,8 +46,8 @@ def render(folder: str, template: str, **data: object) -> str:
 
 
 def chat(model: str, messages: list[dict], **options: object) -> dict:
-    """Le message de l'assistant de `model` (`nom@label`). `options` : `tools`,
-    `response_format`."""
+    """La reponse de l'API pour `model` (`modele@endpoint`) : le message en
+    `choices[0].message`, les tokens en `usage`. `options` : `tools`, `response_format`."""
     url, api_key, name = target(model)
     res = httpx.post(
         f"{url}/chat/completions",
@@ -55,7 +56,7 @@ def chat(model: str, messages: list[dict], **options: object) -> dict:
         timeout=TIMEOUT,
     )
     res.raise_for_status()
-    return res.json()["choices"][0]["message"]
+    return res.json()
 
 
 def structured[T: BaseModel](schema: type[T], model: str, system: str, user: str) -> T:
@@ -67,7 +68,8 @@ def structured[T: BaseModel](schema: type[T], model: str, system: str, user: str
         "json_schema": {"name": schema.__name__, "schema": schema.model_json_schema()},
     }
     for attempt in range(RETRIES):
-        answer = chat(model, messages, response_format=fmt).get("content") or ""
+        body = chat(model, messages, response_format=fmt)
+        answer = body["choices"][0]["message"].get("content") or ""
         try:
             return schema.model_validate_json(answer)
         except ValidationError as err:

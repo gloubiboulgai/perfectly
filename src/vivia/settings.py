@@ -13,8 +13,8 @@ class Settings(BaseSettings):
     # Endpoints LLM, par label (`local`, `gpu`...) : LLM_<LABEL>_URL, API OpenAI-compatible en
     # /v1, et LLM_<LABEL>_API_KEY s'il demande une cle. Un nouvel endpoint : ces deux champs. Une
     # URL vide : l'endpoint n'est pas configure ici, voir .env. Le bench et la retro-doc designent
-    # un modele par `nom@label` (`qwen3:8b@local`), les [[connections]] de vivia.toml un endpoint
-    # par son label.
+    # un modele par `modele@endpoint` (`qwen3:8b@local`), les [[connections]] de vivia.toml un
+    # endpoint par son label.
     LLM_LOCAL_URL: str = "http://localhost:11434/v1"  # Ollama de la machine
     LLM_GPU_URL: str = ""
     LLM_CLUSTER_URL: str = ""

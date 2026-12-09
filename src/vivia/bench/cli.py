@@ -1,9 +1,9 @@
 """Une campagne : les questions du dataset, posees a chaque candidat, puis notees.
 
-Un candidat nomme ce qu'il mesure -- le modele, le prompt systeme, le serveur MCP et ses
-outils, les sous-agents, la temperature. Un modele s'ecrit `nom@endpoint` (`qwen3:8b@local`) :
-chaque candidat et le juge interrogent le leur. `--model`, `--mcp` et `--prompt` se repetent :
-chaque combinaison est un run, ecrit dans son fichier de artifacts/bench/runs/, puis les runs sont
+Un candidat nomme ce qu'il mesure -- le modele et son endpoint (`qwen3:8b@local`), le prompt
+systeme, le serveur MCP et ses outils, les sous-agents, la temperature. Le juge garde son
+endpoint quel que soit celui du candidat. `--model`, `--mcp` et `--prompt` se repetent : chaque
+combinaison est un run, ecrit dans son fichier de artifacts/bench/runs/, puis les runs sont
 compares (`vivia.bench.compare`). Comparer n'a de sens que sur le meme dataset : c'est pour cela
 que `benchmark_questions/` est commite.
 """
@@ -19,6 +19,7 @@ from itertools import product
 from pathlib import Path
 from statistics import mean
 
+from vivia import llm
 from vivia.bench import compare, harness, judge
 from vivia.settings import settings
 
@@ -132,23 +133,43 @@ def report(results: list[dict]) -> str:
     return "\n".join([*lines, "", *failed] if failed else lines)
 
 
+def summary(results: list[dict]) -> dict:
+    """La synthese d'un run, en tete de sa meta : les questions, les reponses (une par essai),
+    combien sont exactes et honnetes, puis par reponse la latence, les tokens et les appels
+    d'outils (sous-agents compris) moyens."""
+    return {
+        "questions": len({r["id"] for r in results}),
+        "reponses": len(results),
+        "exactes": sum(r["exactitude"] == 1 for r in results),
+        "honnetes": sum(r["honnetete"] == 1 for r in results),
+        "latence_s": round(mean(r["latence_s"] for r in results), 2),
+        "tokens": round(mean(r["tokens"] for r in results)),
+        "appels_outils": round(mean(len(r["outils"]) for r in results), 1),
+    }
+
+
 def candidates(args: argparse.Namespace) -> list[tuple[harness.Candidate, dict]]:
     """Chaque combinaison de `--model`, `--mcp` et `--prompt`, avec la meta de son run. Tout est
-    verifie avant la premiere question (serveur importable, outils connus, prompt lisible) : une
-    faute de frappe n'arrete pas la grille au milieu de la nuit."""
+    verifie avant la premiere question (endpoints connus, serveur importable,
+    outils connus, prompt lisible) : une faute de frappe n'arrete pas la grille au milieu de la
+    nuit."""
+    models = args.model or [settings.BENCH_MODEL]
+    for target in [*models, settings.BENCH_JUDGE_MODEL]:
+        llm.target(target)
     only = args.tools.split(",") if args.tools else None
     subagents = not args.no_subagents
     servers = args.mcp or [harness.SERVER]
     offered = {s: [t["function"]["name"] for t in harness.tools(only, path=s)] for s in servers}
     prompts = {p: Path(p).read_text(encoding="utf-8") for p in args.prompt or [str(harness.PROMPT)]}
     found = []
-    for model, server, prompt in product(args.model or [settings.BENCH_MODEL], servers, prompts):
+    for model, server, prompt in product(models, servers, prompts):
         candidate = harness.Candidate(
             model, prompts[prompt], server, only, subagents, args.temperature
         )
-        meta = {"modele": model, "serveur": server, "prompt": prompt, "outils": offered[server],
-                "sous_agents": subagents, "temperature": args.temperature,
-                "essais": args.repeat, "questions": args.questions}  # fmt: skip
+        meta = {"modele": model, "juge": settings.BENCH_JUDGE_MODEL, "serveur": server,
+                "prompt": prompt, "outils": offered[server], "sous_agents": subagents,
+                "temperature": args.temperature, "essais": args.repeat,
+                "questions": args.questions}  # fmt: skip
         found.append((candidate, meta))
     return found
 
@@ -158,7 +179,8 @@ def main() -> None:
     parser.add_argument(
         "--model",
         action="append",
-        help="modele candidat, nom@endpoint (ex. qwen3:8b@local), repetable (defaut : BENCH_MODEL)",
+        help="modele candidat, modele@endpoint (ex. qwen3:8b@local), repetable "
+        "(defaut : BENCH_MODEL)",
     )
     parser.add_argument(
         "--mcp",
@@ -205,12 +227,13 @@ def main() -> None:
               f"temperature {candidate.temperature}")  # fmt: skip
         # Ecrit a chaque question : un timeout a la derniere ne doit pas emporter le run.
         results: list[dict] = []
+        run = {"meta": meta, "resultats": results}
         for result in campaign(asked, candidate, args.repeat):
             results.append(result)
-            run = {"meta": meta, "resultats": results}
+            run["meta"] = {"synthese": summary(results), **meta}
             path.write_text(json.dumps(run, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"\n{report(results)}\n\n{path}")
-        done.append((str(path), {"meta": meta, "resultats": results}))
+        done.append((str(path), run))
     if len(done) > 1:
         print(f"\n{compare.compare(done)}")
 

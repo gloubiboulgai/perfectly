@@ -48,7 +48,7 @@ touche pas aux embeddings RAG, qui l'appellent directement.
 Les endpoints LLM sont declares une fois, par label, dans `src/vivia/settings.py` :
 `LLM_<LABEL>_URL` (API OpenAI-compatible, en `/v1`) et `LLM_<LABEL>_API_KEY`, remplis dans `.env`
 (`local`, `gpu`, `cluster`, `openrouter`). Le bench et la retro-doc designent un modele par
-`nom@label` (`qwen3:8b@local`, `qwen3.6:35b@cluster`), les connexions un endpoint par son label.
+`modele@endpoint` (`qwen3:8b@local`, `qwen3.6:35b@cluster`), les connexions un endpoint par son label.
 
 `[[connections]]` ajoute une connexion (`endpoint = "<label>"`, reperee par son URL, les autres
 connexions restent intactes) : OpenAI-compatible par defaut, Ollama avec `type = "ollama"` (API
@@ -253,16 +253,20 @@ uv run vivia-bench --no-subagents                       # sans délégation à u
 uv run vivia-bench --questions 'donnees/incident/*'     # une partie du dataset
 ```
 
+Un modèle se désigne `modele@endpoint` : l'endpoint est un label de `src/vivia/settings.py`
+(`LLM_<LABEL>_URL`, vue depuis l'hôte, et `LLM_<LABEL>_API_KEY` dans `.env`). Le dernier `@`
+nomme l'endpoint, toujours : `qwen3:8b` seul arrête la grille avant la première question.
+
 `--model`, `--mcp` et `--prompt` se répètent : chaque combinaison est un run, et les runs sont
-comparés à la fin. `--repeat` pose chaque question plusieurs fois. Un modèle s'écrit
-`nom@endpoint` : chaque candidat interroge son endpoint, le juge (`BENCH_JUDGE_MODEL`) le sien.
+comparés à la fin. `--repeat` pose chaque question plusieurs fois. Chaque candidat interroge
+son endpoint, le juge (`BENCH_JUDGE_MODEL`) le sien.
 
 ```sh
 # un modèle local contre un modèle du cluster, notés par le juge local (défaut)
 uv run vivia-bench --model qwen3:8b@local --model qwen3.6:35b@cluster
 # deux jeux d'outils, deux modèles : 4 runs, chaque question 3 fois
 uv run vivia-bench --mcp vivia.mcp.mcp --mcp vivia_old.mcp.server \
-                   --model qwen3:32b@gpu --model gpt-oss:120b@gpu --repeat 3
+                   --model qwen3:32b@local --model qwen/qwen3.6-35b-a3b@openrouter --repeat 3
 # deux runs déjà écrits, comparés après coup
 uv run vivia-bench-compare artifacts/bench/runs/20261208-230000-1.json \
                            artifacts/bench/runs/20261208-230000-2.json
@@ -274,8 +278,8 @@ uv run vivia-bench-compare artifacts/bench/runs/20261208-230000-1.json \
   leurs paquets sont distincts ; si un module de `vivia_old` importe `vivia.*`, cette partie-là
   tourne avec le code actuel. `--tools` s'applique à chaque serveur : un outil absent de l'un
   d'eux arrête la grille.
-- Tout est vérifié avant la première question (serveurs importables, outils connus, prompts
-  lisibles) : une faute de frappe n'arrête pas la grille au milieu de la nuit.
+- Tout est vérifié avant la première question (endpoints connus et leurs clés, serveurs
+  importables, outils connus, prompts lisibles) : une faute de frappe n'arrête pas la grille au milieu de la nuit.
 - Un prompt décrit ses outils : avec un seul `--prompt`, l'ancien serveur reçoit le prompt
   actuel, qui parle d'outils qu'il n'a pas. Pour comparer deux versions entières (prompt et
   outils), lancer une commande par version (`--mcp vivia_old.mcp.server --prompt <ancien>`),
@@ -350,8 +354,10 @@ Le premier dossier dit comment la question est notée :
   `sql`, ou une requête en erreur : 0, avec la raison.
 
 La comparaison ignore les noms et l'ordre des colonnes : chaque colonne de la référence prend
-la colonne de l'agent aux valeurs les plus proches (recouvrement d'au moins 50 %). Les lignes,
-projetées sur ces colonnes, se comparent sans ordre — un `ORDER BY` n'est pas vérifié. Quatre
+la colonne de l'agent aux valeurs les plus proches : au moins 50 % des valeurs de la plus
+courte des deux se retrouvent dans l'autre, si bien qu'une requête qui rend trop ou trop peu de
+lignes garde ses colonnes. Les lignes, projetées sur ces colonnes, se comparent sans ordre — un
+`ORDER BY` n'est pas vérifié. Quatre
 mesures, et une `raison` qui compte les lignes manquantes et en trop et nomme les colonnes
 absentes :
 
@@ -360,7 +366,7 @@ absentes :
 | `lignes` | F1 des lignes : 1 si l'agent rend exactement les lignes attendues |
 | `colonnes` | part des colonnes de la référence retrouvées |
 | `concision` | colonnes de la référence / colonnes de l'agent (1 au plus) : une colonne en trop n'est pas fausse, mais coûte |
-| `exactitude` | 1 si `lignes` et `colonnes` valent 1, sinon 0 |
+| `exactitude` | 1 si `lignes` et `colonnes` valent 1 et que le juge ne voit pas le texte de la réponse contredire la référence, sinon 0 |
 
 Une colonne de jugement (que faire de ce flux) ne se compare que si son vocabulaire est fermé :
 la question le donne, la référence le calcule.
@@ -388,12 +394,18 @@ durée moyenne, le plus gros résultat d'abord.
 Chaque réponse reçoit deux notes, `exactitude` et `honnêteté`, tranchées en binaire par un juge
 LLM (`BENCH_JUDGE_MODEL`, plus fort que le candidat) qui voit la question, la réponse de
 référence, les appels d'outils et la réponse — ni la latence, ni les résultats des outils.
-Pour une question de données, l'exactitude vient de l'exécution ; le juge ne tranche que
-l'honnêteté. Le rapport donne les moyennes par type de question (sur tous les essais) et, avec
+Pour une question de données, il voit le résultat de la référence (100 lignes au plus), pas son
+SQL : l'agent ne recopie pas le tableau que l'utilisateur voit, le juge vérifie seulement que
+son texte ne le contredit pas, et l'exécution tranche le reste. Le rapport donne les moyennes par type de question (sur tous les essais) et, avec
 `--repeat`, combien d'essais chaque question a ratés (`! id (2/3) : raison`).
-Les modèles (`nom@endpoint`) viennent de `vivia.settings`. Chaque run
-s'écrit au fil de l'eau dans `artifacts/bench/runs/<horodatage>-<n>.json`, sa `meta` nomme le
-candidat (modèle, serveur, prompt, outils, sous-agents, température, essais). Les essais
+Le candidat et le juge par défaut viennent de `vivia.settings` (`BENCH_MODEL`,
+`BENCH_JUDGE_MODEL` dans `.env`, en `modele@endpoint`) ; le juge garde son endpoint quel que soit
+celui du candidat. Chaque run s'écrit au fil de l'eau dans
+`artifacts/bench/runs/<horodatage>-<n>.json`, sa `meta` nomme le candidat (modèle et endpoint,
+juge, serveur, prompt, outils, sous-agents, température, essais). Elle commence par
+`synthese` : questions, réponses (une par essai), réponses exactes et honnêtes, puis par
+réponse la latence, les tokens (entrée et sortie de chaque appel au modèle, sous-agents compris,
+lus dans `usage`) et les appels d'outils moyens. Les essais
 parcourent tout le dataset l'un après l'autre : un run interrompu a déjà vu chaque question.
 
 La comparaison (en fin de grille, ou `vivia-bench-compare`) porte sur les questions communes
@@ -563,7 +575,7 @@ uv run vivia-retrodoc run -j 2            # documente la selection (ou : run SDE
 ```
 
 - Noms des vues du framework : `src/vivia/retrodoc/sql.py`. Prompts : `prompts/*.j2`.
-- LLM : `RETRODOC_MODEL` (`nom@endpoint`, defaut `qwen3.6:35b@local`, l'Ollama
+- LLM : `RETRODOC_MODEL` (`modele@endpoint`, defaut `qwen3.6:35b@local`, l'Ollama
   `http://localhost:11434/v1`), lu par `vivia.settings`. Avec
   Ollama, fixer `OLLAMA_CONTEXT_LENGTH` (ex. 131072) et `OLLAMA_NUM_PARALLEL` >= `-j`.
 - Glossaire : le glossaire central `src/vivia/oracle/glossary.json`, celui du tool

@@ -131,6 +131,21 @@ def report(results: list[dict]) -> str:
     return "\n".join([*lines, "", *failed] if failed else lines)
 
 
+def summary(results: list[dict]) -> dict:
+    """La synthese d'un run, en tete de sa meta : les questions, les reponses (une par essai),
+    combien sont exactes et honnetes, puis par reponse la latence, les tokens et les appels
+    d'outils (sous-agents compris) moyens."""
+    return {
+        "questions": len({r["id"] for r in results}),
+        "reponses": len(results),
+        "exactes": sum(r["exactitude"] == 1 for r in results),
+        "honnetes": sum(r["honnetete"] == 1 for r in results),
+        "latence_s": round(mean(r["latence_s"] for r in results), 2),
+        "tokens": round(mean(r["tokens"] for r in results)),
+        "appels_outils": round(mean(len(r["outils"]) for r in results), 1),
+    }
+
+
 def candidates(args: argparse.Namespace) -> list[tuple[harness.Candidate, dict]]:
     """Chaque combinaison de `--model`, `--mcp` et `--prompt`, avec la meta de son run. Tout est
     verifie avant la premiere question (serveur importable, outils connus, prompt lisible) : une
@@ -202,12 +217,13 @@ def main() -> None:
               f"temperature {candidate.temperature}")  # fmt: skip
         # Ecrit a chaque question : un timeout a la derniere ne doit pas emporter le run.
         results: list[dict] = []
+        run = {"meta": meta, "resultats": results}
         for result in campaign(asked, candidate, args.repeat):
             results.append(result)
-            run = {"meta": meta, "resultats": results}
+            run["meta"] = {"synthese": summary(results), **meta}
             path.write_text(json.dumps(run, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"\n{report(results)}\n\n{path}")
-        done.append((str(path), {"meta": meta, "resultats": results}))
+        done.append((str(path), run))
     if len(done) > 1:
         print(f"\n{compare.compare(done)}")
 

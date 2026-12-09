@@ -151,10 +151,10 @@ def subagent_config() -> dict:
     return read_files(cfg["api"]["configs/subagents"])
 
 
-def delegate(args: dict, candidate: Candidate, calls: list[dict]) -> str:
+def delegate(args: dict, candidate: Candidate, calls: list[dict], tokens: list[int]) -> str:
     """Un tour complet du sous-agent, sans `delegate_task` (pas de recursion), dont la reponse
     revient coupee a SUBAGENTS_MAX_OUTPUT. Ses appels d'outils rejoignent `calls`, marques : le
-    juge d'honnetete doit voir ce qui etablit les faits du resume."""
+    juge d'honnetete doit voir ce qui etablit les faits du resume ; ses tokens, `tokens`."""
     task, context = str(args.get("task") or "").strip(), str(args.get("context") or "")
     if not task:
         return "Error: task must not be empty."
@@ -166,6 +166,7 @@ def delegate(args: dict, candidate: Candidate, calls: list[dict]) -> str:
     sub_agent = replace(candidate, prompt=system, subagents=False)
     sub = ask(user, sub_agent, steps=config["SUBAGENTS_MAX_ITERATIONS"])
     calls.extend({**c, "sous_agent": True} for c in sub["outils"])
+    tokens.append(sub["tokens"])
     summary, limit, chat = sub["reponse"], config["SUBAGENTS_MAX_OUTPUT"], uuid4()
     if len(summary) > limit:
         summary = f"{summary[:limit]}\n\n{TRUNCATED}"
@@ -268,12 +269,15 @@ def call(
     return "\n".join(c.text for c in result.content if isinstance(c, TextContent))
 
 
-def turn(messages: list[dict], candidate: Candidate, **options: object) -> dict:
-    """Un appel au candidat ; sa reponse rejoint `messages`."""
+def turn(messages: list[dict], candidate: Candidate, tokens: list[int], **options: object) -> dict:
+    """Un appel au candidat ; sa reponse rejoint `messages`, ses tokens (entree et sortie)
+    `tokens`, 0 si le serveur ne renvoie pas `usage`."""
     url, key = settings.BENCH_LLM_URL, settings.BENCH_API_KEY
     options = {"temperature": candidate.temperature, **options}
-    message = llm.chat(url, candidate.model, messages, key, **options)
+    body = llm.chat(url, candidate.model, messages, key, **options)
+    message = body["choices"][0]["message"]
     messages.append(message)
+    tokens.append((body.get("usage") or {}).get("total_tokens", 0))
     return message
 
 
@@ -286,15 +290,17 @@ def ask(
     """Un tour complet. `outils` : les appels dans l'ordre, avec leurs arguments, la taille et
     la duree du resultat, et son debut ; ceux d'un sous-agent portent `sous_agent`. `arret` :
     pourquoi la boucle a ete coupee (`limite`, `contexte`), None si le modele a conclu seul ;
-    `erreur` : la reponse du serveur dans le second cas. `extra` : des outils locaux en plus de
+    `erreur` : la reponse du serveur dans le second cas. `tokens` : ceux de chaque appel au
+    modele, entree et sortie, sous-agents compris. `extra` : des outils locaux en plus de
     ceux de skill. Les sous-agents tournent l'un apres l'autre, quand Open WebUI en lance
     jusqu'a 3 a la fois : la latence mesuree est plus forte."""
     calls: list[dict] = []
+    tokens: list[int] = []
     if candidate.subagents:
         parameters = {"type": "object", "properties": _DELEGATE_ARGS, "required": ["task"]}
         delegation = (
             spec(DELEGATE, DELEGATE_DESCRIPTION, parameters),
-            lambda args: delegate(args, candidate, calls),
+            lambda args: delegate(args, candidate, calls, tokens),
         )
         extra = {**(extra or {}), DELEGATE: delegation}
     specs = tools(candidate.only, extra, candidate.server)
@@ -304,7 +310,7 @@ def ask(
     start = time.monotonic()
     try:
         for _ in range(steps):
-            message = turn(messages, candidate, tools=specs)
+            message = turn(messages, candidate, tokens, tools=specs)
             if not message.get("tool_calls"):
                 break
             for tool_call in message["tool_calls"]:
@@ -328,7 +334,7 @@ def ask(
         else:
             arret = "limite"
             messages.append({"role": "user", "content": FINAL_ANSWER_PROMPT})
-            message = turn(messages, candidate, tools=specs, tool_choice="none")
+            message = turn(messages, candidate, tokens, tools=specs, tool_choice="none")
         reponse = message.get("content") or ""
     except httpx.HTTPStatusError as err:
         # Les resultats d'outils ont rempli le contexte : un echec de la question, pas de la
@@ -344,5 +350,6 @@ def ask(
         "erreur": erreur,
         "delegations": sum(c["nom"] == DELEGATE for c in calls),
         "resumes_coupes": coupes,
+        "tokens": sum(tokens),
         "latence_s": round(time.monotonic() - start, 2),
     }

@@ -1,5 +1,14 @@
 # Journal des changements
 
+## 09/12/2026 — bench : synthese du run dans sa meta
+
+- La `meta` d'un run commence par `synthese` : `questions`, `reponses` (une par essai),
+  `exactes`, `honnetes`, puis les moyennes par reponse de `latence_s`, `tokens` et
+  `appels_outils`. Recalculee a chaque question, comme le reste du JSON.
+- Chaque reponse porte `tokens` : la somme de `usage.total_tokens` de ses appels au modele,
+  sous-agents compris (0 si le serveur ne renvoie pas `usage`). `llm.chat` rend le corps de la
+  reponse de l'API, plus seulement le message.
+
 ## 08/12/2026 — graphe colonne ecrit en cp1252 relu
 
 - `edges.csv` ecrit sous Windows avant le 03/12 (encodage par defaut, cp1252) cassait

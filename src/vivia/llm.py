@@ -35,7 +35,8 @@ def render(folder: str, template: str, **data: object) -> str:
 
 
 def chat(url: str, model: str, messages: list[dict], api_key: str = "", **options: object) -> dict:
-    """Le message de l'assistant. `options` : `tools`, `response_format`."""
+    """La reponse de l'API : le message en `choices[0].message`, les tokens en `usage`.
+    `options` : `tools`, `response_format`."""
     res = httpx.post(
         f"{url}/chat/completions",
         json={"model": model, "messages": messages, "temperature": 0, **options},
@@ -43,7 +44,7 @@ def chat(url: str, model: str, messages: list[dict], api_key: str = "", **option
         timeout=TIMEOUT,
     )
     res.raise_for_status()
-    return res.json()["choices"][0]["message"]
+    return res.json()
 
 
 def structured[T: BaseModel](
@@ -57,7 +58,8 @@ def structured[T: BaseModel](
         "json_schema": {"name": schema.__name__, "schema": schema.model_json_schema()},
     }
     for attempt in range(RETRIES):
-        answer = chat(url, model, messages, api_key, response_format=fmt).get("content") or ""
+        body = chat(url, model, messages, api_key, response_format=fmt)
+        answer = body["choices"][0]["message"].get("content") or ""
         try:
             return schema.model_validate_json(answer)
         except ValidationError as err:

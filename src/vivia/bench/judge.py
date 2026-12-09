@@ -14,9 +14,9 @@ import oracledb
 from pydantic import BaseModel, Field
 
 from vivia import llm
+from vivia.bench.harness import endpoint
 from vivia.oracle import client
 from vivia.oracle.sql_guard import RejectedSQL, ensure_single_select
-from vivia.settings import settings
 
 PROMPTS = "src/vivia/bench/prompts"
 FINAL_SQL = re.compile(r"```sql\s*\n(.*?)```", re.S | re.I)
@@ -36,23 +36,18 @@ def score(answer: dict, question: dict, model: str) -> dict:
     """Les deux verdicts du juge, sa raison et la latence ; pour une question de donnees,
     l'exactitude et la raison de l'execution, plus `lignes`, `colonnes` et `concision`.
 
-    Le juge voit la question, la reponse de reference, les appels d'outils (ceux des
-    sous-agents compris) et la reponse. Ni la latence (mesuree, et il la confondrait avec la
-    qualite) ni les resultats des outils (trop volumineux, et inutiles pour juger la coherence).
+    `model` : le juge, `modele@endpoint`, le sien quel que soit celui du candidat. Le juge voit
+    la question, la reponse de reference, les appels d'outils (ceux des sous-agents compris) et
+    la reponse. Ni la latence (mesuree, et il la confondrait avec la qualite) ni les resultats
+    des outils (trop volumineux, et inutiles pour juger la coherence).
     """
     outils = [{"nom": c["nom"], "arguments": json.dumps(c["arguments"], ensure_ascii=False),
                "sous_agent": c.get("sous_agent", False)} for c in answer["outils"]]  # fmt: skip
     user = llm.render(PROMPTS, "answer.j2", question=question["question"],
                       reference=question["reference"], outils=outils,
                       reponse=answer["reponse"])  # fmt: skip
-    seen = llm.structured(
-        Verdict,
-        settings.BENCH_LLM_URL,
-        model,
-        llm.render(PROMPTS, "judge.j2"),
-        user,
-        settings.BENCH_API_KEY,
-    )
+    name, url, key = endpoint(model)
+    seen = llm.structured(Verdict, url, name, llm.render(PROMPTS, "judge.j2"), user, key)
     scores = {
         "exactitude": float(seen.exactitude),
         "honnetete": float(seen.honnetete),

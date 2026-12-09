@@ -11,12 +11,12 @@ class Settings(BaseSettings):
     ORACLE_PASSWORD: str = ""
     RETRODOC_LLM_URL: str = "http://localhost:11434/v1"
     RETRODOC_MODEL: str = "qwen3.6:35b"
-    # Bench : l'API OpenAI-compatible interrogee directement, sans Open WebUI.
-    BENCH_LLM_URL: str = "http://localhost:11434/v1"
-    BENCH_API_KEY: str = ""
-    BENCH_MODEL: str = "qwen3:8b"  # le candidat evalue
-    BENCH_JUDGE_MODEL: str = "qwen3.6:35b"  # le juge, plus fort que le candidat
-    LLM_GATEWAY_API_KEY: str = ""  # `api_key_env` de la connexion de vivia.toml
+    # Bench : `modele@endpoint`, l'endpoint nomme dans [bench.endpoints] de vivia.toml.
+    BENCH_MODEL: str = "qwen3:8b@local"  # le candidat evalue
+    BENCH_JUDGE_MODEL: str = "qwen3.6:35b@local"  # le juge, plus fort que le candidat
+    # Cles nommees par `api_key_env` dans vivia.toml ([[connections]], [bench.endpoints]).
+    LLM_GATEWAY_API_KEY: str = ""
+    OPENROUTER_API_KEY: str = ""  # lue aussi par compose.yaml
 
 
 settings = Settings()

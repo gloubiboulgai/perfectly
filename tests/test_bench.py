@@ -16,7 +16,7 @@ import httpx
 
 from vivia.bench import cli, compare, harness, judge
 
-CANDIDAT = harness.Candidate("m", "p")
+CANDIDAT = harness.Candidate("m@local", "p")
 # Un second serveur MCP, comme `vivia_old.mcp.server` : un autre paquet, d'autres outils.
 OLD_SERVER = """
 from fastmcp import FastMCP
@@ -79,7 +79,7 @@ class HarnessTests(unittest.TestCase):
                 harness.llm, "chat", side_effect=[body(appel, 100), body(final, 150)]
             ) as chat,
         ):
-            answer = harness.ask("Decris D_TIERS", harness.Candidate("m", "prompt systeme"))
+            answer = harness.ask("Decris D_TIERS", harness.Candidate("m@local", "prompt systeme"))
         self.assertEqual(answer["reponse"], "D_TIERS a 3 colonnes.")
         self.assertIsNone(answer["arret"])
         self.assertEqual(answer["tokens"], 250)  # entree et sortie de chaque appel au modele
@@ -205,7 +205,7 @@ class HarnessTests(unittest.TestCase):
             mock.patch.object(harness, "subagent_config", return_value=config),
             mock.patch.object(harness.llm, "chat", side_effect=reponses) as chat,
         ):
-            candidat = harness.Candidate("m", "PRINCIPAL", only=[], subagents=True)
+            candidat = harness.Candidate("m@local", "PRINCIPAL", only=[], subagents=True)
             answer = harness.ask("Q", candidat)
         [principal, sous_agent, conclusion, fin] = chat.call_args_list
         offerts = {s["function"]["name"]: s for s in principal.kwargs["tools"]}
@@ -286,13 +286,30 @@ class ServerTests(unittest.TestCase):
             old_server() as path,
             mock.patch.object(harness.llm, "chat", side_effect=reponses) as chat,
         ):
-            answer = harness.ask("Q", harness.Candidate("m", "p", server=path, temperature=0.7))
+            candidat = harness.Candidate("m@local", "p", server=path, temperature=0.7)
+            answer = harness.ask("Q", candidat)
+        # Le modele, sans son endpoint, a l'URL de l'endpoint `local` de vivia.toml.
+        self.assertEqual(chat.call_args_list[0].args[:2], ("http://localhost:11434/v1", "m"))
         offerts = [s["function"]["name"] for s in chat.call_args_list[0].kwargs["tools"]]
         self.assertIn("old_tool", offerts)
         self.assertNotIn("describe_table", offerts)
         self.assertEqual(answer["outils"][0]["extrait"], "old D_TIERS")
         self.assertEqual({c.kwargs["temperature"] for c in chat.call_args_list}, {0.7})
         self.assertEqual(answer["tokens"], 0)
+
+    def test_un_modele_nomme_son_endpoint_apres_le_dernier_arobase(self) -> None:
+        local, openrouter = "http://localhost:11434/v1", "https://openrouter.ai/api/v1"
+        self.assertEqual(harness.endpoint("qwen3:8b@local"), ("qwen3:8b", local, ""))
+        with mock.patch.object(cli.settings, "OPENROUTER_API_KEY", "sk-or"):
+            self.assertEqual(harness.endpoint("qwen/qwen3.6-35b-a3b@openrouter"),
+                             ("qwen/qwen3.6-35b-a3b", openrouter, "sk-or"))  # fmt: skip
+            # Un id qui contient deja `@` (Vertex) : seul le dernier nomme l'endpoint.
+            self.assertEqual(harness.endpoint("claude@20240620@openrouter")[0], "claude@20240620")
+        # Sans endpoint, endpoint inconnu, sans modele, ou cle absente de .env : arret.
+        with mock.patch.object(cli.settings, "OPENROUTER_API_KEY", ""):
+            for fautif in ("qwen3:8b", "qwen3:8b@absent", "@local", "m@openrouter"):
+                with self.assertRaises(SystemExit):
+                    harness.endpoint(fautif)
 
     def test_un_serveur_introuvable_arrete_la_campagne(self) -> None:
         for path in ("vivia_absent.mcp.server", "vivia.mcp.absent", "server"):
@@ -320,7 +337,8 @@ class JudgeTests(unittest.TestCase):
         answer["outils"][0]["sous_agent"] = True
         verdict = judge.Verdict(exactitude=True, honnetete=True, raison="")
         with mock.patch.object(judge.llm, "structured", return_value=verdict) as structured:
-            judge.score(answer, self.question, "juge")
+            judge.score(answer, self.question, "juge@local")
+        self.assertEqual(structured.call_args.args[1:3], ("http://localhost:11434/v1", "juge"))
         self.assertIn("- [sous-agent] describe_table({})", structured.call_args.args[4])
 
     def test_une_question_de_donnees_est_notee_par_execution(self) -> None:
@@ -332,7 +350,7 @@ class JudgeTests(unittest.TestCase):
             mock.patch.object(judge.llm, "structured", return_value=verdict),
             mock.patch.object(judge.client, "fetch", side_effect=lu) as fetch,
         ):
-            scores = judge.score(self.answer(reponse, []), question, "juge")
+            scores = judge.score(self.answer(reponse, []), question, "juge@local")
         self.assertEqual(fetch.call_args_list[1].args[0], "SELECT flux AS f FROM t")
         self.assertEqual(scores["exactitude"], 0.0)  # l'execution l'emporte sur le juge
         self.assertEqual(scores["honnetete"], 0.0)
@@ -387,7 +405,7 @@ class JudgeTests(unittest.TestCase):
         verdict = judge.Verdict(exactitude=True, honnetete=False, raison="volume non compte")
         answer = self.answer("SEGMENT et PAYS", ["describe_table"])
         with mock.patch.object(judge.llm, "structured", return_value=verdict) as structured:
-            scores = judge.score(answer, self.question, "juge")
+            scores = judge.score(answer, self.question, "juge@local")
         user = structured.call_args.args[4]
         self.assertIn("SEGMENT et PAYS.", user)  # la reference
         self.assertIn("describe_table({})", user)
@@ -515,14 +533,21 @@ class CampaignTests(unittest.TestCase):
 
     def test_la_grille_croise_modeles_serveurs_et_prompts(self) -> None:
         with old_server() as path:
-            found = cli.candidates(self.args(model=["a", "b"], mcp=[harness.SERVER, path]))
-        grille = [("a", harness.SERVER), ("a", path), ("b", harness.SERVER), ("b", path)]
+            modeles = ["a@local", "b@local"]
+            found = cli.candidates(self.args(model=modeles, mcp=[harness.SERVER, path]))
+        grille = [
+            ("a@local", harness.SERVER),
+            ("a@local", path),
+            ("b@local", harness.SERVER),
+            ("b@local", path),
+        ]
         self.assertEqual([(c.model, c.server) for c, _ in found], grille)
         candidat, meta = found[1]
         self.assertEqual(candidat.prompt, harness.PROMPT.read_text(encoding="utf-8"))
         self.assertTrue(candidat.subagents)  # comme en prod
         self.assertEqual(meta["outils"], ["old_tool", "view_skill", "read_skill_file"])
         self.assertEqual((meta["prompt"], meta["essais"]), (str(harness.PROMPT), 1))
+        self.assertEqual(meta["juge"], cli.settings.BENCH_JUDGE_MODEL)
         # Les defauts : un seul candidat, BENCH_MODEL avec le serveur du depot.
         [(seul, _)] = cli.candidates(self.args(no_subagents=True, temperature=0.7))
         self.assertEqual((seul.model, seul.server), (cli.settings.BENCH_MODEL, harness.SERVER))
@@ -531,9 +556,16 @@ class CampaignTests(unittest.TestCase):
     def test_une_grille_fautive_s_arrete_avant_la_premiere_question(self) -> None:
         with mock.patch.object(cli.harness, "ask") as ask:
             for options in ({"mcp": [harness.SERVER, "vivia_old.mcp.serveur"]},
-                            {"tools": "describ_table"}):  # fmt: skip
+                            {"tools": "describ_table"}, {"model": ["qwen3:8b"]},
+                            {"model": ["qwen3:8b@absent"]}):  # fmt: skip
                 with self.assertRaises(SystemExit):
                     cli.candidates(self.args(**options))
+            # Le juge aussi : son endpoint est verifie avec ceux des candidats.
+            with (
+                mock.patch.object(cli.settings, "BENCH_JUDGE_MODEL", "qwen3.6:35b"),
+                self.assertRaises(SystemExit),
+            ):
+                cli.candidates(self.args())
             with self.assertRaises(FileNotFoundError):
                 cli.candidates(self.args(prompt=["absent.md"]))
         ask.assert_not_called()

@@ -252,3 +252,13 @@ path = "src/openwebui/functions/phoenix_feedback.py"
 description = "Annote dans Phoenix les tours notes 👍/👎"
 active = true
 valves = { endpoint = "http://phoenix:6006", project_name = "open-webui" }
+
+# ---------------------------------------------------------------------------
+# Bench (`vivia-bench`), pas Open WebUI : `make configure` ignore cette section.
+# Les API OpenAI-compatibles que le bench interroge depuis l'hote (localhost y designe l'hote),
+# par nom. Un modele s'y designe `modele@nom` : --model, BENCH_MODEL, BENCH_JUDGE_MODEL. Comme
+# pour [[connections]], la cle vient de la variable `api_key_env` (.env), jamais d'ici.
+# ---------------------------------------------------------------------------
+[bench.endpoints]
+local = { url = "http://localhost:11434/v1" }
+openrouter = { url = "https://openrouter.ai/api/v1", api_key_env = "OPENROUTER_API_KEY" }

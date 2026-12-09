@@ -1,8 +1,9 @@
 """Une campagne : les questions du dataset, posees a chaque candidat, puis notees.
 
 Un candidat nomme ce qu'il mesure -- le modele, le prompt systeme, le serveur MCP et ses
-outils, les sous-agents, la temperature. `--model`, `--mcp` et `--prompt` se repetent : chaque
-combinaison est un run, ecrit dans son fichier de artifacts/bench/runs/, puis les runs sont
+outils, les sous-agents, la temperature. Un modele s'ecrit `nom@endpoint` (`qwen3:8b@local`) :
+chaque candidat et le juge interrogent le leur. `--model`, `--mcp` et `--prompt` se repetent :
+chaque combinaison est un run, ecrit dans son fichier de artifacts/bench/runs/, puis les runs sont
 compares (`vivia.bench.compare`). Comparer n'a de sens que sur le meme dataset : c'est pour cela
 que `benchmark_questions/` est commite.
 """
@@ -155,7 +156,9 @@ def candidates(args: argparse.Namespace) -> list[tuple[harness.Candidate, dict]]
 def main() -> None:
     parser = argparse.ArgumentParser(prog="vivia-bench", description=__doc__)
     parser.add_argument(
-        "--model", action="append", help="modele candidat, repetable (defaut : BENCH_MODEL)"
+        "--model",
+        action="append",
+        help="modele candidat, nom@endpoint (ex. qwen3:8b@local), repetable (defaut : BENCH_MODEL)",
     )
     parser.add_argument(
         "--mcp",

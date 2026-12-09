@@ -140,7 +140,7 @@ class ConnectionsTests(unittest.TestCase):
     def setUp(self) -> None:
         for name, value in {"LLM_CLUSTER_URL": "https://gw/v1/", "LLM_CLUSTER_API_KEY": "",
                             "LLM_GPU_URL": "http://gpu:11434/v1"}.items():  # fmt: skip
-            patch = mock.patch.object(connections.llm.settings, name, value)
+            patch = mock.patch.object(connections.settings, name, value)
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -158,7 +158,7 @@ class ConnectionsTests(unittest.TestCase):
         conn = {"endpoint": "cluster", "config": {"prefix_id": "gw"}}
         api = Api({"OPENAI_API_BASE_URLS": ["https://or/v1"], "OPENAI_API_KEYS": ["k0"],
                    "OPENAI_API_CONFIGS": {"0": {"enable": True}}})  # fmt: skip
-        with mock.patch.object(connections.llm.settings, "LLM_CLUSTER_API_KEY", "secret"):
+        with mock.patch.object(connections.settings, "LLM_CLUSTER_API_KEY", "secret"):
             configure.sync_connections(cast(OpenWebUI, api), [conn])
             path, body = api.posts[0]
             self.assertEqual(path, "/openai/config/update")

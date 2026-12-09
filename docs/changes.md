@@ -4,16 +4,21 @@
 
 - Les URL et cles des LLM sont declarees une fois dans `src/vivia/settings.py`, par label :
   `LLM_<LABEL>_URL` (en `/v1`) et `LLM_<LABEL>_API_KEY` (`local`, `gpu`, `cluster`,
-  `openrouter`), remplies dans `.env`. `vivia.llm.endpoint(label)` les lit.
-- Le bench (`BENCH_LLM`), la retro-doc (`RETRODOC_LLM`) et les `[[connections]]` de `vivia.toml`
-  (`endpoint = "<label>"`) designent un endpoint par son label. Une connexion `type = "ollama"`
-  prend l'URL sans `/v1`. La retro-doc envoie desormais la cle de son endpoint.
+  `openrouter`), remplies dans `.env`. `settings.endpoint(label)` les lit.
+- Le bench et la retro-doc designent un modele par `nom@label` (`qwen3:8b@local`) :
+  `BENCH_MODEL`, `BENCH_JUDGE_MODEL`, `RETRODOC_MODEL`, `--model`. Un meme run compare un modele
+  local et un modele du cluster (`--model qwen3:8b@local --model qwen3.6:35b@cluster`), notes par
+  le juge de son choix ; la meta du run garde l'endpoint. La retro-doc envoie la cle de son
+  endpoint. `llm.chat` et `llm.structured` prennent le modele seul.
+- Les `[[connections]]` de `vivia.toml` designent un endpoint par son label
+  (`endpoint = "openrouter"`, `settings.endpoint`). Une connexion `type = "ollama"` prend l'URL
+  sans `/v1`.
 - `compose.yaml` ne declare plus la connexion OpenRouter (`OPENAI_API_BASE_URLS`,
   `OPENAI_API_KEYS`) : `make configure` la cree et y met la cle. Seul `OLLAMA_BASE_URL` (le
   conteneur `ollama` de la stack) reste.
 - Renommages dans `.env` : `OPENROUTER_API_KEY` -> `LLM_OPENROUTER_API_KEY`,
   `LLM_GATEWAY_API_KEY` -> `LLM_CLUSTER_API_KEY` ; `BENCH_LLM_URL`, `RETRODOC_LLM_URL`,
-  `BENCH_API_KEY` -> `LLM_<LABEL>_URL` / `_API_KEY` et `BENCH_LLM` / `RETRODOC_LLM`.
+  `BENCH_API_KEY` -> `LLM_<LABEL>_URL` / `_API_KEY` ; les modeles prennent leur `@label`.
 
 ## 08/12/2026 — lignage colonne en graphe
 

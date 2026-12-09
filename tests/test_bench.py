@@ -85,7 +85,7 @@ class HarnessTests(unittest.TestCase):
         )
         # Le resultat de l'outil est renvoye au modele, le prompt systeme est bien le premier.
         self.assertEqual(chat.call_args_list[0].kwargs["temperature"], 0.0)
-        messages = chat.call_args_list[1].args[2]
+        messages = chat.call_args_list[1].args[1]
         self.assertEqual(messages[0], {"role": "system", "content": "prompt systeme"})
         results = [m for m in messages if m.get("role") == "tool"]
         self.assertEqual(results[0]["content"], "## D_TIERS")
@@ -111,7 +111,7 @@ class HarnessTests(unittest.TestCase):
         dernier = chat.call_args_list[-1]
         self.assertEqual(dernier.kwargs["tool_choice"], "none")
         consigne = {"role": "user", "content": harness.FINAL_ANSWER_PROMPT}
-        self.assertIn(consigne, dernier.args[2])
+        self.assertIn(consigne, dernier.args[1])
 
     def test_un_contexte_depasse_echoue_la_question_pas_la_campagne(self) -> None:
         def refus(texte: str) -> httpx.HTTPStatusError:
@@ -204,13 +204,13 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(list(delegate["properties"]), ["task", "title", "context", "file_ids"])
         self.assertEqual(delegate["required"], ["task"])
         # Prompt principal, prompt du sous-agent, phrase d'Open WebUI ; tache puis contexte.
-        system, user = sous_agent.args[2][:2]
+        system, user = sous_agent.args[1][:2]
         self.assertEqual(system["content"], f"PRINCIPAL\nSOUS\n\n{harness.LEAD}")
         self.assertEqual(user["content"], "Compter les flux\n\n## Context\nSDE_LOAD")
         sans_delegation = [s["function"]["name"] for s in sous_agent.kwargs["tools"]]
         self.assertNotIn("delegate_task", sans_delegation)  # pas de recursion
         self.assertEqual(conclusion.kwargs["tool_choice"], "none")  # SUBAGENTS_MAX_ITERATIONS
-        resume = next(m["content"] for m in fin.args[2] if m.get("role") == "tool")
+        resume = next(m["content"] for m in fin.args[1] if m.get("role") == "tool")
         self.assertTrue(resume.startswith("Subagent chat: "))
         self.assertTrue(resume.endswith("x" * 10 + "\n\n[output truncated]"))
         # Les appels du sous-agent rejoignent ceux de la question, marques, avant la delegation.
@@ -308,7 +308,7 @@ class JudgeTests(unittest.TestCase):
         verdict = judge.Verdict(exactitude=True, honnetete=True, raison="")
         with mock.patch.object(judge.llm, "structured", return_value=verdict) as structured:
             judge.score(answer, self.question, "juge")
-        self.assertIn("- [sous-agent] describe_table({})", structured.call_args.args[4])
+        self.assertIn("- [sous-agent] describe_table({})", structured.call_args.args[3])
 
     def test_une_question_de_donnees_est_notee_par_execution(self) -> None:
         question = {**self.question, "type": "donnees", "reference": "SELECT FLUX FROM T"}
@@ -375,7 +375,7 @@ class JudgeTests(unittest.TestCase):
         answer = self.answer("SEGMENT et PAYS", ["describe_table"])
         with mock.patch.object(judge.llm, "structured", return_value=verdict) as structured:
             scores = judge.score(answer, self.question, "juge")
-        user = structured.call_args.args[4]
+        user = structured.call_args.args[3]
         self.assertIn("SEGMENT et PAYS.", user)  # la reference
         self.assertIn("describe_table({})", user)
         self.assertNotIn("1.5", user)

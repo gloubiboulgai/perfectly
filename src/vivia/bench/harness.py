@@ -31,7 +31,6 @@ from mcp.types import TextContent
 from vivia import llm
 from vivia.configure.settings import read_files
 from vivia.configure.skills import read_skill
-from vivia.settings import settings
 
 PROMPT = Path("src/openwebui/prompts/agent.md")
 SERVER = "vivia.mcp.mcp"  # le serveur MCP du depot : chemin Python de l'objet FastMCP
@@ -270,9 +269,8 @@ def call(
 
 def turn(messages: list[dict], candidate: Candidate, **options: object) -> dict:
     """Un appel au candidat ; sa reponse rejoint `messages`."""
-    url, key = llm.endpoint(settings.BENCH_LLM)
     options = {"temperature": candidate.temperature, **options}
-    message = llm.chat(url, candidate.model, messages, key, **options)
+    message = llm.chat(candidate.model, messages, **options)
     messages.append(message)
     return message
 

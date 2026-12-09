@@ -1,13 +1,13 @@
 """Connexions `[[connections]]` : OpenAI-compatibles, ou Ollama avec `type = "ollama"`."""
 
-from vivia import llm
 from vivia.configure.client import OpenWebUI
+from vivia.settings import settings
 
 
 def place(urls: list[str], configs: dict, conn: dict) -> tuple[int, str]:
     """Ajoute l'URL de l'endpoint si elle manque, fusionne sa config ; rend son index et la cle de
     l'endpoint. L'API Ollama se sert sans le `/v1` de l'URL OpenAI-compatible."""
-    url, key = llm.endpoint(conn["endpoint"])
+    url, key = settings.endpoint(conn["endpoint"])
     url = url.rstrip("/")
     if conn.get("type") == "ollama":
         url = url.removesuffix("/v1")
@@ -25,7 +25,7 @@ def sync_connections(api: OpenWebUI, connections: list[dict]) -> None:
 
     La liste renvoyee remplace celle d'Open WebUI : une lecture ratee arrete tout, sans quoi les
     connexions non declarees seraient effacees. URL et cle sont dans `vivia.settings`, jamais dans
-    le .toml (`llm.endpoint`) ; sans cle, la cle en place (saisie dans l'UI) est gardee. OpenAI
+    le .toml (`settings.endpoint`) ; sans cle, la cle en place (saisie dans l'UI) est gardee. OpenAI
     range les cles dans une liste a part, Ollama dans la config de la connexion.
     """
     if missing := [c for c in connections if "endpoint" not in c]:

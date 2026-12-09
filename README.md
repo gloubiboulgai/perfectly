@@ -47,8 +47,8 @@ touche pas aux embeddings RAG, qui l'appellent directement.
 
 Les endpoints LLM sont declares une fois, par label, dans `src/vivia/settings.py` :
 `LLM_<LABEL>_URL` (API OpenAI-compatible, en `/v1`) et `LLM_<LABEL>_API_KEY`, remplis dans `.env`
-(`local`, `gpu`, `cluster`, `openrouter`). Le bench (`BENCH_LLM`), la retro-doc (`RETRODOC_LLM`)
-et les connexions les designent par leur label.
+(`local`, `gpu`, `cluster`, `openrouter`). Le bench et la retro-doc designent un modele par
+`nom@label` (`qwen3:8b@local`, `qwen3.6:35b@cluster`), les connexions un endpoint par son label.
 
 `[[connections]]` ajoute une connexion (`endpoint = "<label>"`, reperee par son URL, les autres
 connexions restent intactes) : OpenAI-compatible par defaut, Ollama avec `type = "ollama"` (API
@@ -247,19 +247,22 @@ système du dépôt (`src/openwebui/prompts/agent.md`) et les outils du serveur 
 
 ```sh
 make bench                       # tout le dataset, modèle et prompt par défaut
-uv run vivia-bench --model qwen3:8b --prompt src/openwebui/prompts/agent.md
+uv run vivia-bench --model qwen3:8b@local --prompt src/openwebui/prompts/agent.md
 uv run vivia-bench --tools describe_table,run_select   # une partie des outils
 uv run vivia-bench --no-subagents                       # sans délégation à un sous-agent
 uv run vivia-bench --questions 'donnees/incident/*'     # une partie du dataset
 ```
 
 `--model`, `--mcp` et `--prompt` se répètent : chaque combinaison est un run, et les runs sont
-comparés à la fin. `--repeat` pose chaque question plusieurs fois.
+comparés à la fin. `--repeat` pose chaque question plusieurs fois. Un modèle s'écrit
+`nom@endpoint` : chaque candidat interroge son endpoint, le juge (`BENCH_JUDGE_MODEL`) le sien.
 
 ```sh
+# un modèle local contre un modèle du cluster, notés par le juge local (défaut)
+uv run vivia-bench --model qwen3:8b@local --model qwen3.6:35b@cluster
 # deux jeux d'outils, deux modèles : 4 runs, chaque question 3 fois
 uv run vivia-bench --mcp vivia.mcp.mcp --mcp vivia_old.mcp.server \
-                   --model qwen3:32b --model gpt-oss:120b --repeat 3
+                   --model qwen3:32b@gpu --model gpt-oss:120b@gpu --repeat 3
 # deux runs déjà écrits, comparés après coup
 uv run vivia-bench-compare artifacts/bench/runs/20261208-230000-1.json \
                            artifacts/bench/runs/20261208-230000-2.json
@@ -388,7 +391,7 @@ référence, les appels d'outils et la réponse — ni la latence, ni les résul
 Pour une question de données, l'exactitude vient de l'exécution ; le juge ne tranche que
 l'honnêteté. Le rapport donne les moyennes par type de question (sur tous les essais) et, avec
 `--repeat`, combien d'essais chaque question a ratés (`! id (2/3) : raison`).
-L'endpoint (`BENCH_LLM`, un label) et les modèles viennent de `vivia.settings`. Chaque run
+Les modèles (`nom@endpoint`) viennent de `vivia.settings`. Chaque run
 s'écrit au fil de l'eau dans `artifacts/bench/runs/<horodatage>-<n>.json`, sa `meta` nomme le
 candidat (modèle, serveur, prompt, outils, sous-agents, température, essais). Les essais
 parcourent tout le dataset l'un après l'autre : un run interrompu a déjà vu chaque question.
@@ -560,8 +563,8 @@ uv run vivia-retrodoc run -j 2            # documente la selection (ou : run SDE
 ```
 
 - Noms des vues du framework : `src/vivia/retrodoc/sql.py`. Prompts : `prompts/*.j2`.
-- LLM : `RETRODOC_LLM` (label d'endpoint, defaut `local` : Ollama `http://localhost:11434/v1`)
-  et `RETRODOC_MODEL`, lus par `vivia.settings`. Avec
+- LLM : `RETRODOC_MODEL` (`nom@endpoint`, defaut `qwen3.6:35b@local`, l'Ollama
+  `http://localhost:11434/v1`), lu par `vivia.settings`. Avec
   Ollama, fixer `OLLAMA_CONTEXT_LENGTH` (ex. 131072) et `OLLAMA_NUM_PARALLEL` >= `-j`.
 - Glossaire : le glossaire central `src/vivia/oracle/glossary.json`, celui du tool
   `lookup_glossary`. Seuls les segments du nom de la table et de ses colonnes sont donnes au LLM ;

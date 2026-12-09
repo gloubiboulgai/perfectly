@@ -16,7 +16,6 @@ from pydantic import BaseModel, Field
 from vivia import llm
 from vivia.oracle import client
 from vivia.oracle.sql_guard import RejectedSQL, ensure_single_select
-from vivia.settings import settings
 
 PROMPTS = "src/vivia/bench/prompts"
 FINAL_SQL = re.compile(r"```sql\s*\n(.*?)```", re.S | re.I)
@@ -45,8 +44,7 @@ def score(answer: dict, question: dict, model: str) -> dict:
     user = llm.render(PROMPTS, "answer.j2", question=question["question"],
                       reference=question["reference"], outils=outils,
                       reponse=answer["reponse"])  # fmt: skip
-    url, key = llm.endpoint(settings.BENCH_LLM)
-    seen = llm.structured(Verdict, url, model, llm.render(PROMPTS, "judge.j2"), user, key)
+    seen = llm.structured(Verdict, model, llm.render(PROMPTS, "judge.j2"), user)
     scores = {
         "exactitude": float(seen.exactitude),
         "honnetete": float(seen.honnetete),

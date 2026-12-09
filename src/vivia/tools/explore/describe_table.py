@@ -3,8 +3,9 @@ from typing import Annotated
 import oracledb
 from pydantic import Field
 
-from vivia.oracle import client
+from vivia.oracle import client, framework
 from vivia.oracle.format import markdown_table, oracle_error
+from vivia.oracle.framework import base_name
 from vivia.oracle.identifiers import ObjectName, resolve
 from vivia.oracle.profile import MAX_ROWS, SENTINELS, profile_of_the_day
 from vivia.tools import tool
@@ -37,6 +38,15 @@ UNIQUE_INDEXES = """
 PARTITION_KIND = (
     "SELECT partitioning_type FROM all_part_tables WHERE owner = :owner AND table_name = :name"
 )
+# Operations en cours qui ecrivent la table : TARGET_TABLE porte son nom commun (`base_name`),
+# TARGET_SCHEMA un schema de sa zone ou un gabarit (`#SCHEMA#`).
+WRITERS = (
+    "SELECT chain_name, flow_name, operation_nr, operation_description FROM ({source}) "
+    "WHERE validity_end_date > SYSDATE AND target_table = :base "
+    "AND (target_schema LIKE :zone OR INSTR(target_schema, '#') > 0) "
+    "ORDER BY chain_name, flow_name, operation_nr"
+)
+WRITERS_LIMIT = 30
 
 # --- format ---
 
@@ -129,6 +139,23 @@ def _keys(pk: list[tuple], uniques: list[tuple]) -> list[str]:
     return lines
 
 
+def _writers(rows: list[tuple] | str) -> list[str]:
+    """Les operations qui ecrivent la table, ou pourquoi elles n'ont pas ete lues."""
+    lines = ["", "### Alimentee par"]
+    if isinstance(rows, str):
+        return [*lines, rows]
+    if not rows:
+        return [*lines, "Aucune operation du framework n'ecrit cette table."]
+    head = ["chain", "flow", "operation_nr", "description"]
+    return [
+        *lines,
+        markdown_table(head, rows, WRITERS_LIMIT),
+        "",
+        "Avec les valeurs d'une ligne : describe_operation(flow, operation_nr, chain) dit ce "
+        "qu'elle fait, get_operation(flow, operation_nr, chain) donne son SQL.",
+    ]
+
+
 def report(
     obj: ObjectName,
     cols: list[tuple],
@@ -136,8 +163,10 @@ def report(
     uniques: list[tuple],
     partition_kind: str | None,
     profile: dict | str | None = None,
+    writers: list[tuple] | str | None = None,
 ) -> str:
-    """`profile` : le dict de `oracle.profile.profile`, ou un texte qui dit pourquoi il manque."""
+    """`profile` : le dict de `oracle.profile.profile`, ou un texte qui dit pourquoi il manque.
+    `writers` : les lignes de `WRITERS`, ou un texte qui dit pourquoi elles manquent."""
     lines = [f"## {obj}", "", "### Colonnes"]
     if isinstance(profile, dict):
         lines.append(volume_text(profile))
@@ -148,6 +177,8 @@ def report(
     lines += _keys(pk, uniques)
     if partition_kind:
         lines += ["", "### Partitionnement", partition_kind]
+    if writers is not None:
+        lines += _writers(writers)
     return "\n".join(lines)
 
 
@@ -164,10 +195,11 @@ def describe_table(
         ),
     ],
 ) -> str:
-    """Describe a table or view: row count, profiled columns, primary key, unique indexes.
+    """Describe a table or view: row count, profiled columns, keys, and the operations writing it.
 
     Each column is profiled on a sample, without Oracle statistics: nulls, distinct values,
-    frequent codes, bounds and sentinel values (9999-12-31, -1...).
+    frequent codes, bounds and sentinel values (9999-12-31, -1...). The writers are the ETL
+    operations loading the table (or the table behind a view), with their flow and chain.
 
     Example: describe_table("DMDTRG.D_TIERS")
     """
@@ -184,4 +216,11 @@ def describe_table(
         profile = profile_of_the_day(obj.schema, obj.name, tuple((c, t) for c, t, _, _ in cols))
     except oracledb.DatabaseError as err:
         profile = f"Profil non calcule ({oracle_error(err)})."
-    return report(obj, cols, pk, uniques, partition_kind, profile)
+    params = {"base": base_name(str(obj)), "zone": f"{obj.schema[:3]}%"}
+    try:  # comme le profil : les vues du framework enrichissent la fiche, sans la conditionner
+        writers = client.fetch(WRITERS.format(source=framework.operations()), params)[1]
+    except oracledb.DatabaseError as err:
+        writers = f"Operations non lues ({oracle_error(err)})."
+    except LookupError as err:
+        writers = f"Operations non lues ({err})."
+    return report(obj, cols, pk, uniques, partition_kind, profile, writers)

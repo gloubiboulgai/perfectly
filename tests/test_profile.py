@@ -179,15 +179,10 @@ class TextTests(unittest.TestCase):
     def test_report_lists_the_operations_writing_the_table_or_says_there_are_none(self) -> None:
         obj = ObjectName("SDETRG", "P_TIERS")
         cols = [("ID", "NUMBER", "N", None)]
-        writers = [
-            ("SDE_LOAD", "P_TIERS", 1, "Alimente P_TIERS"),
-            ("SDE_LOAD", "P_TIERS", 3, None),
-            ("SDE_LOAD", "P_TIERS_HISTO", 1, "Historise"),
-        ]
+        writers = [("SDE_LOAD", "P_TIERS", "1, 3"), ("SDE_LOAD", "P_TIERS_HISTO", "1")]
         written = fmt.report(obj, cols, [], [], None, None, writers)
         self.assertIn("### Alimentee par", written)
-        self.assertIn("| SDE_LOAD | P_TIERS | 1 (Alimente P_TIERS), 3 |", written)  # un flux
-        self.assertIn("| SDE_LOAD | P_TIERS_HISTO | 1 (Historise) |", written)
+        self.assertIn("| SDE_LOAD | P_TIERS | 1, 3 |\n| SDE_LOAD | P_TIERS_HISTO | 1 |", written)
         self.assertIn("describe_operation(flow, operation_nr, chain)", written)
         none = fmt.report(obj, cols, [], [], None, None, [])
         self.assertIn("Aucune operation du framework n'ecrit cette table.", none)
@@ -209,7 +204,7 @@ class WritersTests(unittest.TestCase):
             if sql == fmt.COLUMNS:
                 return [], [("ID", "NUMBER", "N", None)]
             if "target_table = :base" in sql:
-                return [], [("SDE_LOAD", "P_TIERS", 1, "Alimente P_TIERS")]
+                return [], [("SDE_LOAD", "P_TIERS", "1, 3")]
             return [], []
 
         framework.columns_of.cache_clear()
@@ -224,9 +219,10 @@ class WritersTests(unittest.TestCase):
 
     def test_a_view_shows_the_operations_writing_its_table_in_its_zone(self) -> None:
         result = fmt.describe_table("SDEINT.V_P_TIERS$C")
-        self.assertIn("| SDE_LOAD | P_TIERS | 1 (Alimente P_TIERS) |", result)
+        self.assertIn("| SDE_LOAD | P_TIERS | 1, 3 |", result)
         sql, params = self.calls[-1]
         self.assertIn("validity_end_date > SYSDATE", sql)
+        self.assertIn("GROUP BY chain_name, flow_name", sql)  # une ligne par flux
         self.assertEqual(params, {"base": "P_TIERS", "zone": "SDE%"})
 
     def test_unreadable_framework_views_do_not_break_the_description(self) -> None:

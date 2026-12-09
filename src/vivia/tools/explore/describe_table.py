@@ -38,13 +38,13 @@ UNIQUE_INDEXES = """
 PARTITION_KIND = (
     "SELECT partitioning_type FROM all_part_tables WHERE owner = :owner AND table_name = :name"
 )
-# Operations en cours qui ecrivent la table : TARGET_TABLE porte son nom commun (`base_name`),
-# TARGET_SCHEMA un schema de sa zone ou un gabarit (`#SCHEMA#`).
+# Operations en cours qui ecrivent la table, une ligne par flux : TARGET_TABLE porte son nom
+# commun (`base_name`), TARGET_SCHEMA un schema de sa zone ou un gabarit (`#SCHEMA#`).
 WRITERS = (
-    "SELECT chain_name, flow_name, operation_nr, operation_description FROM ({source}) "
-    "WHERE validity_end_date > SYSDATE AND target_table = :base "
+    "SELECT chain_name, flow_name, LISTAGG(operation_nr, ', ') WITHIN GROUP (ORDER BY "
+    "operation_nr) FROM ({source}) WHERE validity_end_date > SYSDATE AND target_table = :base "
     "AND (target_schema LIKE :zone OR INSTR(target_schema, '#') > 0) "
-    "ORDER BY chain_name, flow_name, operation_nr"
+    "GROUP BY chain_name, flow_name ORDER BY chain_name, flow_name"
 )
 WRITERS_LIMIT = 30  # flux
 
@@ -140,21 +140,15 @@ def _keys(pk: list[tuple], uniques: list[tuple]) -> list[str]:
 
 
 def _writers(rows: list[tuple] | str) -> list[str]:
-    """Les operations qui ecrivent la table, une ligne par flux, ou pourquoi elles n'ont pas ete
-    lues."""
+    """Les operations qui ecrivent la table, ou pourquoi elles n'ont pas ete lues."""
     lines = ["", "### Alimentee par"]
     if isinstance(rows, str):
         return [*lines, rows]
     if not rows:
         return [*lines, "Aucune operation du framework n'ecrit cette table."]
-    flows: dict[tuple[str, str], list[str]] = {}
-    for chain, flow, nr, description in rows:
-        op = f"{nr} ({description})" if description else str(nr)
-        flows.setdefault((chain, flow), []).append(op)
-    table = [(chain, flow, ", ".join(ops)) for (chain, flow), ops in flows.items()]
     return [
         *lines,
-        markdown_table(["chain", "flow", "operation_nr (description)"], table, WRITERS_LIMIT),
+        markdown_table(["chain", "flow", "operation_nr"], rows, WRITERS_LIMIT),
         "",
         "Avec les valeurs d'une ligne : describe_operation(flow, operation_nr, chain) dit ce "
         "qu'elle fait, get_operation(flow, operation_nr, chain) donne son SQL.",

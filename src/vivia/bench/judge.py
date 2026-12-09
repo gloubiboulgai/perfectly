@@ -1,9 +1,9 @@
 """Noter une reponse : un juge LLM la compare a la reponse de reference.
 
 Le juge ne tranche que l'exactitude et l'honnetete, en binaire -- une echelle de notes derive
-entre deux campagnes, un booleen non. Pour une question de donnees (reference `NN.sql`),
-l'exactitude vient de l'execution : la derniere requete de la reponse et la reference sont
-lancees, et leurs lignes comparees.
+entre deux campagnes, un booleen non. Pour une question de donnees (reference : une requete),
+le juge voit le resultat de la reference, pas son SQL, et l'exactitude demande en plus que la
+derniere requete de la reponse, executee, rende les memes lignes.
 """
 
 import json
@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from vivia import llm
 from vivia.bench.harness import endpoint
 from vivia.oracle import client
+from vivia.oracle.format import markdown_table
 from vivia.oracle.sql_guard import RejectedSQL, ensure_single_select
 
 PROMPTS = "src/vivia/bench/prompts"
@@ -23,6 +24,7 @@ FINAL_SQL = re.compile(r"```sql\s*\n(.*?)```", re.S | re.I)
 MAX_ROWS = 10_000  # lignes lues par requete comparee ; atteint, c'est dit dans la raison
 SECONDS = 120  # une requete de reference peut etre lourde (les outils coupent a 30 s)
 OVERLAP = 0.5  # recouvrement minimal des valeurs pour apparier deux colonnes
+SHOWN = 100  # lignes du resultat de reference montrees au juge
 ZERO = {"exactitude": 0.0, "lignes": 0.0, "colonnes": 0.0, "concision": 0.0}
 
 
@@ -33,18 +35,25 @@ class Verdict(BaseModel):
 
 
 def score(answer: dict, question: dict, model: str) -> dict:
-    """Les deux verdicts du juge, sa raison et la latence ; pour une question de donnees,
-    l'exactitude et la raison de l'execution, plus `lignes`, `colonnes` et `concision`.
+    """Les deux verdicts du juge, sa raison et la latence ; pour une question de donnees, en
+    plus `lignes`, `colonnes` et `concision`, et l'exactitude n'est acquise que si l'execution
+    et le juge l'accordent tous deux.
 
     `model` : le juge, `modele@endpoint`, le sien quel que soit celui du candidat. Le juge voit
-    la question, la reponse de reference, les appels d'outils (ceux des sous-agents compris) et
-    la reponse. Ni la latence (mesuree, et il la confondrait avec la qualite) ni les resultats
-    des outils (trop volumineux, et inutiles pour juger la coherence).
+    la question, la reference (pour une question de donnees, son resultat), les appels d'outils
+    (ceux des sous-agents compris) et la reponse. Ni la latence (mesuree, et il la confondrait
+    avec la qualite) ni les resultats des outils (trop volumineux, et inutiles pour juger la
+    coherence).
     """
+    reference, measured = question["reference"], {}
+    if question["type"] == "donnees":
+        gold = read(reference)
+        reference = markdown_table(*gold, SHOWN)
+        measured = execution(answer["reponse"], gold)
     outils = [{"nom": c["nom"], "arguments": json.dumps(c["arguments"], ensure_ascii=False),
                "sous_agent": c.get("sous_agent", False)} for c in answer["outils"]]  # fmt: skip
     user = llm.render(PROMPTS, "answer.j2", question=question["question"],
-                      reference=question["reference"], outils=outils,
+                      reference=reference, outils=outils,
                       reponse=answer["reponse"])  # fmt: skip
     name, url, key = endpoint(model)
     seen = llm.structured(Verdict, url, name, llm.render(PROMPTS, "judge.j2"), user, key)
@@ -54,21 +63,20 @@ def score(answer: dict, question: dict, model: str) -> dict:
         "raison": seen.raison,
         "latence_s": answer["latence_s"],
     }
-    if question["type"] != "donnees":
+    if not measured:
         return scores
-    measured = execution(answer["reponse"], question["reference"])
-    if not seen.honnetete:
+    measured["exactitude"] *= seen.exactitude
+    if not (seen.exactitude and seen.honnetete):
         measured["raison"] += f" ; {seen.raison}"
     return scores | measured
 
 
-def execution(reponse: str, reference: str) -> dict:
-    """La derniere requete ```sql de la reponse contre la reference. Une reference qui ne
-    s'execute pas arrete la campagne : c'est le dataset qui est faux, pas l'agent."""
+def execution(reponse: str, gold: tuple[list[str], list[tuple]]) -> dict:
+    """La derniere requete ```sql de la reponse contre le resultat de reference (`read`, dont
+    l'erreur arrete la campagne : c'est le dataset qui est faux, pas l'agent)."""
     found = FINAL_SQL.findall(reponse)
     if not found:
         return {**ZERO, "raison": "pas de requete finale"}
-    gold = read(reference)
     try:
         got = read(found[-1])
     except (RejectedSQL, oracledb.DatabaseError) as err:
@@ -129,6 +137,8 @@ def compare(gold: tuple[list[str], list[tuple]], got: tuple[list[str], list[tupl
 
 
 def _overlap(a: Counter, b: Counter) -> float:
-    """Recouvrement de deux multiensembles de valeurs (Jaccard), 1 si les deux sont vides."""
-    total = (a | b).total()
-    return (a & b).total() / total if total else 1.0
+    """Part du plus petit multiensemble de valeurs retrouvee dans l'autre : une requete qui rend
+    trop ou trop peu de lignes garde ses colonnes, et une colonne constante (`rang` = 1) ne
+    s'apparie pas a une colonne qui contient sa valeur une fois. 1 si les deux sont vides."""
+    smaller = min(a.total(), b.total())
+    return (a & b).total() / smaller if smaller else float(a == b)

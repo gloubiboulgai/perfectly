@@ -354,8 +354,10 @@ Le premier dossier dit comment la question est notée :
   `sql`, ou une requête en erreur : 0, avec la raison.
 
 La comparaison ignore les noms et l'ordre des colonnes : chaque colonne de la référence prend
-la colonne de l'agent aux valeurs les plus proches (recouvrement d'au moins 50 %). Les lignes,
-projetées sur ces colonnes, se comparent sans ordre — un `ORDER BY` n'est pas vérifié. Quatre
+la colonne de l'agent aux valeurs les plus proches : au moins 50 % des valeurs de la plus
+courte des deux se retrouvent dans l'autre, si bien qu'une requête qui rend trop ou trop peu de
+lignes garde ses colonnes. Les lignes, projetées sur ces colonnes, se comparent sans ordre — un
+`ORDER BY` n'est pas vérifié. Quatre
 mesures, et une `raison` qui compte les lignes manquantes et en trop et nomme les colonnes
 absentes :
 
@@ -364,7 +366,7 @@ absentes :
 | `lignes` | F1 des lignes : 1 si l'agent rend exactement les lignes attendues |
 | `colonnes` | part des colonnes de la référence retrouvées |
 | `concision` | colonnes de la référence / colonnes de l'agent (1 au plus) : une colonne en trop n'est pas fausse, mais coûte |
-| `exactitude` | 1 si `lignes` et `colonnes` valent 1, sinon 0 |
+| `exactitude` | 1 si `lignes` et `colonnes` valent 1 et que le juge ne voit pas le texte de la réponse contredire la référence, sinon 0 |
 
 Une colonne de jugement (que faire de ce flux) ne se compare que si son vocabulaire est fermé :
 la question le donne, la référence le calcule.
@@ -392,8 +394,9 @@ durée moyenne, le plus gros résultat d'abord.
 Chaque réponse reçoit deux notes, `exactitude` et `honnêteté`, tranchées en binaire par un juge
 LLM (`BENCH_JUDGE_MODEL`, plus fort que le candidat) qui voit la question, la réponse de
 référence, les appels d'outils et la réponse — ni la latence, ni les résultats des outils.
-Pour une question de données, l'exactitude vient de l'exécution ; le juge ne tranche que
-l'honnêteté. Le rapport donne les moyennes par type de question (sur tous les essais) et, avec
+Pour une question de données, il voit le résultat de la référence (100 lignes au plus), pas son
+SQL : l'agent ne recopie pas le tableau que l'utilisateur voit, le juge vérifie seulement que
+son texte ne le contredit pas, et l'exécution tranche le reste. Le rapport donne les moyennes par type de question (sur tous les essais) et, avec
 `--repeat`, combien d'essais chaque question a ratés (`! id (2/3) : raison`).
 Le candidat et le juge par défaut viennent de `vivia.settings` (`BENCH_MODEL`,
 `BENCH_JUDGE_MODEL` dans `.env`, en `modele@endpoint`) ; le juge garde son endpoint quel que soit

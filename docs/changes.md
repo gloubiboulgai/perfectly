@@ -109,6 +109,20 @@
   du lignage liste les chaines, ou les flux de la chaine, qui existent.
 - Le tableau montre a l'utilisateur porte tous les liens du zoom, sans coupe.
 
+## 08/12/2026 — bench : le juge voit le resultat attendu, colonnes appariees par inclusion
+
+- Question de donnees : le juge recoit le resultat de la reference (100 lignes au plus), et
+  non plus son SQL. Son verdict d'exactitude compte : `exactitude` vaut 1 si l'execution rend
+  les lignes attendues et que le texte de la reponse ne contredit pas la reference (« trois
+  flux » quand il y en a deux). Sa raison s'ajoute a celle de l'execution des qu'un verdict est
+  faux.
+- Deux colonnes s'apparient si au moins 50 % des valeurs de la plus courte se retrouvent dans
+  l'autre (et non plus Jaccard) : une requete qui rend toutes les executions au lieu de la
+  derniere, ou un `WHERE` de trop, garde ses colonnes, et `lignes` et la raison disent ce qui
+  manque ou est en trop, au lieu de 0 et de colonnes toutes « absentes ».
+- Les runs d'avant ne se comparent plus a ceux d'apres sur les questions de donnees :
+  `exactitude` n'y mesure plus la meme chose.
+
 ## 08/12/2026 — bench : grille de candidats, essais repetes, comparaison
 
 - `--mcp` choisit le serveur MCP dont les outils sont offerts, par le chemin Python de l'objet

@@ -270,7 +270,7 @@ def call(
 
 def turn(messages: list[dict], candidate: Candidate, **options: object) -> dict:
     """Un appel au candidat ; sa reponse rejoint `messages`."""
-    url, key = settings.BENCH_LLM_URL, settings.BENCH_API_KEY
+    url, key = llm.endpoint(settings.BENCH_LLM)
     options = {"temperature": candidate.temperature, **options}
     message = llm.chat(url, candidate.model, messages, key, **options)
     messages.append(message)

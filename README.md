@@ -45,11 +45,16 @@ touche pas aux embeddings RAG, qui l'appellent directement.
 
 ### Connexions et modeles derives
 
-`[[connections]]` ajoute une connexion (reperee par son URL, les autres connexions restent
-intactes) : OpenAI-compatible par defaut, Ollama avec `type = "ollama"` (API Ollama d'Open WebUI,
-URL sans `/v1`). Sa cle n'est jamais dans le `.toml` : `api_key_env` nomme la variable de `.env`
-qui la contient, declaree comme champ de `vivia.settings.Settings` ; sans `api_key_env`, la cle
-en place (saisie dans l'UI, ou aucune) est gardee. Avec `prefix_id = "gw"`, ses modeles
+Les endpoints LLM sont declares une fois, par label, dans `src/vivia/settings.py` :
+`LLM_<LABEL>_URL` (API OpenAI-compatible, en `/v1`) et `LLM_<LABEL>_API_KEY`, remplis dans `.env`
+(`local`, `gpu`, `cluster`, `openrouter`). Le bench (`BENCH_LLM`), la retro-doc (`RETRODOC_LLM`)
+et les connexions les designent par leur label.
+
+`[[connections]]` ajoute une connexion (`endpoint = "<label>"`, reperee par son URL, les autres
+connexions restent intactes) : OpenAI-compatible par defaut, Ollama avec `type = "ollama"` (API
+Ollama d'Open WebUI, l'URL sans son `/v1`). URL et cle ne sont jamais dans le `.toml` ; sans cle
+dans les settings, la cle en place (saisie dans l'UI, ou aucune) est gardee. Seul l'Ollama de la
+stack est branche par le compose (`OLLAMA_BASE_URL`). Avec `prefix_id = "gw"`, ses modeles
 apparaissent en `gw.<id distant>`. Deux connexions qui servent un meme id de modele sans
 `prefix_id` se masquent : Open WebUI garde le modele Ollama et lui envoie les requetes. L'URL est
 appelee depuis le conteneur `open-webui`, ou `localhost` designe le conteneur. Ses modeles
@@ -383,7 +388,7 @@ référence, les appels d'outils et la réponse — ni la latence, ni les résul
 Pour une question de données, l'exactitude vient de l'exécution ; le juge ne tranche que
 l'honnêteté. Le rapport donne les moyennes par type de question (sur tous les essais) et, avec
 `--repeat`, combien d'essais chaque question a ratés (`! id (2/3) : raison`).
-Les modèles, l'URL et la clé viennent de `vivia.settings` (`BENCH_*` dans `.env`). Chaque run
+L'endpoint (`BENCH_LLM`, un label) et les modèles viennent de `vivia.settings`. Chaque run
 s'écrit au fil de l'eau dans `artifacts/bench/runs/<horodatage>-<n>.json`, sa `meta` nomme le
 candidat (modèle, serveur, prompt, outils, sous-agents, température, essais). Les essais
 parcourent tout le dataset l'un après l'autre : un run interrompu a déjà vu chaque question.
@@ -555,8 +560,8 @@ uv run vivia-retrodoc run -j 2            # documente la selection (ou : run SDE
 ```
 
 - Noms des vues du framework : `src/vivia/retrodoc/sql.py`. Prompts : `prompts/*.j2`.
-- LLM : `RETRODOC_LLM_URL` (defaut Ollama `http://localhost:11434/v1`) et `RETRODOC_MODEL`, lus
-  par `vivia.settings`. Avec
+- LLM : `RETRODOC_LLM` (label d'endpoint, defaut `local` : Ollama `http://localhost:11434/v1`)
+  et `RETRODOC_MODEL`, lus par `vivia.settings`. Avec
   Ollama, fixer `OLLAMA_CONTEXT_LENGTH` (ex. 131072) et `OLLAMA_NUM_PARALLEL` >= `-j`.
 - Glossaire : le glossaire central `src/vivia/oracle/glossary.json`, celui du tool
   `lookup_glossary`. Seuls les segments du nom de la table et de ses colonnes sont donnes au LLM ;

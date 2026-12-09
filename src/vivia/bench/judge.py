@@ -45,14 +45,8 @@ def score(answer: dict, question: dict, model: str) -> dict:
     user = llm.render(PROMPTS, "answer.j2", question=question["question"],
                       reference=question["reference"], outils=outils,
                       reponse=answer["reponse"])  # fmt: skip
-    seen = llm.structured(
-        Verdict,
-        settings.BENCH_LLM_URL,
-        model,
-        llm.render(PROMPTS, "judge.j2"),
-        user,
-        settings.BENCH_API_KEY,
-    )
+    url, key = llm.endpoint(settings.BENCH_LLM)
+    seen = llm.structured(Verdict, url, model, llm.render(PROMPTS, "judge.j2"), user, key)
     scores = {
         "exactitude": float(seen.exactitude),
         "honnetete": float(seen.honnetete),

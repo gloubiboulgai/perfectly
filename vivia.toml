@@ -49,26 +49,26 @@ TOOL_SERVER_CONNECTIONS = [
 ]
 
 # ---------------------------------------------------------------------------
-# Connexions, ajoutees a cote de celles deja configurees (OpenRouter, Ollama du compose).
-# Reperees par leur URL : relancer `make configure` met a jour la cle et la config.
-# type : "openai" (defaut, API OpenAI-compatible, URL en /v1) ou "ollama" (API Ollama, URL sans
-# /v1, comme Admin > Connexions > Ollama). La cle vient de la variable d'environnement
-# `api_key_env` (.env), jamais d'ici ; sans `api_key_env`, la cle en place (saisie dans l'UI, ou
-# aucune) est gardee. Deux connexions qui servent un meme id de modele sans prefix_id se masquent :
-# Open WebUI garde le modele Ollama et lui envoie les requetes de l'autre.
-# prefix_id : les modeles de la connexion apparaissent en "<prefix_id>.<id distant>".
-# L'URL est appelee depuis le conteneur open-webui : localhost y designe le conteneur.
-# Exemple Ollama :
+# Connexions, ajoutees a cote de celles deja configurees (Ollama du compose). Chacune designe un
+# endpoint par son label : `endpoint = "cluster"` prend LLM_CLUSTER_URL et LLM_CLUSTER_API_KEY
+# de src/vivia/settings.py (.env), jamais d'ici. Reperees par leur URL : relancer
+# `make configure` met a jour la cle et la config ; sans cle, la cle en place (saisie dans l'UI,
+# ou aucune) est gardee.
+# type : "openai" (defaut, API OpenAI-compatible) ou "ollama" (API Ollama d'Open WebUI, comme
+# Admin > Connexions > Ollama : l'URL de l'endpoint sans son /v1). Deux connexions qui servent un
+# meme id de modele sans prefix_id se masquent : Open WebUI garde le modele Ollama et lui envoie
+# les requetes de l'autre. prefix_id : les modeles apparaissent en "<prefix_id>.<id distant>".
+# L'URL est appelee depuis le conteneur open-webui : `local` (localhost) y designe le conteneur,
+# pas la machine ; l'Ollama de la stack est deja branche par le compose (OLLAMA_BASE_URL).
+# Exemple, l'Ollama d'une machine GPU :
 #   [[connections]]
 #   type = "ollama"
-#   url = "http://ollama-gpu:11434"
+#   endpoint = "gpu"
 #   config = { enable = true, prefix_id = "", connection_type = "local", model_ids = [], tags = [] }
 # ---------------------------------------------------------------------------
-# OpenRouter : la connexion creee par le compose (OPENAI_API_BASE_URLS), dont la cle vient de
-# OPENROUTER_API_KEY par le compose : pas d'api_key_env, la cle en place est gardee. Sans
-# prefix_id, les modeles gardent leur id OpenRouter ("qwen/qwen3.8-27b").
+# OpenRouter. Sans prefix_id, les modeles gardent leur id OpenRouter ("qwen/qwen3.8-27b").
 [[connections]]
-url = "https://openrouter.ai/api/v1"
+endpoint = "openrouter"
 config = { enable = true, prefix_id = "", connection_type = "external", auth_type = "bearer", model_ids = [], tags = [] }
 
 # Aucune generation auxiliaire : le modele ne recoit que la question posee.

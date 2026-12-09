@@ -37,12 +37,14 @@ def document(table: str, fw: dict) -> None:
     key = fingerprint(facts)
     draft = load(STORE / "draft" / f"{table}.json", {})
     if draft.get("meta", {}).get("empreinte") != key:
+        url, api_key = llm.endpoint(settings.RETRODOC_LLM)
         text = llm.structured(
             Redaction,
-            settings.RETRODOC_LLM_URL,
+            url,
             settings.RETRODOC_MODEL,
             llm.render(PROMPTS, "system.j2"),
             llm.render(PROMPTS, "table.j2", **facts),
+            api_key,
         )
         meta = {
             "empreinte": key,

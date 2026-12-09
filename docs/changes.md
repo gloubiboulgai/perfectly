@@ -1,5 +1,20 @@
 # Journal des changements
 
+## 09/12/2026 — endpoints LLM par label
+
+- Les URL et cles des LLM sont declarees une fois dans `src/vivia/settings.py`, par label :
+  `LLM_<LABEL>_URL` (en `/v1`) et `LLM_<LABEL>_API_KEY` (`local`, `gpu`, `cluster`,
+  `openrouter`), remplies dans `.env`. `vivia.llm.endpoint(label)` les lit.
+- Le bench (`BENCH_LLM`), la retro-doc (`RETRODOC_LLM`) et les `[[connections]]` de `vivia.toml`
+  (`endpoint = "<label>"`) designent un endpoint par son label. Une connexion `type = "ollama"`
+  prend l'URL sans `/v1`. La retro-doc envoie desormais la cle de son endpoint.
+- `compose.yaml` ne declare plus la connexion OpenRouter (`OPENAI_API_BASE_URLS`,
+  `OPENAI_API_KEYS`) : `make configure` la cree et y met la cle. Seul `OLLAMA_BASE_URL` (le
+  conteneur `ollama` de la stack) reste.
+- Renommages dans `.env` : `OPENROUTER_API_KEY` -> `LLM_OPENROUTER_API_KEY`,
+  `LLM_GATEWAY_API_KEY` -> `LLM_CLUSTER_API_KEY` ; `BENCH_LLM_URL`, `RETRODOC_LLM_URL`,
+  `BENCH_API_KEY` -> `LLM_<LABEL>_URL` / `_API_KEY` et `BENCH_LLM` / `RETRODOC_LLM`.
+
 ## 08/12/2026 — lignage colonne en graphe
 
 - `trace_column` et `find_impacts` montrent les liens de valeur en graphe de colonnes

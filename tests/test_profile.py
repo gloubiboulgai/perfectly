@@ -6,7 +6,7 @@ from unittest import mock
 
 import oracledb
 
-from vivia.oracle import client
+from vivia.oracle import client, framework
 from vivia.oracle import profile as prof
 from vivia.oracle.identifiers import ObjectName
 from vivia.tools.explore import describe_table as fmt
@@ -175,3 +175,58 @@ class TextTests(unittest.TestCase):
         keys = fmt.report(obj, [("ID", "NUMBER", "N", None)], [("ID",)], uniques, None)
         self.assertIn("Cle primaire : ID\nIndex unique `UK_CODE` : CODE, PAYS", keys)
         self.assertNotIn("SYS_C", keys)
+
+    def test_report_lists_the_operations_writing_the_table_or_says_there_are_none(self) -> None:
+        obj = ObjectName("SDETRG", "P_TIERS")
+        cols = [("ID", "NUMBER", "N", None)]
+        writers = [("SDE_LOAD", "P_TIERS", "1, 3"), ("SDE_LOAD", "P_TIERS_HISTO", "1")]
+        written = fmt.report(obj, cols, [], [], None, None, writers)
+        self.assertIn("### Alimentee par", written)
+        self.assertIn("| SDE_LOAD | P_TIERS | 1, 3 |\n| SDE_LOAD | P_TIERS_HISTO | 1 |", written)
+        self.assertIn("describe_operation(flow, operation_nr, chain)", written)
+        none = fmt.report(obj, cols, [], [], None, None, [])
+        self.assertIn("Aucune operation du framework n'ecrit cette table.", none)
+        failed = fmt.report(obj, cols, [], [], None, None, "Operations non lues (ORA-00942).")
+        self.assertIn("### Alimentee par\nOperations non lues (ORA-00942).", failed)
+
+
+class WritersTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+        self.views_missing = False
+
+        def fetch(sql: str, params: dict | None = None, **kwargs: object) -> tuple[list, list]:
+            self.calls.append((sql, params or {}))
+            if sql == framework.VIEW_COLUMNS:
+                if self.views_missing:
+                    return [], []
+                return [], [(c.strip().upper(),) for c in framework.OPERATION_COLUMNS.split(",")]
+            if sql == fmt.COLUMNS:
+                return [], [("ID", "NUMBER", "N", None)]
+            if "target_table = :base" in sql:
+                return [], [("SDE_LOAD", "P_TIERS", "1, 3")]
+            return [], []
+
+        framework.columns_of.cache_clear()
+        self.addCleanup(framework.columns_of.cache_clear)  # ne pas garder les colonnes simulees
+        for patcher in (
+            mock.patch.object(client, "fetch", fetch),
+            mock.patch.object(fmt, "resolve", lambda _: ObjectName("SDEINT", "V_P_TIERS$C")),
+            mock.patch.object(fmt, "profile_of_the_day", return_value=None),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_a_view_shows_the_operations_writing_its_table_in_its_zone(self) -> None:
+        result = fmt.describe_table("SDEINT.V_P_TIERS$C")
+        self.assertIn("| SDE_LOAD | P_TIERS | 1, 3 |", result)
+        sql, params = self.calls[-1]
+        self.assertIn("validity_end_date > SYSDATE", sql)
+        self.assertIn("GROUP BY chain_name, flow_name", sql)  # une ligne par flux
+        self.assertEqual(params, {"base": "P_TIERS", "zone": "SDE%"})
+
+    def test_unreadable_framework_views_do_not_break_the_description(self) -> None:
+        self.views_missing = True
+        result = fmt.describe_table("SDEINT.V_P_TIERS$C")
+        self.assertIn("| `ID` | NUMBER |", result)
+        self.assertIn("Operations non lues (vue SQMINT.V_M_OPERATION_ALL introuvable", result)

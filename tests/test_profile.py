@@ -179,10 +179,15 @@ class TextTests(unittest.TestCase):
     def test_report_lists_the_operations_writing_the_table_or_says_there_are_none(self) -> None:
         obj = ObjectName("SDETRG", "P_TIERS")
         cols = [("ID", "NUMBER", "N", None)]
-        writers = [("SDE_LOAD", "P_TIERS", 1, "Alimente P_TIERS")]
+        writers = [
+            ("SDE_LOAD", "P_TIERS", 1, "Alimente P_TIERS"),
+            ("SDE_LOAD", "P_TIERS", 3, None),
+            ("SDE_LOAD", "P_TIERS_HISTO", 1, "Historise"),
+        ]
         written = fmt.report(obj, cols, [], [], None, None, writers)
         self.assertIn("### Alimentee par", written)
-        self.assertIn("| SDE_LOAD | P_TIERS | 1 | Alimente P_TIERS |", written)
+        self.assertIn("| SDE_LOAD | P_TIERS | 1 (Alimente P_TIERS), 3 |", written)  # un flux
+        self.assertIn("| SDE_LOAD | P_TIERS_HISTO | 1 (Historise) |", written)
         self.assertIn("describe_operation(flow, operation_nr, chain)", written)
         none = fmt.report(obj, cols, [], [], None, None, [])
         self.assertIn("Aucune operation du framework n'ecrit cette table.", none)
@@ -219,7 +224,7 @@ class WritersTests(unittest.TestCase):
 
     def test_a_view_shows_the_operations_writing_its_table_in_its_zone(self) -> None:
         result = fmt.describe_table("SDEINT.V_P_TIERS$C")
-        self.assertIn("| SDE_LOAD | P_TIERS | 1 | Alimente P_TIERS |", result)
+        self.assertIn("| SDE_LOAD | P_TIERS | 1 (Alimente P_TIERS) |", result)
         sql, params = self.calls[-1]
         self.assertIn("validity_end_date > SYSDATE", sql)
         self.assertEqual(params, {"base": "P_TIERS", "zone": "SDE%"})

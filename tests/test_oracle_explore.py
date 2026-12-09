@@ -150,7 +150,7 @@ class OracleExploreTests(unittest.TestCase):
     def test_describe_table_names_the_operations_writing_the_table(self) -> None:
         # init.sql : P_TIERS est ecrite par SDE_LOAD.P_TIERS op 1, plus une version perimee.
         result = describe_table("SDEINT.V_P_TIERS")
-        self.assertIn("| SDE_LOAD | P_TIERS | 1 | Alimente P_TIERS (version courante) |", result)
+        self.assertIn("| SDE_LOAD | P_TIERS | 1 (Alimente P_TIERS (version courante)) |", result)
         self.assertNotIn("Version perimee", result)
         self.assertIn("Aucune operation du framework", describe_table("SDAINT.V_TIERS"))
 

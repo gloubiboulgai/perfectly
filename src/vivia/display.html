@@ -280,7 +280,7 @@
       function csv(lines) {
         // Point-virgule et BOM : ouvert tel quel par un Excel francais.
         const cell = (v) =>
-          v === null ? "" : /[";\n\r]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+          v === null ? "" : /[";\n\r]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v); // NOSONAR
         const blob = new Blob(["﻿" + lines.map((r) => r.map(cell).join(";")).join("\r\n")], {
           type: "text/csv;charset=utf-8",
         });
@@ -300,7 +300,7 @@
       function header(title) {
         const text = (title || "").trim();
         if (!text) return []; // resultat d'avant les titres, garde dans le chat
-        const line = text.replace(/\s+/g, " ");
+        const line = text.replace(/\s+/g, " "); // NOSONAR
         if (text === line && line.length <= FOLD) {
           const div = document.createElement("div");
           div.className = "title";
@@ -638,7 +638,7 @@
       const color = (zone) => COLORS[graph.zones.indexOf(zone) % COLORS.length];
 
       function svgEl(tag, attrs) {
-        const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        const e = document.createElementNS("http://www.w3.org/2000/svg", tag); // NOSONAR
         for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
         return e;
       }

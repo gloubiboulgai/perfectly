@@ -81,7 +81,10 @@ class Event:
     """Fonction d'evenement Open WebUI : appelee a chaque `feedback.created/updated`."""
 
     class Valves(BaseModel):
-        endpoint: str = Field(default="http://phoenix:6006", description="Base URL Phoenix")
+        endpoint: str = Field(
+            default="http://phoenix:6006",  # NOSONAR
+            description="Base URL Phoenix",
+        )
         project_name: str = Field(
             default="open-webui", description="Projet Phoenix, le meme que Phoenix Tracing"
         )

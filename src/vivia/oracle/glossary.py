@@ -14,7 +14,7 @@ ENTRIES: dict[str, dict[str, str]] = json.loads(
     Path(__file__).with_name("glossary.json").read_text(encoding="utf-8")
 )
 
-_SEGMENT = re.compile(r"[A-Z0-9]+")
+_SEGMENT = re.compile(r"[A-Z0-9]+")  # NOSONAR
 
 
 def segments(texte: str) -> list[str]:

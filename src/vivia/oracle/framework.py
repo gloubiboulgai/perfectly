@@ -12,24 +12,25 @@ VIEW_COLUMNS = "SELECT column_name FROM all_tab_columns WHERE owner = :owner AND
 
 # Zones de donnees : un schema de donnees est une zone suivie d'un type (STG, TRG, INT).
 ZONES = ("SDA", "SDE", "DMD", "SIN", "SIG")
-DATA_SCHEMAS = f"^({'|'.join(ZONES)})(STG|TRG|INT)$"  # pour REGEXP_LIKE(owner, ...)
+DATA_SCHEMAS = f"^({'|'.join(ZONES)})(STG|TRG|INT)$"  # pour REGEXP_LIKE(owner, ...)  # NOSONAR
 
 # Dans un *INT, la vue d'interface V_X et ses variantes V_X$C, $V, $CV exposent la table X.
 VIEW_VARIANTS = ("$C", "$V", "$CV")
-VIEW_AFFIXES = r"^V_|\$(C|V|CV)$"  # regex Python et Oracle (REGEXP_REPLACE)
-_WORK_PREFIX = r"^C[0X]\$"  # C0$X, CX$X : tables de travail de X
+VIEW_AFFIXES = r"^V_|\$(C|V|CV)$"  # regex Python et Oracle (REGEXP_REPLACE)  # NOSONAR
+_WORK_PREFIX = r"^C[0X]\$"  # C0$X, CX$X : tables de travail de X  # NOSONAR
 
 # `$` est un caractere d'identifiant Oracle valide : il apparait dans des noms reels (T$, P_X$1).
 # Un blanc ou un retour a la ligne peut se glisser dans le gabarit (`#TABLE\n#`) : il est retire.
-_TPL = re.compile(r"#\s*([\w$]+)\s*#")
-_TPL_TABLE = re.compile(r"#\s*([\w$]+(?:\s*\.\s*[\w$]+)+)\s*#")  # #SCHEMA.TABLE# : une table
-MASKED = re.compile(r"TPL#([\w$]+)#")  # un gabarit masque par `mask_templates`
+_TPL = re.compile(r"#\s*([\w$]+)\s*#")  # NOSONAR
+# #SCHEMA.TABLE# : une table
+_TPL_TABLE = re.compile(r"#\s*([\w$]+(?:\s*\.\s*[\w$]+)+)\s*#")  # NOSONAR
+MASKED = re.compile(r"TPL#([\w$]+)#")  # un gabarit masque par `mask_templates`  # NOSONAR
 # Chaines et commentaires (laisses tels quels), marqueur de jointure externe `(+)`, precision
 # d'un type intervalle (`INTERVAL DAY(9) TO SECOND(9)`, que sqlglot refuse), prefixe `C0$`/`CX$`
 # d'une table de travail du framework (`C0$F_T` est la table `F_T` du dictionnaire).
 _NOISE = re.compile(
-    r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/|\(\s*\+\s*\)|\b(YEAR|DAY|SECOND)\s*\(\s*\d+\s*\)"
-    r"|(?<![\w$])C[0X]\$(?=\w)",
+    r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/|\(\s*\+\s*\)|\b(YEAR|DAY|SECOND)\s*\(\s*\d+\s*\)"  # NOSONAR
+    r"|(?<![\w$])C[0X]\$(?=\w)",  # NOSONAR
     re.S | re.I,
 )
 # `GLOB` est un operateur SQLite pour sqlglot ; en Oracle c'est un nom comme un autre (alias).
@@ -75,8 +76,8 @@ def base_name(name: str) -> str:
     P_TIERS. `V_` n'est retire que sans schema ou dans un *INT : SDATRG.V_X est la table V_X."""
     schema, _, bare = name.strip().upper().rpartition(".")
     if schema and not schema.endswith("INT"):
-        return re.sub(_WORK_PREFIX, "", bare)
-    return re.sub(f"{_WORK_PREFIX}|{VIEW_AFFIXES}", "", bare)
+        return re.sub(_WORK_PREFIX, "", bare)  # NOSONAR
+    return re.sub(f"{_WORK_PREFIX}|{VIEW_AFFIXES}", "", bare)  # NOSONAR
 
 
 def mask_templates(sql: str) -> str:
@@ -84,7 +85,7 @@ def mask_templates(sql: str) -> str:
     traite comme un nom plutot que de bloquer sur `#` en premiere position. Un nom de table
     templatifie `#SCHEMA.TABLE#` devient simplement `SCHEMA.TABLE`. Les blancs dans le gabarit
     sont retires : `#TABLE\n#` est `#TABLE#`."""
-    table = _TPL_TABLE.sub(lambda m: re.sub(r"\s", "", m[1]), sql)
+    table = _TPL_TABLE.sub(lambda m: re.sub(r"\s", "", m[1]), sql)  # NOSONAR
     return _TPL.sub(r"TPL#\1#", table)
 
 

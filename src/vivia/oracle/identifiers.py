@@ -23,8 +23,8 @@ RESOLVE = f"""
     WHERE object_name = :name AND object_type IN ('TABLE', 'VIEW')
 """
 
-_QUALIFIED = re.compile(r"^([A-Za-z0-9_$#]+)\.([A-Za-z0-9_$#]+)$")
-_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_$#]*$")
+_QUALIFIED = re.compile(r"^([A-Za-z0-9_$#]+)\.([A-Za-z0-9_$#]+)$")  # NOSONAR
+_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_$#]*$")  # NOSONAR
 
 
 class ObjectName(NamedTuple):

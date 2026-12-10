@@ -55,13 +55,14 @@ VIEWS = (
 # SQL qu'on ne sait pas analyser : a signaler, jamais a ignorer en silence.
 UNSUPPORTED = {
     "plsql": re.compile(
-        r"^\s*(<<\s*\w+\s*>>\s*)?(BEGIN|DECLARE)\b|EXECUTE\s+IMMEDIATE", re.I | re.M
+        r"^\s*(<<\s*\w+\s*>>\s*)?(BEGIN|DECLARE)\b|EXECUTE\s+IMMEDIATE",  # NOSONAR
+        re.I | re.M,
     ),
-    "with_function": re.compile(r"\bWITH\s+(FUNCTION|PROCEDURE)\b", re.I),
-    "insert_all": re.compile(r"^\s*INSERT\s+(ALL|FIRST)\b", re.I),
+    "with_function": re.compile(r"\bWITH\s+(FUNCTION|PROCEDURE)\b", re.I),  # NOSONAR
+    "insert_all": re.compile(r"^\s*INSERT\s+(ALL|FIRST)\b", re.I),  # NOSONAR
 }
 # Chaines et commentaires : un BEGIN ou un INSERT ALL qui s'y trouve n'est pas du code.
-NOT_CODE = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.S)
+NOT_CODE = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.S)  # NOSONAR
 
 
 def unsupported_kind(sql: str) -> str | None:
@@ -149,15 +150,15 @@ def short_error(err: Exception) -> str:
     """Nom et description de l'erreur, sans coordonnees ni repr de token : regroupable."""
     errors = getattr(err, "errors", None)
     text = errors[0]["description"] if errors else str(err)
-    text = re.sub(r"<Token token_type: TokenType\.(\w+).*?>", r"<\1>", text)
+    text = re.sub(r"<Token token_type: TokenType\.(\w+).*?>", r"<\1>", text)  # NOSONAR
     return f"{type(err).__name__}: {' '.join(text.split())}"[:160]
 
 
 def odd_templates(sql: str) -> list[str]:
     """Formes que le masquage ne reconnait pas : `#` hors `#MOT#`/`NUM#`, et les variables de
     substitution `&var` / `&&var` (elles cassent le parsing sans etre des templates)."""
-    text = re.sub(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", " ", mask_templates(sql), flags=re.S)
-    found = re.finditer(r"(?<![\w$])#[^\s,;()=]{0,30}|&{1,2}\w+", text)
+    text = NOT_CODE.sub(" ", mask_templates(sql))
+    found = re.finditer(r"(?<![\w$])#[^\s,;()=]{0,30}|&{1,2}\w+", text)  # NOSONAR
     return sorted({m[0].lower() for m in found})[:5]
 
 

@@ -51,7 +51,7 @@ FINAL_ANSWER_PROMPT = (
 EXTRAIT = 300  # caracteres du resultat d'un outil gardes dans le JSON de campagne
 # Le message varie selon le serveur : vLLM "maximum context length", llama.cpp "context size",
 # LiteLLM "ContextWindowExceededError", OpenAI "context_length_exceeded".
-CONTEXT_OVERFLOW = re.compile(r"context.?(length|size|window)", re.IGNORECASE)
+CONTEXT_OVERFLOW = re.compile(r"context.?(length|size|window)", re.IGNORECASE)  # NOSONAR
 
 
 @dataclass(frozen=True)

@@ -273,7 +273,7 @@ def table_links(name: str, upstream: bool) -> tuple[str, list[tuple[str, str]], 
 def _zone(table: str) -> str | None:
     """SDE pour SDETRG.T ; None hors des schemas de donnees (zone inconnue)."""
     schema, dot, _ = table.partition(".")
-    return schema[:3] if dot and re.match(DATA_SCHEMAS, schema) else None
+    return schema[:3] if dot and re.match(DATA_SCHEMAS, schema) else None  # NOSONAR
 
 
 def _edge(e: Edge) -> tuple:

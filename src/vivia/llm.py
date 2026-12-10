@@ -11,7 +11,7 @@ OpenAI-compatible ne le transmet pas et le defaut est trop court pour le SQL des
 from functools import cache
 
 import httpx
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 from pydantic import BaseModel, ValidationError
 
 TIMEOUT = 3600
@@ -20,9 +20,11 @@ RETRIES = 3  # essais pour obtenir un JSON valide ; entre deux, l'erreur repart 
 
 @cache
 def _templates(folder: str) -> Environment:
-    """Les templates d'un dossier, charges une fois. Une variable absente leve."""
+    """Les templates d'un dossier, charges une fois. Une variable absente leve.
+    Echappement HTML pour .html/.xml seulement : les prompts .j2 gardent le SQL tel quel."""
     return Environment(
         loader=FileSystemLoader(folder),
+        autoescape=select_autoescape(),
         undefined=StrictUndefined,
         trim_blocks=True,
         lstrip_blocks=True,

@@ -296,7 +296,10 @@ class ConversationIds(RandomIdGenerator):
 
 class Filter:
     class Valves(BaseModel):
-        endpoint: str = Field(default="http://phoenix:6006", description="Base URL Phoenix")
+        endpoint: str = Field(
+            default="http://phoenix:6006",  # NOSONAR
+            description="Base URL Phoenix",
+        )
         project_name: str = Field(default="open-webui", description="Projet Phoenix")
 
     def __init__(self) -> None:

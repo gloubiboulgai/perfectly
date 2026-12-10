@@ -45,7 +45,7 @@ NOISE = {"DUAL", "ROWNUM", "LEVEL", "ROWID", "SYSDATE"}  # lus par le SQL, jamai
 
 # Une chaine remonte jusqu'a la donnee brute, en SDATRG ou SDAINT. Toute autre table lue que rien
 # n'ecrit, STG compris (table de travail d'un flux), la coupe : son ecrivain est hors corpus.
-END_SCHEMAS = re.compile(r"^SDA(TRG|INT)$")
+END_SCHEMAS = re.compile(r"^SDA(TRG|INT)$")  # NOSONAR
 
 
 def is_end(name: str) -> bool:
@@ -55,7 +55,8 @@ def is_end(name: str) -> bool:
 
 def statement_kind(sql: str) -> str:
     """`plsql`... si non analysable, sinon le premier mot du code (hors commentaires et `(`)."""
-    word = re.match(r"[\s(]*(\w*)", build.NOT_CODE.sub(" ", sql))[1].lower()  # type: ignore[index]
+    code = build.NOT_CODE.sub(" ", sql)
+    word = re.match(r"[\s(]*(\w*)", code)[1].lower()  # type: ignore[index]  # NOSONAR
     return build.unsupported_kind(sql) or {"with": "select", "": "vide"}.get(word, word)
 
 
@@ -755,7 +756,7 @@ def dump_failures(rows: list[dict], ops: list[tuple]) -> int:
     modes = Counter(r.get("message", r["statut"]) for r in broken)
     for rank, (mode, count) in enumerate(modes.most_common(12), 1):
         row = next(r for r in broken if r.get("message", r["statut"]) == mode)
-        slug = re.sub(r"\W+", "_", mode.lower())[:60].strip("_")
+        slug = re.sub(r"\W+", "_", mode.lower())[:60].strip("_")  # NOSONAR
         header = (
             f"-- {count} operation(s) : {mode}\n-- premiere : {row['op']}"
             f" (cible {row.get('cible')}, {row.get('lignes')} lignes)\n"

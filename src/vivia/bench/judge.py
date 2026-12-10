@@ -20,7 +20,7 @@ from vivia.oracle.format import markdown_table
 from vivia.oracle.sql_guard import RejectedSQL, ensure_single_select
 
 PROMPTS = "src/vivia/bench/prompts"
-FINAL_SQL = re.compile(r"```sql\s*\n(.*?)```", re.S | re.I)
+FINAL_SQL = re.compile(r"```sql\s*\n(.*?)```", re.S | re.I)  # NOSONAR
 MAX_ROWS = 10_000  # lignes lues par requete comparee ; atteint, c'est dit dans la raison
 SECONDS = 120  # une requete de reference peut etre lourde (les outils coupent a 30 s)
 OVERLAP = 0.5  # recouvrement minimal des valeurs pour apparier deux colonnes

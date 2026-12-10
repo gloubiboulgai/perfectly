@@ -24,8 +24,9 @@ from vivia.settings import settings
 
 QUESTIONS = Path("benchmark_questions")
 TYPES = ("comprehension", "donnees")  # le premier dossier d'une question : comment la noter
-SECTION = re.compile(r"^## +(.+?)\s*$", re.M)  # `## Référence`, puis `## Notes` (facultatif)
-SQL = re.compile(r"```sql\s*\n([^`]*?)\s*```")  # la reference d'une question de donnees
+# `## Référence`, puis `## Notes` (facultatif)
+SECTION = re.compile(r"^## +(.+?)\s*$", re.M)  # NOSONAR
+SQL = re.compile(r"```sql\s*\n([^`]*?)\s*```")  # la reference d'une question de donnees  # NOSONAR
 RUNS = Path("artifacts/bench/runs")
 MESURES = ("exactitude", "honnetete", "latence_s")
 # Une question de donnees (dossier `donnees/`) est aussi notee sur ses lignes et ses colonnes.

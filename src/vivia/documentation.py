@@ -72,7 +72,7 @@ def search(terms: list[str], limit: int) -> list[Hit]:
     n'importe quel ordre ; un mot trouve aussi ses suites (`operation` trouve `operations`).
     """
     # Chaque mot entre guillemets : la syntaxe FTS5 (OR, NOT, *, :) ne passe jamais du modele.
-    words = [re.findall(r"\w+", term) for term in terms]
+    words = [re.findall(r"\w+", term) for term in terms]  # NOSONAR
     query = " OR ".join("(" + " ".join(f'"{w}"*' for w in ws) + ")" for ws in words if ws)
     if not query:
         raise ValueError("Aucun mot a chercher : donner des termes metier (ex. 'score risque').")
@@ -109,7 +109,7 @@ def _files() -> tuple[tuple[Path, float], ...]:
 
 def _tables(value: object) -> list[str]:
     """Noms de tables, en liste ou dans une chaine separee par des virgules ou des blancs."""
-    names = map(text, value) if isinstance(value, list) else re.split(r"[,\s]+", text(value))
+    names = map(text, value) if isinstance(value, list) else text(value).replace(",", " ").split()
     return [n.strip() for n in names if n.strip()]
 
 

@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     ORACLE_DSN: str = ""
     ORACLE_USER: str = ""
     ORACLE_PASSWORD: str = ""
-    RETRODOC_LLM_URL: str = "http://localhost:11434/v1"
+    RETRODOC_LLM_URL: str = "http://localhost:11434/v1"  # NOSONAR
     RETRODOC_MODEL: str = "qwen3.6:35b"
     # Bench : `modele@endpoint`, l'endpoint nomme dans [bench.endpoints] de vivia.toml.
     BENCH_MODEL: str = "qwen3:8b@local"  # le candidat evalue

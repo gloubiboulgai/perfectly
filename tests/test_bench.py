@@ -1,6 +1,5 @@
 """Bench sans appel reseau : dataset, boucle d'outils, notation, rapport."""
 
-import argparse
 import contextlib
 import io
 import json
@@ -491,7 +490,7 @@ class CampaignTests(unittest.TestCase):
             mock.patch.object(cli.harness, "ask", return_value=answer),
             mock.patch.object(cli.judge, "score", return_value=scores),
         ):
-            rendus = cli.campaign(questions, CANDIDAT)
+            rendus = cli.campaign(questions, CANDIDAT, "juge@local")
             self.assertEqual(next(rendus)["id"], "a")
             self.assertEqual(next(rendus)["id"], "b")
 
@@ -505,7 +504,7 @@ class CampaignTests(unittest.TestCase):
             mock.patch.object(cli.harness, "ask", return_value=answer) as ask,
             mock.patch.object(cli.judge, "score", return_value=scores),
         ):
-            results = list(cli.campaign(questions, CANDIDAT, repeat=2))
+            results = list(cli.campaign(questions, CANDIDAT, "juge@local", repeat=2))
         self.assertEqual(ask.call_args_list[0].args, ("a ?", CANDIDAT))
         # Tout le dataset par essai : interrompu, le run a deja vu chaque question.
         self.assertEqual([(r["id"], r["essai"]) for r in results],
@@ -545,16 +544,11 @@ class CampaignTests(unittest.TestCase):
             "latence_s": 3.17, "tokens": 2000, "appels_outils": 1.0,
         })  # fmt: skip
 
-    def args(self, **options: object) -> argparse.Namespace:
-        defaut = {"model": None, "mcp": None, "prompt": None, "tools": None,
-                  "no_subagents": False, "temperature": 0.0, "repeat": 1,
-                  "questions": "*"}  # fmt: skip
-        return argparse.Namespace(**(defaut | options))
-
     def test_la_grille_croise_modeles_serveurs_et_prompts(self) -> None:
         with old_server() as path:
             modeles = ["a@local", "b@local"]
-            found = cli.candidates(self.args(model=modeles, mcp=[harness.SERVER, path]))
+            config = cli.Campaign(models=modeles, servers=[harness.SERVER, path])
+            found = cli.candidates(config, Path("c.toml"))
         grille = [
             ("a@local", harness.SERVER),
             ("a@local", path),
@@ -567,28 +561,43 @@ class CampaignTests(unittest.TestCase):
         self.assertTrue(candidat.subagents)  # comme en prod
         self.assertEqual(meta["outils"], ["old_tool", "view_skill", "read_skill_file"])
         self.assertEqual((meta["prompt"], meta["essais"]), (str(harness.PROMPT), 1))
-        self.assertEqual(meta["juge"], cli.settings.BENCH_JUDGE_MODEL)
-        # Les defauts : un seul candidat, BENCH_MODEL avec le serveur du depot.
-        [(seul, _)] = cli.candidates(self.args(no_subagents=True, temperature=0.7))
-        self.assertEqual((seul.model, seul.server), (cli.settings.BENCH_MODEL, harness.SERVER))
+        self.assertEqual(meta["juge"], "qwen3.6:35b@local")
+        # Le run garde toute la campagne, defauts compris.
+        self.assertEqual(meta["campagne"], {"fichier": "c.toml", **config.model_dump()})
+        # Les defauts : un seul candidat, avec le serveur du depot.
+        config = cli.Campaign(subagents=False, temperature=0.7)
+        [(seul, _)] = cli.candidates(config, Path("c.toml"))
+        self.assertEqual((seul.model, seul.server), ("qwen3:8b@local", harness.SERVER))
         self.assertEqual((seul.subagents, seul.temperature), (False, 0.7))
 
     def test_une_grille_fautive_s_arrete_avant_la_premiere_question(self) -> None:
         with mock.patch.object(cli.harness, "ask") as ask:
-            for options in ({"mcp": [harness.SERVER, "vivia_old.mcp.serveur"]},
-                            {"tools": "describ_table"}, {"model": ["qwen3:8b"]},
-                            {"model": ["qwen3:8b@absent"]}):  # fmt: skip
-                with self.assertRaises(SystemExit):
-                    cli.candidates(self.args(**options))
-            # Le juge aussi : son endpoint est verifie avec ceux des candidats.
-            with (
-                mock.patch.object(cli.settings, "BENCH_JUDGE_MODEL", "qwen3.6:35b"),
-                self.assertRaises(SystemExit),
-            ):
-                cli.candidates(self.args())
+            for options in ({"servers": [harness.SERVER, "vivia_old.mcp.serveur"]},
+                            {"tools": ["describ_table"]}, {"models": ["qwen3:8b"]},
+                            {"models": ["qwen3:8b@absent"]},
+                            {"judge": "qwen3.6:35b"}):  # fmt: skip
+                with self.subTest(options), self.assertRaises(SystemExit):
+                    cli.candidates(cli.Campaign.model_validate(options), Path("c.toml"))
             with self.assertRaises(FileNotFoundError):
-                cli.candidates(self.args(prompt=["absent.md"]))
+                cli.candidates(cli.Campaign(prompts=["absent.md"]), Path("c.toml"))
         ask.assert_not_called()
+
+    def test_une_campagne_fautive_s_arrete_a_la_lecture(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.toml"
+            for texte in ('model = ["a@local"]', 'models = "a@local"', "models = []",
+                          "repeat = 0", "repeat = "):  # fmt: skip
+                path.write_text(texte, encoding="utf-8")
+                with self.subTest(texte), self.assertRaises(SystemExit) as erreur:
+                    cli.load(path)
+                self.assertIn(str(path), str(erreur.exception))
+
+    def test_les_campagnes_du_depot_se_lisent(self) -> None:
+        # default.toml montre la vraie valeur de chaque cle : il ne peut pas deriver du code.
+        self.assertEqual(cli.load(Path("benchmark_campaigns/default.toml")), cli.Campaign())
+        for path in sorted(Path("benchmark_campaigns").glob("*.toml")):
+            with self.subTest(path.name):
+                cli.load(path)
 
 
 class CompareTests(unittest.TestCase):

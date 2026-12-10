@@ -5,7 +5,7 @@ systeme est un fichier, les outils sont ceux d'un serveur MCP importe (celui du 
 defaut), et la boucle d'appels d'outils tourne ici. Ce que mesure le bench est donc attribuable
 a ce qu'on change, pas a la version d'Open WebUI.
 
-Une chaine, une commande (`vivia-bench`), un run par candidat :
+Une chaine, une commande (`vivia-bench <campagne.toml>`), un run par candidat :
 
     benchmark_questions/  ->  harness.ask  ->  judge.score  ->  rapport  ->  compare
     le dataset                la reponse       les notes                    les runs entre eux

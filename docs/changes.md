@@ -1,5 +1,20 @@
 # Journal des changements
 
+## 10/12/2026 — bench : une campagne TOML, plus d'options
+
+- `vivia-bench <campagne.toml>` : la campagne (`benchmark_campaigns/`) est la seule
+  configuration du bench. Cles : `models`, `judge`, `servers`, `prompts`, `tools`, `subagents`,
+  `questions`, `repeat`, `temperature` (`Campaign` de `bench/cli.py`) ; une cle absente prend sa
+  valeur par defaut, une cle inconnue ou une valeur du mauvais type arrete tout a la lecture.
+- `benchmark_campaigns/default.toml` montre chaque cle avec sa valeur par defaut (un test
+  verifie qu'il ne derive pas du code), `make bench` le lance ; `local-vs-cluster.toml` en est
+  un exemple.
+- La `meta` d'un run garde la campagne (`campagne` : fichier et valeurs, defauts compris).
+- Le juge fait partie de la campagne : `BENCH_MODEL` et `BENCH_JUDGE_MODEL` quittent
+  `vivia.settings` et `.env`, qui ne disent plus que ou sont les LLM. Les options `--model`,
+  `--mcp`, `--prompt`, `--tools`, `--no-subagents`, `--questions`, `--repeat`, `--temperature`
+  disparaissent.
+
 ## 09/12/2026 — endpoints LLM par label, dans `settings.py`
 
 - Les URL et cles des LLM sont declarees une fois dans `src/vivia/settings.py`, par label :

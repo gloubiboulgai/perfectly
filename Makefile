@@ -4,6 +4,6 @@ down:      ; docker compose down
 logs:      ; docker compose logs -f
 configure: ; uv run --env-file .env --group ops vivia-configure
 backfill-feedback: ; uv run --env-file .env --group ops vivia-feedback-backfill
-bench:     ; uv run --env-file .env --group dev vivia-bench
+bench:     ; uv run --env-file .env --group dev vivia-bench benchmark_campaigns/default.toml
 lint:      ; uv run ruff check . && uv run ruff format --check .
 test:      ; uv run pytest -q

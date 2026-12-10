@@ -1,0 +1,26 @@
+# Campagne de reference : `make bench`. Toutes les cles, avec leur valeur par defaut
+# (src/vivia/bench/cli.py, `Campaign`) : une cle absente d'une campagne prend cette valeur.
+# Copier ce fichier pour une nouvelle campagne et ne garder que ce qui change.
+
+# Candidats, modele@endpoint (endpoints : LLM_<LABEL>_URL de src/vivia/settings.py et .env).
+models = ["qwen3:8b@local"]
+# Le juge, plus fort que les candidats ; il garde son endpoint quel que soit le leur.
+judge = "qwen3.6:35b@local"
+# Serveurs MCP dont les outils sont offerts, chemin Python de l'objet FastMCP.
+servers = ["vivia.mcp.mcp"]
+# Prompts systeme, un fichier chacun. Le run garde le chemin, pas le contenu : une variante est
+# un autre fichier.
+prompts = ["src/openwebui/prompts/agent.md"]
+# models x servers x prompts : un run par combinaison.
+
+# Outils offerts, par nom (absent : tous ceux du serveur). Ex. ["describe_table", "run_select"].
+# tools = []
+# `delegate_task` offert, comme en prod.
+subagents = true
+# Motif sur l'id des questions de benchmark_questions/ (ex. "donnees/incident/*").
+questions = "*"
+# Essais par question.
+repeat = 1
+# Temperature du candidat : 0, les essais sont presque identiques ; celle de la prod mesure la
+# stabilite des reponses.
+temperature = 0.0

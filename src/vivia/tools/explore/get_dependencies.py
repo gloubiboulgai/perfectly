@@ -9,19 +9,14 @@ from vivia.tools import tool
 
 # --- queries ---
 
-# Liens en cours de validite (le flux porte le nom de sa table), avec la zone de chaque bout :
-# une table finale n'est jamais source, sa zone vient de target_application_code. Tout le
-# lignage declare est lu d'un coup puis parcouru en memoire : un seul aller-retour, cycles
-# compris.
+# Liens declares (le flux porte le nom de sa table), avec la zone de chaque bout : une table
+# finale n'est jamais source, sa zone vient de target_application_code. V_M_TRAC_DATA_ALL n'a
+# pas de validity_end_date : aucun filtre de validite. Tout le lignage declare est lu d'un coup
+# puis parcouru en memoire : un seul aller-retour, cycles compris.
 # shortcut: tout V_M_TRAC_DATA en memoire a chaque appel ; passer a un parcours par niveau en
 # SQL si la vue depasse MAX_EDGES liens.
-EDGES = (
-    "SELECT DISTINCT source_application_code, source_name, target_application_code, "
-    "target_name FROM ({source}) WHERE validity_end_date > SYSDATE"
-)
-COLUMNS = (
-    "source_application_code, source_name, target_application_code, target_name, validity_end_date"
-)
+EDGES = "SELECT DISTINCT * FROM ({source})"
+COLUMNS = "source_application_code, source_name, target_application_code, target_name"
 MAX_EDGES = 200_000
 
 # --- tool ---

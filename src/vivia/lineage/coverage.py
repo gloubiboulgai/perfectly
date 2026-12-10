@@ -36,10 +36,8 @@ VIEW_DEPENDENCIES = (
     f"WHERE d.type = 'VIEW' AND REGEXP_LIKE(d.owner, '{framework.DATA_SCHEMAS}') "
     "AND d.referenced_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW', 'SYNONYM')"
 )
-# Toutes les sources declarees, par cible.
-TRAC_DATA_ALL = (
-    "SELECT DISTINCT target_name, source_name FROM ({source}) WHERE validity_end_date > SYSDATE"
-)
+# Toutes les sources declarees, par cible (V_M_TRAC_DATA_ALL n'a pas de validity_end_date).
+TRAC_DATA_ALL = "SELECT DISTINCT * FROM ({source})"
 
 NOISE = {"DUAL", "ROWNUM", "LEVEL", "ROWID", "SYSDATE"}  # lus par le SQL, jamais dans TRAC_DATA
 
@@ -734,9 +732,9 @@ def view_dependencies() -> set[tuple[str, str]]:
 
 
 def declared_sources() -> dict[str, set[str]]:
-    """{cible: {sources}} declarees dans V_M_TRAC_DATA (versions en cours)."""
+    """{cible: {sources}} declarees dans V_M_TRAC_DATA."""
     sql = TRAC_DATA_ALL.format(
-        source=framework.select(framework.TRAC_DATA, "source_name, target_name, validity_end_date")
+        source=framework.select(framework.TRAC_DATA, "target_name, source_name")
     )
     trac: dict[str, set[str]] = {}
     for target, source in client.fetch(sql, max_rows=ALL, max_seconds=LOAD_SECONDS)[1]:

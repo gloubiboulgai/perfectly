@@ -6,7 +6,7 @@ directement P_FLUX, 2 s'il lit un flux de niveau 1, etc.).
 
 ```sql
 SELECT chain_name, target_name AS flux, MIN(LEVEL) AS niveau
-FROM (SELECT * FROM sqmint.v_m_trac_data_all WHERE validity_end_date > SYSDATE)
+FROM sqmint.v_m_trac_data_all
 START WITH source_name = 'P_FLUX'
 CONNECT BY NOCYCLE PRIOR target_name = source_name
 GROUP BY chain_name, target_name

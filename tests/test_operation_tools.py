@@ -31,12 +31,16 @@ TRAC = [
 ]
 
 
-REAL_COLUMNS = [  # colonnes des vues du framework en prod
-    "CHAIN_NAME", "FLOW_NAME", "OPERATION_NR", "OPERATION", "OPERATION_DESCRIPTION",
-    "TARGET_SCHEMA", "TARGET_TABLE", "VALIDITY_END_DATE", "INSTRUCTION",
-    "SOURCE_APPLICATION_CODE", "SOURCE_NAME", "TARGET_APPLICATION_CODE", "TARGET_NAME",
-    "TARGET_TYPE",
-]  # fmt: skip
+REAL_COLUMNS = {  # colonnes des vues du framework en prod
+    "V_M_OPERATION_ALL": [
+        "CHAIN_NAME", "FLOW_NAME", "OPERATION_NR", "OPERATION", "OPERATION_DESCRIPTION",
+        "TARGET_SCHEMA", "TARGET_TABLE", "VALIDITY_END_DATE", "INSTRUCTION",
+    ],
+    "V_M_TRAC_DATA_ALL": [  # pas de VALIDITY_END_DATE
+        "CHAIN_NAME", "SOURCE_APPLICATION_CODE", "SOURCE_NAME", "TARGET_TYPE",
+        "TARGET_APPLICATION_CODE", "TARGET_NAME",
+    ],
+}  # fmt: skip
 
 
 class OperationToolsTests(unittest.TestCase):
@@ -52,8 +56,8 @@ class OperationToolsTests(unittest.TestCase):
             params = params or {}
             self.calls.append((sql, params))
             if sql == framework.VIEW_COLUMNS:
-                return [], [(c,) for c in REAL_COLUMNS]
-            if "SELECT DISTINCT source_application_code" in sql:
+                return [], [(c,) for c in REAL_COLUMNS[params["name"]]]
+            if "source_application_code" in sql:
                 return [], TRAC
             last = 3 if "REGEXP_COUNT" in sql else SQL
             return [], [(*OP, last)]
@@ -130,11 +134,11 @@ class OperationToolsTests(unittest.TestCase):
         self.assertIn("Tables finales (1) : `D_OPE` (DMD)", result)  # jamais source
         self.assertIn("- Niveau 1 (2) : `P_TIERS` (SDE), `REF` (SDA)", result)
 
-    def test_dependencies_are_one_select_on_the_current_links(self) -> None:
+    def test_dependencies_are_one_select_without_validity_filter(self) -> None:
         get_dependencies("F_OPE")
         reads = [sql for sql, _ in self.calls if "source_name" in sql]
         self.assertEqual(len(reads), 1)
-        self.assertIn("WHERE validity_end_date > SYSDATE", reads[0])
+        self.assertNotIn("validity_end_date", reads[0])  # absente de V_M_TRAC_DATA_ALL
 
     def test_a_long_lineage_is_cut_for_the_model_only(self) -> None:
         with mock.patch("vivia.lineage.tables.MAX_CHARS", 180):

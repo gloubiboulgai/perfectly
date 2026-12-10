@@ -16,7 +16,7 @@ def framework() -> dict:
     """TRAC_DATA (noms du framework, sans schema), tables connues et frequence par flux,
     charges une fois."""
     _, tables = fetch(sql.TABLES, max_rows=ALL)
-    _, trac = fetch(sql.TRAC_CURRENT.format(source=select(*sql.TRAC)), max_rows=ALL)
+    _, trac = fetch(select(*sql.TRAC), max_rows=ALL)
     _, flows = fetch(select(*sql.FLOWS), max_rows=ALL)
     return {
         "tables": dict(reversed(tables)),  # en cas de doublon, le premier schema (tri par owner)

@@ -462,7 +462,8 @@ Vues du framework, tous schemas confondus, dans SQMINT : `V_M_OPERATION_ALL`,
 `V_M_TRAC_DATA_ALL`, `V_M_FLOW_DATA_ALL` (`oracle/framework.py`, lues par `framework.select`).
 Zones de donnees : `ZONES` (SDA, SDE, DMD, SIN, SIG) x STG/TRG/INT. Avec
 les vrais noms de colonnes de la prod (`chain_name`, `flow_name`, `operation` pour le SQL,
-`target_table`, `validity_end_date`...) et seulement les versions en cours de validite. Si une
+`target_table`, `validity_end_date`...) et seulement les versions en cours de validite
+(`V_M_TRAC_DATA_ALL` n'a pas `validity_end_date` : elle est lue sans filtre). Si une
 colonne manque, l'erreur liste les colonnes reelles. Chaque outil porte son SQL dans son fichier ;
 seule la source `V_M_OPERATION_ALL` est partagee (`framework.operations()`, aussi lue par
 `lineage/build.py`). La retro-doc porte son propre SQL (`retrodoc/sql.py`).

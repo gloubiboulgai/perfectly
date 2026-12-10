@@ -17,7 +17,7 @@ ANSWERS = {
         ("D_TIERS", "DMDTRG.D_TIERS"),
     ],
     # Le framework nomme les tables sans schema ; une vue V_X$C designe la table X.
-    sql.TRAC_CURRENT.format(source=sql.TRAC[0]): [
+    sql.TRAC[0]: [
         ("SDE_LOAD", "P_TIERS", "V_TIERS$C"),
         ("DMD_LOAD", "D_TIERS", "P_TIERS"),
         ("DMD_LOAD", "F_OPE", "P_TIERS"),

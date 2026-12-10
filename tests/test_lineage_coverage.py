@@ -155,7 +155,7 @@ class MainTests(unittest.TestCase):
         )
         self.assertTrue((out / "preflight.txt").exists())
 
-    def test_declared_sources_read_only_the_versions_still_valid(self) -> None:
+    def test_declared_sources_read_the_view_without_validity_filter(self) -> None:
         seen: list[str] = []
 
         def fetch(sql: str, params: dict | None = None, **_: object) -> tuple[list, list]:
@@ -168,7 +168,7 @@ class MainTests(unittest.TestCase):
         ):
             cov.declared_sources()
         self.assertIn(f"<{cov.framework.TRAC_DATA}>", seen[0])
-        self.assertIn("validity_end_date > SYSDATE", seen[0])
+        self.assertNotIn("validity_end_date", seen[0])  # absente de V_M_TRAC_DATA_ALL
 
 
 class SummaryTests(unittest.TestCase):

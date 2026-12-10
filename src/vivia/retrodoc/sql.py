@@ -4,11 +4,9 @@
 
 from vivia.oracle import framework
 
-# Qui lit quoi : une ligne par (chaine, table cible, table source), versions en cours seulement.
-TRAC = (framework.TRAC_DATA, "chain_name, target_name, source_name, validity_end_date")
-TRAC_CURRENT = (
-    "SELECT chain_name, target_name, source_name FROM ({source}) WHERE validity_end_date > SYSDATE"
-)
+# Qui lit quoi : une ligne par (chaine, table cible, table source). V_M_TRAC_DATA_ALL n'a pas de
+# validity_end_date : toutes les lignes.
+TRAC = (framework.TRAC_DATA, "chain_name, target_name, source_name")
 
 # Frequence de chargement par flux.
 FLOWS = (framework.FLOW_DATA, "chain_name, flow_name, load_frequency")

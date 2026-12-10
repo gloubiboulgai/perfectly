@@ -189,10 +189,15 @@ CREATE VIEW SQMINT.V_M_OPERATION_ALL AS
   SELECT 'SDE' AS APPLICATION_CODE, o.* FROM SDETRG.M_OPERATION o
   UNION ALL
   SELECT 'DMD' AS APPLICATION_CODE, o.* FROM DMDTRG.M_OPERATION o;
+-- Comme en prod : pas de VALIDITY_END_DATE, seulement les liens en cours.
 CREATE VIEW SQMINT.V_M_TRAC_DATA_ALL AS
-  SELECT 'SDE' AS APPLICATION_CODE, t.* FROM SDETRG.M_TRAC_DATA t
+  SELECT 'SDE' AS APPLICATION_CODE, CHAIN_NAME, SOURCE_APPLICATION_CODE, SOURCE_NAME,
+    TARGET_TYPE, TARGET_APPLICATION_CODE, TARGET_NAME
+  FROM SDETRG.M_TRAC_DATA WHERE VALIDITY_END_DATE > SYSDATE
   UNION ALL
-  SELECT 'DMD' AS APPLICATION_CODE, t.* FROM DMDTRG.M_TRAC_DATA t;
+  SELECT 'DMD', CHAIN_NAME, SOURCE_APPLICATION_CODE, SOURCE_NAME,
+    TARGET_TYPE, TARGET_APPLICATION_CODE, TARGET_NAME
+  FROM DMDTRG.M_TRAC_DATA WHERE VALIDITY_END_DATE > SYSDATE;
 CREATE VIEW SQMINT.V_M_FLOW_DATA_ALL AS
   SELECT 'SDE' AS APPLICATION_CODE, f.* FROM SDETRG.M_FLOW_DATA f
   UNION ALL
@@ -678,14 +683,13 @@ COMMENT ON COLUMN SQMINT.V_M_OPERATION_ALL.VALIDITY_END_DATE IS 'fin de validite
 COMMENT ON COLUMN SQMINT.V_M_OPERATION_ALL.INSTRUCTION IS 'instruction technique optionnelle';
 
 -- SQMINT.V_M_TRAC_DATA_ALL
-COMMENT ON TABLE SQMINT.V_M_TRAC_DATA_ALL IS '[transverse/framework] grain : un couple (cible, source), toutes applications. Union des lignages declares de SDE et DMD. Permet de remonter une chaine de dependances d''une couche a l''autre. Dependances indirectes (tous niveaux) : parcours recursif START WITH ... CONNECT BY NOCYCLE PRIOR TARGET_NAME = SOURCE_NAME vers l''aval (PRIOR SOURCE_NAME = TARGET_NAME vers l''amont), avec VALIDITY_END_DATE > SYSDATE.';
+COMMENT ON TABLE SQMINT.V_M_TRAC_DATA_ALL IS '[transverse/framework] grain : un couple (cible, source), toutes applications. Union des lignages declares de SDE et DMD. Permet de remonter une chaine de dependances d''une couche a l''autre. Dependances indirectes (tous niveaux) : parcours recursif START WITH ... CONNECT BY NOCYCLE PRIOR TARGET_NAME = SOURCE_NAME vers l''aval (PRIOR SOURCE_NAME = TARGET_NAME vers l''amont). Pas de VALIDITY_END_DATE.';
 COMMENT ON COLUMN SQMINT.V_M_TRAC_DATA_ALL.APPLICATION_CODE IS 'application d''origine (SDE ou DMD)';
 COMMENT ON COLUMN SQMINT.V_M_TRAC_DATA_ALL.CHAIN_NAME IS 'chaine de traitement';
 COMMENT ON COLUMN SQMINT.V_M_TRAC_DATA_ALL.SOURCE_APPLICATION_CODE IS 'application de la source';
 COMMENT ON COLUMN SQMINT.V_M_TRAC_DATA_ALL.SOURCE_NAME IS 'table source ; nom nu, sans schema, sans prefixe V_ ni guillemets (ex. P_FLUX, MOUVEMENT)';
 COMMENT ON COLUMN SQMINT.V_M_TRAC_DATA_ALL.TARGET_TYPE IS 'type de cible';
 COMMENT ON COLUMN SQMINT.V_M_TRAC_DATA_ALL.TARGET_NAME IS 'table cible ; nom nu, sans schema, sans prefixe V_ ni guillemets (ex. F_OPERATION)';
-COMMENT ON COLUMN SQMINT.V_M_TRAC_DATA_ALL.VALIDITY_END_DATE IS 'fin de validite ; dependance actuelle : VALIDITY_END_DATE > SYSDATE';
 
 -- SQMINT.V_M_FLOW_DATA_ALL
 COMMENT ON TABLE SQMINT.V_M_FLOW_DATA_ALL IS '[transverse/framework] grain : un flux, toutes applications. Union du parametrage des flux de SDE et DMD.';

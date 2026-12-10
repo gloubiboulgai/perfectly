@@ -39,7 +39,6 @@ def document(table: str, fw: dict) -> None:
     if draft.get("meta", {}).get("empreinte") != key:
         text = llm.structured(
             Redaction,
-            settings.RETRODOC_LLM_URL,
             settings.RETRODOC_MODEL,
             llm.render(PROMPTS, "system.j2"),
             llm.render(PROMPTS, "table.j2", **facts),

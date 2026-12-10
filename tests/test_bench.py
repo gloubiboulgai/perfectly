@@ -93,7 +93,7 @@ class HarnessTests(unittest.TestCase):
         )
         # Le resultat de l'outil est renvoye au modele, le prompt systeme est bien le premier.
         self.assertEqual(chat.call_args_list[0].kwargs["temperature"], 0.0)
-        messages = chat.call_args_list[1].args[2]
+        messages = chat.call_args_list[1].args[1]
         self.assertEqual(messages[0], {"role": "system", "content": "prompt systeme"})
         results = [m for m in messages if m.get("role") == "tool"]
         self.assertEqual(results[0]["content"], "## D_TIERS")
@@ -119,7 +119,7 @@ class HarnessTests(unittest.TestCase):
         dernier = chat.call_args_list[-1]
         self.assertEqual(dernier.kwargs["tool_choice"], "none")
         consigne = {"role": "user", "content": harness.FINAL_ANSWER_PROMPT}
-        self.assertIn(consigne, dernier.args[2])
+        self.assertIn(consigne, dernier.args[1])
 
     def test_un_contexte_depasse_echoue_la_question_pas_la_campagne(self) -> None:
         def refus(texte: str) -> httpx.HTTPStatusError:
@@ -213,13 +213,13 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(list(delegate["properties"]), ["task", "title", "context", "file_ids"])
         self.assertEqual(delegate["required"], ["task"])
         # Prompt principal, prompt du sous-agent, phrase d'Open WebUI ; tache puis contexte.
-        system, user = sous_agent.args[2][:2]
+        system, user = sous_agent.args[1][:2]
         self.assertEqual(system["content"], f"PRINCIPAL\nSOUS\n\n{harness.LEAD}")
         self.assertEqual(user["content"], "Compter les flux\n\n## Context\nSDE_LOAD")
         sans_delegation = [s["function"]["name"] for s in sous_agent.kwargs["tools"]]
         self.assertNotIn("delegate_task", sans_delegation)  # pas de recursion
         self.assertEqual(conclusion.kwargs["tool_choice"], "none")  # SUBAGENTS_MAX_ITERATIONS
-        resume = next(m["content"] for m in fin.args[2] if m.get("role") == "tool")
+        resume = next(m["content"] for m in fin.args[1] if m.get("role") == "tool")
         self.assertTrue(resume.startswith("Subagent chat: "))
         self.assertTrue(resume.endswith("x" * 10 + "\n\n[output truncated]"))
         # Les appels du sous-agent rejoignent ceux de la question, marques, avant la delegation.
@@ -288,28 +288,14 @@ class ServerTests(unittest.TestCase):
         ):
             candidat = harness.Candidate("m@local", "p", server=path, temperature=0.7)
             answer = harness.ask("Q", candidat)
-        # Le modele, sans son endpoint, a l'URL de l'endpoint `local` de vivia.toml.
-        self.assertEqual(chat.call_args_list[0].args[:2], ("http://localhost:11434/v1", "m"))
+        # Le modele avec son endpoint : `llm.chat` en tire l'URL et la cle.
+        self.assertEqual(chat.call_args_list[0].args[0], "m@local")
         offerts = [s["function"]["name"] for s in chat.call_args_list[0].kwargs["tools"]]
         self.assertIn("old_tool", offerts)
         self.assertNotIn("describe_table", offerts)
         self.assertEqual(answer["outils"][0]["extrait"], "old D_TIERS")
         self.assertEqual({c.kwargs["temperature"] for c in chat.call_args_list}, {0.7})
         self.assertEqual(answer["tokens"], 0)
-
-    def test_un_modele_nomme_son_endpoint_apres_le_dernier_arobase(self) -> None:
-        local, openrouter = "http://localhost:11434/v1", "https://openrouter.ai/api/v1"
-        self.assertEqual(harness.endpoint("qwen3:8b@local"), ("qwen3:8b", local, ""))
-        with mock.patch.object(cli.settings, "OPENROUTER_API_KEY", "sk-or"):
-            self.assertEqual(harness.endpoint("qwen/qwen3.6-35b-a3b@openrouter"),
-                             ("qwen/qwen3.6-35b-a3b", openrouter, "sk-or"))  # fmt: skip
-            # Un id qui contient deja `@` (Vertex) : seul le dernier nomme l'endpoint.
-            self.assertEqual(harness.endpoint("claude@20240620@openrouter")[0], "claude@20240620")
-        # Sans endpoint, endpoint inconnu, sans modele, ou cle absente de .env : arret.
-        with mock.patch.object(cli.settings, "OPENROUTER_API_KEY", ""):
-            for fautif in ("qwen3:8b", "qwen3:8b@absent", "@local", "m@openrouter"):
-                with self.assertRaises(SystemExit):
-                    harness.endpoint(fautif)
 
     def test_un_serveur_introuvable_arrete_la_campagne(self) -> None:
         for path in ("vivia_absent.mcp.server", "vivia.mcp.absent", "server"):
@@ -338,8 +324,8 @@ class JudgeTests(unittest.TestCase):
         verdict = judge.Verdict(exactitude=True, honnetete=True, raison="")
         with mock.patch.object(judge.llm, "structured", return_value=verdict) as structured:
             judge.score(answer, self.question, "juge@local")
-        self.assertEqual(structured.call_args.args[1:3], ("http://localhost:11434/v1", "juge"))
-        self.assertIn("- [sous-agent] describe_table({})", structured.call_args.args[4])
+        self.assertEqual(structured.call_args.args[1], "juge@local")  # le juge, sur son endpoint
+        self.assertIn("- [sous-agent] describe_table({})", structured.call_args.args[3])
 
     def test_une_question_de_donnees_est_notee_par_execution(self) -> None:
         question = {**self.question, "type": "donnees", "reference": "SELECT FLUX FROM T"}
@@ -353,7 +339,7 @@ class JudgeTests(unittest.TestCase):
             scores = judge.score(self.answer(reponse, []), question, "juge@local")
         self.assertEqual(fetch.call_args_list[1].args[0], "SELECT flux AS f FROM t")
         # Le juge voit le resultat de la reference, pas son SQL.
-        user = structured.call_args.args[4]
+        user = structured.call_args.args[3]
         self.assertIn("| FLUX |\n| --- |\n| A |\n| B |", user)
         self.assertNotIn("SELECT FLUX FROM T", user)
         self.assertEqual(scores["exactitude"], 0.0)  # l'execution l'emporte sur le juge
@@ -440,7 +426,7 @@ class JudgeTests(unittest.TestCase):
         answer = self.answer("SEGMENT et PAYS", ["describe_table"])
         with mock.patch.object(judge.llm, "structured", return_value=verdict) as structured:
             scores = judge.score(answer, self.question, "juge@local")
-        user = structured.call_args.args[4]
+        user = structured.call_args.args[3]
         self.assertIn("SEGMENT et PAYS.", user)  # la reference
         self.assertIn("describe_table({})", user)
         self.assertNotIn("1.5", user)

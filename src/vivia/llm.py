@@ -1,8 +1,9 @@
 """Appels a une API OpenAI-compatible (Ollama, vLLM, passerelle) : un tour brut, ou une reponse
 JSON validee par un schema Pydantic. Les prompts sont des templates Jinja d'un dossier.
 
-Partage par la retro-doc et le bench : chacun passe l'URL, la cle et le dossier de prompts
-qui sont les siens (URL et cle lues dans `vivia.settings`).
+Partage par la retro-doc et le bench : chacun passe son modele, `modele@endpoint`
+(`qwen3:8b@local`), et son dossier de prompts. L'URL et la cle de l'endpoint viennent de
+`vivia.settings`.
 
 Avec Ollama, fixer le contexte cote serveur (ex. OLLAMA_CONTEXT_LENGTH=131072) : l'API
 OpenAI-compatible ne le transmet pas et le defaut est trop court pour le SQL des flux.
@@ -14,8 +15,18 @@ import httpx
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 from pydantic import BaseModel, ValidationError
 
+from vivia.settings import settings
+
 TIMEOUT = 3600
 RETRIES = 3  # essais pour obtenir un JSON valide ; entre deux, l'erreur repart au modele
+
+
+def target(model: str) -> tuple[str, str, str]:
+    """URL, cle et nom du modele `modele@endpoint` : le nom tel que l'endpoint le sert."""
+    name, _, label = model.rpartition("@")
+    if not name:
+        raise SystemExit(f"modele `{model}` : modele@endpoint attendu (ex. qwen3:8b@local)")
+    return *settings.endpoint(label), name
 
 
 @cache
@@ -36,12 +47,13 @@ def render(folder: str, template: str, **data: object) -> str:
     return _templates(folder).get_template(template).render(**data)
 
 
-def chat(url: str, model: str, messages: list[dict], api_key: str = "", **options: object) -> dict:
-    """La reponse de l'API : le message en `choices[0].message`, les tokens en `usage`.
-    `options` : `tools`, `response_format`."""
+def chat(model: str, messages: list[dict], **options: object) -> dict:
+    """La reponse de l'API pour `model` (`modele@endpoint`) : le message en
+    `choices[0].message`, les tokens en `usage`. `options` : `tools`, `response_format`."""
+    url, api_key, name = target(model)
     res = httpx.post(
         f"{url}/chat/completions",
-        json={"model": model, "messages": messages, "temperature": 0, **options},
+        json={"model": name, "messages": messages, "temperature": 0, **options},
         headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
         timeout=TIMEOUT,
     )
@@ -49,9 +61,7 @@ def chat(url: str, model: str, messages: list[dict], api_key: str = "", **option
     return res.json()
 
 
-def structured[T: BaseModel](
-    schema: type[T], url: str, model: str, system: str, user: str, api_key: str = ""
-) -> T:
+def structured[T: BaseModel](schema: type[T], model: str, system: str, user: str) -> T:
     """Reponse JSON validee par `schema`. Si elle est invalide, l'erreur repart au modele ;
     au dernier essai (`RETRIES`), la `ValidationError` est levee."""
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -60,7 +70,7 @@ def structured[T: BaseModel](
         "json_schema": {"name": schema.__name__, "schema": schema.model_json_schema()},
     }
     for attempt in range(RETRIES):
-        body = chat(url, model, messages, api_key, response_format=fmt)
+        body = chat(model, messages, response_format=fmt)
         answer = body["choices"][0]["message"].get("content") or ""
         try:
             return schema.model_validate_json(answer)

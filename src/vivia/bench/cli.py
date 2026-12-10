@@ -19,6 +19,7 @@ from itertools import product
 from pathlib import Path
 from statistics import mean
 
+from vivia import llm
 from vivia.bench import compare, harness, judge
 from vivia.settings import settings
 
@@ -150,12 +151,12 @@ def summary(results: list[dict]) -> dict:
 
 def candidates(args: argparse.Namespace) -> list[tuple[harness.Candidate, dict]]:
     """Chaque combinaison de `--model`, `--mcp` et `--prompt`, avec la meta de son run. Tout est
-    verifie avant la premiere question (endpoints connus et leurs cles, serveur importable,
+    verifie avant la premiere question (endpoints connus, serveur importable,
     outils connus, prompt lisible) : une faute de frappe n'arrete pas la grille au milieu de la
     nuit."""
     models = args.model or [settings.BENCH_MODEL]
     for target in [*models, settings.BENCH_JUDGE_MODEL]:
-        harness.endpoint(target)
+        llm.target(target)
     only = args.tools.split(",") if args.tools else None
     subagents = not args.no_subagents
     servers = args.mcp or [harness.SERVER]
@@ -179,8 +180,8 @@ def main() -> None:
     parser.add_argument(
         "--model",
         action="append",
-        help="modele candidat, modele@endpoint (ex. qwen3:8b@local, endpoints dans "
-        "[bench.endpoints] de vivia.toml), repetable (defaut : BENCH_MODEL)",
+        help="modele candidat, modele@endpoint (ex. qwen3:8b@local), repetable "
+        "(defaut : BENCH_MODEL)",
     )
     parser.add_argument(
         "--mcp",

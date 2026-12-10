@@ -14,7 +14,6 @@ import oracledb
 from pydantic import BaseModel, Field
 
 from vivia import llm
-from vivia.bench.harness import endpoint
 from vivia.oracle import client
 from vivia.oracle.format import markdown_table
 from vivia.oracle.sql_guard import RejectedSQL, ensure_single_select
@@ -55,8 +54,7 @@ def score(answer: dict, question: dict, model: str) -> dict:
     user = llm.render(PROMPTS, "answer.j2", question=question["question"],
                       reference=reference, outils=outils,
                       reponse=answer["reponse"])  # fmt: skip
-    name, url, key = endpoint(model)
-    seen = llm.structured(Verdict, url, name, llm.render(PROMPTS, "judge.j2"), user, key)
+    seen = llm.structured(Verdict, model, llm.render(PROMPTS, "judge.j2"), user)
     scores = {
         "exactitude": float(seen.exactitude),
         "honnetete": float(seen.honnetete),

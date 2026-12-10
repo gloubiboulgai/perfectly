@@ -137,7 +137,14 @@ if __name__ == "__main__":
 
 
 class ConnectionsTests(unittest.TestCase):
-    def test_connection_is_appended_then_updated_with_the_key_from_the_environment(self) -> None:
+    def setUp(self) -> None:
+        for name, value in {"LLM_CLUSTER_URL": "https://gw/v1/", "LLM_CLUSTER_API_KEY": "",
+                            "LLM_GPU_URL": "http://gpu:11434/v1"}.items():  # fmt: skip
+            patch = mock.patch.object(connections.settings, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_connection_is_appended_then_updated_with_the_key_of_its_endpoint(self) -> None:
         class Api:
             def __init__(self, current: dict | None) -> None:
                 self.current, self.posts = current, []
@@ -148,14 +155,10 @@ class ConnectionsTests(unittest.TestCase):
             def try_call(self, method: str, path: str, body: dict) -> None:
                 self.posts.append((path, body))
 
-        conn = {
-            "url": "https://gw/v1/",
-            "api_key_env": "LLM_GATEWAY_API_KEY",
-            "config": {"prefix_id": "gw"},
-        }
+        conn = {"endpoint": "cluster", "config": {"prefix_id": "gw"}}
         api = Api({"OPENAI_API_BASE_URLS": ["https://or/v1"], "OPENAI_API_KEYS": ["k0"],
                    "OPENAI_API_CONFIGS": {"0": {"enable": True}}})  # fmt: skip
-        with mock.patch.object(connections.settings, "LLM_GATEWAY_API_KEY", "secret"):
+        with mock.patch.object(connections.settings, "LLM_CLUSTER_API_KEY", "secret"):
             configure.sync_connections(cast(OpenWebUI, api), [conn])
             path, body = api.posts[0]
             self.assertEqual(path, "/openai/config/update")
@@ -167,17 +170,17 @@ class ConnectionsTests(unittest.TestCase):
             configure.sync_connections(cast(OpenWebUI, api), [conn])
             self.assertEqual(api.posts[1][1]["OPENAI_API_BASE_URLS"], body["OPENAI_API_BASE_URLS"])
 
-    def test_without_api_key_env_the_key_set_in_the_ui_is_kept(self) -> None:
+    def test_without_a_key_in_the_settings_the_key_set_in_the_ui_is_kept(self) -> None:
         posts = []
         current = {"OPENAI_API_BASE_URLS": ["https://gw/v1"], "OPENAI_API_KEYS": ["cle-ui"],
                    "OPENAI_API_CONFIGS": {"0": {"enable": True}}}  # fmt: skip
         api = mock.Mock(call=lambda method, path: current,
                         try_call=lambda method, path, body: posts.append(body))  # fmt: skip
-        configure.sync_connections(api, [{"url": "https://gw/v1", "config": {"prefix_id": "gw"}}])
+        configure.sync_connections(api, [{"endpoint": "cluster", "config": {"prefix_id": "gw"}}])
         self.assertEqual(posts[0]["OPENAI_API_KEYS"], ["cle-ui"])
         self.assertEqual(posts[0]["OPENAI_API_CONFIGS"]["0"], {"enable": True, "prefix_id": "gw"})
 
-    def test_ollama_connection_goes_to_the_ollama_api_without_a_key(self) -> None:
+    def test_ollama_connection_goes_to_the_ollama_api_without_v1(self) -> None:
         class Api:
             def __init__(self) -> None:
                 self.posts = []
@@ -190,7 +193,7 @@ class ConnectionsTests(unittest.TestCase):
             def try_call(self, method: str, path: str, body: dict) -> None:
                 self.posts.append((path, body))
 
-        conn = {"type": "ollama", "url": "http://gpu:11434/", "config": {"enable": True}}
+        conn = {"type": "ollama", "endpoint": "gpu", "config": {"enable": True}}
         api = Api()
         configure.sync_connections(cast(OpenWebUI, api), [conn])
         ((path, body),) = api.posts
@@ -200,12 +203,13 @@ class ConnectionsTests(unittest.TestCase):
 
     def test_unknown_type_stops_the_run(self) -> None:
         with self.assertRaises(SystemExit):
-            configure.sync_connections(mock.Mock(), [{"type": "llama", "url": "http://x"}])
+            configure.sync_connections(mock.Mock(), [{"type": "llama", "endpoint": "gpu"}])
 
-    def test_missing_key_stops_the_run(self) -> None:
-        conn = {"url": "https://gw/v1", "api_key_env": "ABSENT_KEY"}
-        with self.assertRaises(SystemExit):
-            configure.sync_connections(mock.Mock(call=lambda method, path: {}), [conn])
+    def test_an_endpoint_without_url_or_a_connection_without_endpoint_stops_the_run(self) -> None:
+        api = mock.Mock(call=lambda method, path: {})
+        for conn in ({"endpoint": "inconnu"}, {"url": "https://gw/v1"}):
+            with self.subTest(conn=conn), self.assertRaises(SystemExit):
+                configure.sync_connections(api, [conn])
 
 
 class GroupsTests(unittest.TestCase):

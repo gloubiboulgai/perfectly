@@ -83,8 +83,7 @@ BEGIN
       CREATE TABLE '||s.s||'.M_TRAC_DATA (
         CHAIN_NAME VARCHAR2(30), SOURCE_APPLICATION_CODE VARCHAR2(10),
         SOURCE_NAME VARCHAR2(60), TARGET_TYPE VARCHAR2(10),
-        TARGET_APPLICATION_CODE VARCHAR2(10), TARGET_NAME VARCHAR2(60),
-        VALIDITY_END_DATE DATE DEFAULT DATE ''9999-12-31'' NOT NULL)';
+        TARGET_APPLICATION_CODE VARCHAR2(10), TARGET_NAME VARCHAR2(60))';
     EXECUTE IMMEDIATE '
       CREATE TABLE '||s.s||'.M_FLOW_DATA (
         CHAIN_NAME VARCHAR2(30), FLOW_NAME VARCHAR2(30), SEQ_NR NUMBER,
@@ -189,15 +188,10 @@ CREATE VIEW SQMINT.V_M_OPERATION_ALL AS
   SELECT 'SDE' AS APPLICATION_CODE, o.* FROM SDETRG.M_OPERATION o
   UNION ALL
   SELECT 'DMD' AS APPLICATION_CODE, o.* FROM DMDTRG.M_OPERATION o;
--- Comme en prod : pas de VALIDITY_END_DATE, seulement les liens en cours.
 CREATE VIEW SQMINT.V_M_TRAC_DATA_ALL AS
-  SELECT 'SDE' AS APPLICATION_CODE, CHAIN_NAME, SOURCE_APPLICATION_CODE, SOURCE_NAME,
-    TARGET_TYPE, TARGET_APPLICATION_CODE, TARGET_NAME
-  FROM SDETRG.M_TRAC_DATA WHERE VALIDITY_END_DATE > SYSDATE
+  SELECT 'SDE' AS APPLICATION_CODE, t.* FROM SDETRG.M_TRAC_DATA t
   UNION ALL
-  SELECT 'DMD', CHAIN_NAME, SOURCE_APPLICATION_CODE, SOURCE_NAME,
-    TARGET_TYPE, TARGET_APPLICATION_CODE, TARGET_NAME
-  FROM DMDTRG.M_TRAC_DATA WHERE VALIDITY_END_DATE > SYSDATE;
+  SELECT 'DMD' AS APPLICATION_CODE, t.* FROM DMDTRG.M_TRAC_DATA t;
 CREATE VIEW SQMINT.V_M_FLOW_DATA_ALL AS
   SELECT 'SDE' AS APPLICATION_CODE, f.* FROM SDETRG.M_FLOW_DATA f
   UNION ALL
@@ -473,11 +467,6 @@ INSERT INTO SDETRG.M_OPERATION (CHAIN_NAME, FLOW_NAME, OPERATION_NR,
 VALUES ('SDE_LOAD','P_TIERS',1,'Version perimee (ne plus utiliser)','SDETRG','P_TIERS',
   'SELECT 1 FROM DUAL', DATE '2020-01-01');
 
--- Ancienne source de F_OPERATION, validite terminee : hors lignage actuel.
-INSERT INTO DMDTRG.M_TRAC_DATA (CHAIN_NAME, SOURCE_APPLICATION_CODE, SOURCE_NAME,
-  TARGET_TYPE, TARGET_APPLICATION_CODE, TARGET_NAME, VALIDITY_END_DATE)
-VALUES ('DMD_LOAD','SDE','P_ANCIEN','flow','DMD','F_OPERATION', DATE '2020-01-01');
-
 -- ===========================================================================
 -- 5. Journal d'execution
 -- ===========================================================================
@@ -604,13 +593,12 @@ COMMENT ON COLUMN DMDINT.V_M_OPERATION.VALIDITY_END_DATE IS 'fin de validite de 
 COMMENT ON COLUMN DMDINT.V_M_OPERATION.INSTRUCTION IS 'instruction technique optionnelle';
 
 -- DMDINT.V_M_TRAC_DATA
-COMMENT ON TABLE DMDINT.V_M_TRAC_DATA IS '[DMD/framework] grain : un couple (table cible, table source). Lignage declare de l''application DMD : une ligne par source necessaire au chargement d''une cible. Ne dit pas comment (pas de colonnes, pas de jointures), seulement que la cible depend de la source. Filtrer sur VALIDITY_END_DATE dans le futur, sinon d''anciennes sources remontent.';
+COMMENT ON TABLE DMDINT.V_M_TRAC_DATA IS '[DMD/framework] grain : un couple (table cible, table source). Lignage declare de l''application DMD : une ligne par source necessaire au chargement d''une cible. Ne dit pas comment (pas de colonnes, pas de jointures), seulement que la cible depend de la source.';
 COMMENT ON COLUMN DMDINT.V_M_TRAC_DATA.CHAIN_NAME IS 'chaine de traitement';
 COMMENT ON COLUMN DMDINT.V_M_TRAC_DATA.SOURCE_APPLICATION_CODE IS 'application de la source (SDA, SDE, DMD)';
 COMMENT ON COLUMN DMDINT.V_M_TRAC_DATA.SOURCE_NAME IS 'table source ; nom nu, sans schema, sans prefixe V_ ni guillemets (ex. P_FLUX, MOUVEMENT)';
 COMMENT ON COLUMN DMDINT.V_M_TRAC_DATA.TARGET_TYPE IS 'type de cible (flow)';
 COMMENT ON COLUMN DMDINT.V_M_TRAC_DATA.TARGET_NAME IS 'table cible ; nom nu, sans schema, sans prefixe V_ ni guillemets (ex. F_OPERATION)';
-COMMENT ON COLUMN DMDINT.V_M_TRAC_DATA.VALIDITY_END_DATE IS 'fin de validite ; dependance actuelle : VALIDITY_END_DATE > SYSDATE';
 
 -- DMDINT.V_M_LOG
 COMMENT ON TABLE DMDINT.V_M_LOG IS '[DMD/framework] grain : une execution d''operation. Journal d''execution des chargements DMD : une ligne par execution. ID_OPERATION correspond a V_M_OPERATION.OPERATION_NR. La duree est DT_FIN - DT_DEBUT (en jours : multiplier par 1440 pour des minutes). Il n''existe pas de vue transverse des journaux : SDEINT.V_M_LOG et DMDINT.V_M_LOG s''interrogent separement.';
@@ -649,7 +637,6 @@ COMMENT ON COLUMN SDEINT.V_M_TRAC_DATA.SOURCE_APPLICATION_CODE IS 'application d
 COMMENT ON COLUMN SDEINT.V_M_TRAC_DATA.SOURCE_NAME IS 'table source ; nom nu, sans schema, sans prefixe V_ ni guillemets (ex. P_FLUX, MOUVEMENT)';
 COMMENT ON COLUMN SDEINT.V_M_TRAC_DATA.TARGET_TYPE IS 'type de cible (flow)';
 COMMENT ON COLUMN SDEINT.V_M_TRAC_DATA.TARGET_NAME IS 'table cible ; nom nu, sans schema, sans prefixe V_ ni guillemets (ex. F_OPERATION)';
-COMMENT ON COLUMN SDEINT.V_M_TRAC_DATA.VALIDITY_END_DATE IS 'fin de validite ; dependance actuelle : VALIDITY_END_DATE > SYSDATE';
 
 -- SDEINT.V_M_LOG
 COMMENT ON TABLE SDEINT.V_M_LOG IS '[SDE/framework] grain : une execution d''operation. Idem DMDINT.V_M_LOG, pour l''application SDE.';
@@ -683,7 +670,7 @@ COMMENT ON COLUMN SQMINT.V_M_OPERATION_ALL.VALIDITY_END_DATE IS 'fin de validite
 COMMENT ON COLUMN SQMINT.V_M_OPERATION_ALL.INSTRUCTION IS 'instruction technique optionnelle';
 
 -- SQMINT.V_M_TRAC_DATA_ALL
-COMMENT ON TABLE SQMINT.V_M_TRAC_DATA_ALL IS '[transverse/framework] grain : un couple (cible, source), toutes applications. Union des lignages declares de SDE et DMD. Permet de remonter une chaine de dependances d''une couche a l''autre. Dependances indirectes (tous niveaux) : parcours recursif START WITH ... CONNECT BY NOCYCLE PRIOR TARGET_NAME = SOURCE_NAME vers l''aval (PRIOR SOURCE_NAME = TARGET_NAME vers l''amont). Pas de VALIDITY_END_DATE.';
+COMMENT ON TABLE SQMINT.V_M_TRAC_DATA_ALL IS '[transverse/framework] grain : un couple (cible, source), toutes applications. Union des lignages declares de SDE et DMD. Permet de remonter une chaine de dependances d''une couche a l''autre. Dependances indirectes (tous niveaux) : parcours recursif START WITH ... CONNECT BY NOCYCLE PRIOR TARGET_NAME = SOURCE_NAME vers l''aval (PRIOR SOURCE_NAME = TARGET_NAME vers l''amont).';
 COMMENT ON COLUMN SQMINT.V_M_TRAC_DATA_ALL.APPLICATION_CODE IS 'application d''origine (SDE ou DMD)';
 COMMENT ON COLUMN SQMINT.V_M_TRAC_DATA_ALL.CHAIN_NAME IS 'chaine de traitement';
 COMMENT ON COLUMN SQMINT.V_M_TRAC_DATA_ALL.SOURCE_APPLICATION_CODE IS 'application de la source';

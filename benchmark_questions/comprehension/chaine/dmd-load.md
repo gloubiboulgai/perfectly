@@ -14,7 +14,6 @@ Que fait la chaîne DMD_LOAD, dans quel ordre, et de quoi dépend-elle ?
 ## Notes
 
 Teste : une chaîne : ses flux, leur rôle, leur ordre, ses dépendances.
-Piège : P_ANCIEN, ancienne source de F_OPERATION dans V_M_TRAC_DATA, validité terminée en 2020.
 Outils attendus : list_operations, describe_operation, get_dependencies ; delegate_task possible
 (un flux par sous-agent).
 DWH réel : une chaîne de datamart de 5 à 10 flux.

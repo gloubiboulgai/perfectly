@@ -1,16 +1,18 @@
 """Une campagne : les questions du dataset, posees a chaque candidat, puis notees.
 
-Un candidat nomme ce qu'il mesure -- le modele et son endpoint (`qwen3:8b@local`), le prompt
-systeme, le serveur MCP et ses outils, les sous-agents, la temperature. Le juge garde son
-endpoint quel que soit celui du candidat. `--model`, `--mcp` et `--prompt` se repetent : chaque
-combinaison est un run, ecrit dans son fichier de artifacts/bench/runs/, puis les runs sont
-compares (`vivia.bench.compare`). Comparer n'a de sens que sur le meme dataset : c'est pour cela
-que `benchmark_questions/` est commite.
+La campagne est un fichier TOML (`benchmark_campaigns/`, cles de `Campaign`), seule
+configuration du bench : versionnee, elle se rejoue telle quelle. Un candidat nomme ce qu'il
+mesure -- le modele et son endpoint (`qwen3:8b@local`), le prompt systeme, le serveur MCP et ses
+outils, les sous-agents, la temperature. Le juge garde son endpoint quel que soit celui du
+candidat. Chaque combinaison de `models`, `servers` et `prompts` est un run, ecrit dans son
+fichier de artifacts/bench/runs/, puis les runs sont compares (`vivia.bench.compare`). Comparer
+n'a de sens que sur le meme dataset : c'est pour cela que `benchmark_questions/` est commite.
 """
 
 import argparse
 import json
 import re
+import tomllib
 from collections import Counter
 from collections.abc import Iterator
 from datetime import datetime
@@ -19,9 +21,10 @@ from itertools import product
 from pathlib import Path
 from statistics import mean
 
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
 from vivia import llm
 from vivia.bench import compare, harness, judge
-from vivia.settings import settings
 
 QUESTIONS = Path("benchmark_questions")
 TYPES = ("comprehension", "donnees")  # le premier dossier d'une question : comment la noter
@@ -32,6 +35,35 @@ RUNS = Path("artifacts/bench/runs")
 MESURES = ("exactitude", "honnetete", "latence_s")
 # Une question de donnees (dossier `donnees/`) est aussi notee sur ses lignes et ses colonnes.
 MESURES_DONNEES = ("lignes", "colonnes", "concision")
+
+
+class Campaign(BaseModel):
+    """Ce que mesure une campagne ; une cle absente du fichier prend la valeur ci-dessous, une
+    cle inconnue arrete tout. `models`, `servers` et `prompts` se croisent : un run par
+    combinaison."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Candidats, modele@endpoint, puis le juge, plus fort qu'eux.
+    models: list[str] = Field(default=["qwen3:8b@local"], min_length=1)
+    judge: str = "qwen3.6:35b@local"
+    # Serveurs MCP (chemin Python de l'objet) et prompts systeme (fichiers).
+    servers: list[str] = Field(default=[harness.SERVER], min_length=1)
+    prompts: list[str] = Field(default=[str(harness.PROMPT)], min_length=1)
+    tools: list[str] | None = None  # outils offerts (defaut : tous ceux du serveur)
+    subagents: bool = True  # `delegate_task` offert, comme en prod
+    questions: str = "*"  # motif sur l'id des questions (ex. 'donnees/incident/*')
+    repeat: int = Field(default=1, ge=1)  # essais par question
+    temperature: float = 0.0  # du candidat ; celle de la prod mesure la stabilite
+
+
+def load(path: Path) -> Campaign:
+    """La campagne du fichier `path`. Une cle inconnue, une valeur du mauvais type ou un TOML
+    invalide arrete tout, avant la premiere question."""
+    try:
+        return Campaign.model_validate(tomllib.loads(path.read_text(encoding="utf-8")))
+    except (OSError, tomllib.TOMLDecodeError, ValidationError) as err:
+        raise SystemExit(f"{path} : {err}") from None
 
 
 def questions(pattern: str = "*") -> list[dict]:
@@ -67,13 +99,16 @@ def read(path: Path, id_: str) -> dict:
     return {"id": id_, "type": kind, "question": question.strip(), "reference": reference}
 
 
-def campaign(asked: list[dict], candidate: harness.Candidate, repeat: int = 1) -> Iterator[dict]:
-    """Chaque question, `repeat` fois : une reponse du candidat, puis sa note, rendue des qu'elle
-    est notee. Tout le dataset par essai : un run interrompu a deja vu chaque question."""
+def campaign(
+    asked: list[dict], candidate: harness.Candidate, judge_model: str, repeat: int = 1
+) -> Iterator[dict]:
+    """Chaque question, `repeat` fois : une reponse du candidat, puis sa note par `judge_model`,
+    rendue des qu'elle est notee. Tout le dataset par essai : un run interrompu a deja vu chaque
+    question."""
     total = len(asked) * repeat
     for index, (essai, question) in enumerate(product(range(1, repeat + 1), asked), 1):
         answer = harness.ask(question["question"], candidate)
-        scores = judge.score(answer, question, settings.BENCH_JUDGE_MODEL)
+        scores = judge.score(answer, question, judge_model)
         print(
             f"  [{index}/{total}] {question['id'][:50]:52} "
             f"exactitude={scores['exactitude']:.0f} "
@@ -149,28 +184,27 @@ def summary(results: list[dict]) -> dict:
     }
 
 
-def candidates(args: argparse.Namespace) -> list[tuple[harness.Candidate, dict]]:
-    """Chaque combinaison de `--model`, `--mcp` et `--prompt`, avec la meta de son run. Tout est
-    verifie avant la premiere question (endpoints connus, serveur importable,
-    outils connus, prompt lisible) : une faute de frappe n'arrete pas la grille au milieu de la
-    nuit."""
-    models = args.model or [settings.BENCH_MODEL]
-    for target in [*models, settings.BENCH_JUDGE_MODEL]:
+def candidates(config: Campaign, path: Path) -> list[tuple[harness.Candidate, dict]]:
+    """Chaque combinaison de `models`, `servers` et `prompts`, avec la meta de son run, qui garde
+    toute la campagne (`path` et ses valeurs, defauts compris) : le run dit comment il a ete
+    produit, meme si le fichier change ensuite. Tout est verifie avant la premiere question
+    (endpoints connus, serveurs importables, outils connus, prompts lisibles) : une faute de
+    frappe n'arrete pas la grille au milieu de la nuit."""
+    for target in [*config.models, config.judge]:
         llm.target(target)
-    only = args.tools.split(",") if args.tools else None
-    subagents = not args.no_subagents
-    servers = args.mcp or [harness.SERVER]
-    offered = {s: [t["function"]["name"] for t in harness.tools(only, path=s)] for s in servers}
-    prompts = {p: Path(p).read_text(encoding="utf-8") for p in args.prompt or [str(harness.PROMPT)]}
+    servers = config.servers
+    offered = {s: [t["function"]["name"] for t in harness.tools(config.tools, path=s)]
+               for s in servers}  # fmt: skip
+    prompts = {p: Path(p).read_text(encoding="utf-8") for p in config.prompts}
     found = []
-    for model, server, prompt in product(models, servers, prompts):
-        candidate = harness.Candidate(
-            model, prompts[prompt], server, only, subagents, args.temperature
-        )
-        meta = {"modele": model, "juge": settings.BENCH_JUDGE_MODEL, "serveur": server,
-                "prompt": prompt, "outils": offered[server], "sous_agents": subagents,
-                "temperature": args.temperature, "essais": args.repeat,
-                "questions": args.questions}  # fmt: skip
+    for model, server, prompt in product(config.models, servers, prompts):
+        candidate = harness.Candidate(model, prompts[prompt], server, config.tools,
+                                      config.subagents, config.temperature)  # fmt: skip
+        meta = {"modele": model, "juge": config.judge, "serveur": server, "prompt": prompt,
+                "outils": offered[server], "sous_agents": config.subagents,
+                "temperature": config.temperature, "essais": config.repeat,
+                "questions": config.questions,
+                "campagne": {"fichier": str(path), **config.model_dump()}}  # fmt: skip
         found.append((candidate, meta))
     return found
 
@@ -178,63 +212,35 @@ def candidates(args: argparse.Namespace) -> list[tuple[harness.Candidate, dict]]
 def main() -> None:
     parser = argparse.ArgumentParser(prog="vivia-bench", description=__doc__)
     parser.add_argument(
-        "--model",
-        action="append",
-        help="modele candidat, modele@endpoint (ex. qwen3:8b@local), repetable "
-        "(defaut : BENCH_MODEL)",
+        "campaign", type=Path, help="la campagne, un TOML (ex. benchmark_campaigns/default.toml)"
     )
-    parser.add_argument(
-        "--mcp",
-        action="append",
-        help=f"serveur MCP dont les outils sont offerts, chemin Python de l'objet "
-        f"(ex. vivia_old.mcp.server), repetable (defaut : {harness.SERVER})",
-    )
-    parser.add_argument(
-        "--prompt", action="append", help=f"prompt systeme, repetable (defaut : {harness.PROMPT})"
-    )
-    parser.add_argument("--tools", help="outils offerts, separes par des virgules (defaut : tous)")
-    parser.add_argument(
-        "--no-subagents", action="store_true", help="sans delegate_task (offert par defaut)"
-    )
-    parser.add_argument(
-        "--questions", default="*", help="motif sur l'id des questions (ex. 'donnees/incident/*')"
-    )
-    parser.add_argument("--repeat", type=int, default=1, help="essais par question (defaut : 1)")
-    parser.add_argument(
-        "--temperature",
-        type=float,
-        default=0.0,
-        help="du candidat (defaut : 0, essais presque identiques ; celle de la prod pour "
-        "mesurer la stabilite)",
-    )
-    args = parser.parse_args()
-    if args.repeat < 1:
-        parser.error("--repeat : 1 au moins")
+    path = parser.parse_args().campaign
+    config = load(path)
 
-    asked = questions(args.questions)
+    asked = questions(config.questions)
     if not asked:
-        raise SystemExit(f"aucune question {args.questions!r} dans {QUESTIONS}/ (voir README)")
-    runs = candidates(args)
-    print(f"> {len(runs)} run(s) x {len(asked)} questions x {args.repeat} essai(s) "
-          f"= {len(runs) * len(asked) * args.repeat} reponses")  # fmt: skip
+        raise SystemExit(f"aucune question {config.questions!r} dans {QUESTIONS}/ (voir README)")
+    runs = candidates(config, path)
+    print(f"> {path} : {len(runs)} run(s) x {len(asked)} questions x {config.repeat} essai(s) "
+          f"= {len(runs) * len(asked) * config.repeat} reponses")  # fmt: skip
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     RUNS.mkdir(parents=True, exist_ok=True)
     done: list[tuple[str, dict]] = []
     for k, (candidate, meta) in enumerate(runs, 1):
-        path = RUNS / f"{stamp}-{k}.json"
+        out = RUNS / f"{stamp}-{k}.json"
         print(f"\n> run {k}/{len(runs)} : modele {meta['modele']}, serveur {meta['serveur']}, "
               f"prompt {meta['prompt']}, sous-agents {'oui' if candidate.subagents else 'non'}, "
               f"temperature {candidate.temperature}")  # fmt: skip
         # Ecrit a chaque question : un timeout a la derniere ne doit pas emporter le run.
         results: list[dict] = []
         run = {"meta": meta, "resultats": results}
-        for result in campaign(asked, candidate, args.repeat):
+        for result in campaign(asked, candidate, config.judge, config.repeat):
             results.append(result)
             run["meta"] = {"synthese": summary(results), **meta}
-            path.write_text(json.dumps(run, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"\n{report(results)}\n\n{path}")
-        done.append((str(path), run))
+            out.write_text(json.dumps(run, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"\n{report(results)}\n\n{out}")
+        done.append((str(out), run))
     if len(done) > 1:
         print(f"\n{compare.compare(done)}")
 

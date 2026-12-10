@@ -1,0 +1,5 @@
+# Le modele local contre celui du cluster, notes par le juge local, sur tout le dataset,
+# chaque question 3 fois. Les cles absentes prennent leur valeur de default.toml.
+# Le nom du modele du cluster : `curl $LLM_CLUSTER_URL/models`.
+models = ["qwen3:8b@local", "qwen3.6:35b@cluster"]
+repeat = 3

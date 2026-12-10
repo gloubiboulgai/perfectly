@@ -245,47 +245,64 @@ système du dépôt (`src/openwebui/prompts/agent.md`) et les outils du serveur 
 `src/vivia/bench/harness.py`, donc ce que mesure le bench est attribuable à ce qu'on change, pas
 à la version d'Open WebUI.
 
+Une campagne est un fichier TOML de `benchmark_campaigns/`, seule configuration du bench (pas
+d'option en ligne de commande) : versionnée, elle se rejoue telle quelle, et chaque run garde
+toute la campagne dans sa `meta` (fichier et valeurs, défauts compris).
+
 ```sh
-make bench                       # tout le dataset, modèle et prompt par défaut
-uv run vivia-bench --model qwen3:8b@local --prompt src/openwebui/prompts/agent.md
-uv run vivia-bench --tools describe_table,run_select   # une partie des outils
-uv run vivia-bench --no-subagents                       # sans délégation à un sous-agent
-uv run vivia-bench --questions 'donnees/incident/*'     # une partie du dataset
+make bench                                                    # benchmark_campaigns/default.toml
+uv run vivia-bench benchmark_campaigns/local-vs-cluster.toml
+uv run vivia-bench-compare artifacts/bench/runs/20261208-230000-1.json \
+                           artifacts/bench/runs/20261208-230000-2.json   # après coup
 ```
+
+`default.toml` montre toutes les clés avec leur valeur par défaut (un test vérifie qu'il ne
+dérive pas du code) : une campagne n'écrit que ce qui change. Une clé inconnue, une valeur du
+mauvais type ou `repeat = 0` arrêtent tout avant la première question.
+
+```toml
+# benchmark_campaigns/local-vs-cluster.toml
+models = ["qwen3:8b@local", "qwen3.6:35b@cluster"]
+repeat = 3
+```
+
+| Clé | Défaut | |
+|---|---|---|
+| `models` | `["qwen3:8b@local"]` | candidats, `modele@endpoint` |
+| `judge` | `"qwen3.6:35b@local"` | le juge, plus fort que les candidats ; il garde son endpoint |
+| `servers` | `["vivia.mcp.mcp"]` | serveurs MCP dont les outils sont offerts |
+| `prompts` | `["src/openwebui/prompts/agent.md"]` | prompts système, un fichier chacun |
+| `tools` | tous | outils offerts, par nom |
+| `subagents` | `true` | `delegate_task` offert, comme en prod |
+| `questions` | `"*"` | motif sur l'id des questions (`"donnees/incident/*"`) |
+| `repeat` | `1` | essais par question |
+| `temperature` | `0.0` | du candidat |
 
 Un modèle se désigne `modele@endpoint` : l'endpoint est un label de `src/vivia/settings.py`
 (`LLM_<LABEL>_URL`, vue depuis l'hôte, et `LLM_<LABEL>_API_KEY` dans `.env`). Le dernier `@`
 nomme l'endpoint, toujours : `qwen3:8b` seul arrête la grille avant la première question.
+`.env` dit où sont les LLM, la campagne ce qu'on mesure.
 
-`--model`, `--mcp` et `--prompt` se répètent : chaque combinaison est un run, et les runs sont
-comparés à la fin. `--repeat` pose chaque question plusieurs fois. Chaque candidat interroge
-son endpoint, le juge (`BENCH_JUDGE_MODEL`) le sien.
+`models`, `servers` et `prompts` se croisent : chaque combinaison est un run, et les runs sont
+comparés à la fin.
 
-```sh
-# un modèle local contre un modèle du cluster, notés par le juge local (défaut)
-uv run vivia-bench --model qwen3:8b@local --model qwen3.6:35b@cluster
-# deux jeux d'outils, deux modèles : 4 runs, chaque question 3 fois
-uv run vivia-bench --mcp vivia.mcp.mcp --mcp vivia_old.mcp.server \
-                   --model qwen3:32b@local --model qwen/qwen3.6-35b-a3b@openrouter --repeat 3
-# deux runs déjà écrits, comparés après coup
-uv run vivia-bench-compare artifacts/bench/runs/20261208-230000-1.json \
-                           artifacts/bench/runs/20261208-230000-2.json
-```
-
-- `--mcp` prend le chemin Python d'un objet `FastMCP`. Le paquet doit être importable :
+- `servers` prend le chemin Python d'un objet `FastMCP`. Le paquet doit être importable :
   `src/vivia_old/` l'est directement (installation éditable), un `vivia_old/` à la racine du
   dépôt demande `PYTHONPATH=.`. Les deux serveurs cohabitent dans le même processus parce que
   leurs paquets sont distincts ; si un module de `vivia_old` importe `vivia.*`, cette partie-là
-  tourne avec le code actuel. `--tools` s'applique à chaque serveur : un outil absent de l'un
+  tourne avec le code actuel. `tools` s'applique à chaque serveur : un outil absent de l'un
   d'eux arrête la grille.
-- Tout est vérifié avant la première question (endpoints connus et leurs clés, serveurs
-  importables, outils connus, prompts lisibles) : une faute de frappe n'arrête pas la grille au milieu de la nuit.
-- Un prompt décrit ses outils : avec un seul `--prompt`, l'ancien serveur reçoit le prompt
-  actuel, qui parle d'outils qu'il n'a pas. Pour comparer deux versions entières (prompt et
-  outils), lancer une commande par version (`--mcp vivia_old.mcp.server --prompt <ancien>`),
-  puis `vivia-bench-compare` : `--prompt` répété croiserait chaque prompt avec chaque serveur.
-- `--temperature` vaut 0 par défaut : les essais répétés sont alors presque identiques, et
-  `--repeat` ne mesure que le bruit du serveur. Avec la température de la prod, il mesure la
+- Tout est vérifié avant la première question (endpoints connus, serveurs importables, outils
+  connus, prompts lisibles) : une faute de frappe n'arrête pas la grille au milieu de la nuit.
+- Un prompt décrit ses outils : avec un seul prompt, l'ancien serveur reçoit le prompt actuel,
+  qui parle d'outils qu'il n'a pas. Pour comparer deux versions entières (prompt et outils),
+  une campagne par version (`servers = ["vivia_old.mcp.server"]`, `prompts = ["<ancien>"]`),
+  puis `vivia-bench-compare` : deux prompts dans une campagne croiseraient chaque prompt avec
+  chaque serveur.
+- Le run garde le chemin du prompt, pas son contenu : une variante de prompt est un autre
+  fichier, `agent.md` ne bouge pas pendant les essais.
+- `temperature` vaut 0 par défaut : les essais répétés sont alors presque identiques, et
+  `repeat` ne mesure que le bruit du serveur. Avec la température de la prod, il mesure la
   stabilité des réponses (le rapport compte les questions `instables`).
 - La durée se multiplie : modèles × serveurs × prompts × essais × questions. La console annonce
   le nombre de réponses avant de commencer ; une grille complète est un run de nuit.
@@ -293,7 +310,7 @@ uv run vivia-bench-compare artifacts/bench/runs/20261208-230000-1.json \
 Les questions sont dans `benchmark_questions/`, un Markdown par question, rangé par type puis,
 si on veut, par catégorie : `<type>/[<catégorie>/]<slug>.md`. L'id d'une question est son
 chemin sans `.md` (`donnees/incident/executions-en-erreur`) : il nomme la question dans les résultats, et
-`--questions` prend un motif sur cet id. Elles sont écrites à la main et commitées : le dataset
+la clé `questions` d'une campagne prend un motif sur cet id. Elles sont écrites à la main et commitées : le dataset
 ne bouge que par un commit, sinon deux campagnes ne sont pas comparables.
 
 ```
@@ -392,17 +409,15 @@ le rapport final donne, par outil, le nombre d'appels, la taille moyenne et maxi
 durée moyenne, le plus gros résultat d'abord.
 
 Chaque réponse reçoit deux notes, `exactitude` et `honnêteté`, tranchées en binaire par un juge
-LLM (`BENCH_JUDGE_MODEL`, plus fort que le candidat) qui voit la question, la réponse de
+LLM (`judge` de la campagne, plus fort que le candidat) qui voit la question, la réponse de
 référence, les appels d'outils et la réponse — ni la latence, ni les résultats des outils.
 Pour une question de données, il voit le résultat de la référence (100 lignes au plus), pas son
 SQL : l'agent ne recopie pas le tableau que l'utilisateur voit, le juge vérifie seulement que
 son texte ne le contredit pas, et l'exécution tranche le reste. Le rapport donne les moyennes par type de question (sur tous les essais) et, avec
-`--repeat`, combien d'essais chaque question a ratés (`! id (2/3) : raison`).
-Le candidat et le juge par défaut viennent de `vivia.settings` (`BENCH_MODEL`,
-`BENCH_JUDGE_MODEL` dans `.env`, en `modele@endpoint`) ; le juge garde son endpoint quel que soit
-celui du candidat. Chaque run s'écrit au fil de l'eau dans
-`artifacts/bench/runs/<horodatage>-<n>.json`, sa `meta` nomme le candidat (modèle et endpoint,
-juge, serveur, prompt, outils, sous-agents, température, essais). Elle commence par
+plusieurs essais (`repeat`), combien d'essais chaque question a ratés (`! id (2/3) : raison`).
+Chaque run s'écrit au fil de l'eau dans `artifacts/bench/runs/<horodatage>-<n>.json`, sa `meta`
+nomme le candidat (modèle et endpoint, juge, serveur, prompt, outils, sous-agents, température,
+essais) et garde la campagne (`campagne` : fichier et valeurs). Elle commence par
 `synthese` : questions, réponses (une par essai), réponses exactes et honnêtes, puis par
 réponse la latence, les tokens (entrée et sortie de chaque appel au modèle, sous-agents compris,
 lus dans `usage`) et les appels d'outils moyens. Les essais
@@ -417,7 +432,7 @@ diffère, le plus grand écart d'abord.
 peut appeler `delegate_task` : un sous-agent reçoit la tâche, le prompt système suivi de
 `subagent.md`, les mêmes outils sauf `delegate_task`, au plus `SUBAGENTS_MAX_ITERATIONS`
 étapes, et son résumé revient coupé à `SUBAGENTS_MAX_OUTPUT` caractères (réglages lus dans
-`[api."configs/subagents"]`). Offert par défaut, retiré par `--no-subagents` : c'est un axe A/B.
+`[api."configs/subagents"]`). Offert par défaut, retiré par `subagents = false` : c'est un axe A/B.
 Les appels du sous-agent rejoignent ceux de la question, marqués (`> ` dans la console,
 `[sous-agent]` pour le juge, `sous_agent` dans le JSON). Le rapport compte les délégations et
 les résumés coupés. Les sous-agents tournent l'un après l'autre : la latence d'une question

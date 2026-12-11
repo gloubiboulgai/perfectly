@@ -138,9 +138,12 @@ mêmes arguments. `search_sql` cherche un fragment de code exact dans le SQL. R�
 `find_*` cherche par sens dans la documentation, `search_*` un texte exact dans Oracle.
 
 La documentation des chaînes est un JSON par chaîne déposé dans
-`artifacts/documentation/<CHAINE>.json` (`name`, `flows[]` avec `name`, `purpose` et
-`operations[]` : `operation_nr`, `description`, `source_tables`, `target`, `summary`,
-`key_transformations`, et tout autre champ, montré par `describe_operation`). Une valeur est lue
+`artifacts/documentation/<CHAINE>.json` : `chain_name`, `flows` (un objet, un flux par nom :
+`purpose`, `operation_sequence`, `data_lineage`, `key_patterns`, `operation_docs[]`) et
+`chain_doc`. Une opération : `operation_nr`, `description`, `target_table` (sans schéma),
+`source_tables`, `transformation_summary`, `key_transformations`, `table_description`,
+`columns_description` (colonne → description), et tout autre champ, montré par
+`describe_operation`. Un JSON d'une autre forme est signalé avec son chemin. Une valeur est lue
 quel que soit son type : une liste écrite en chaîne ne casse rien. Monté en lecture seule dans
 les conteneurs `mcp-ha` et `mcp-ai`, un JSON nouveau ou modifié est relu sans redémarrage. La recherche
 (`src/vivia/documentation.py`) est une table SQLite FTS5 en mémoire, sans dépendance : accents

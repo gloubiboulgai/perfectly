@@ -3,33 +3,42 @@ from typing import Annotated
 from pydantic import Field
 
 from vivia import documentation
-from vivia.documentation import Operation, text
+from vivia.documentation import Operation, pairs, text
 from vivia.oracle.format import truncate
 from vivia.tools import tool
 
-SHOWN = {"operation_nr", "description", "target"}  # deja dans le titre
+SHOWN = {"operation_nr", "description", "target_table"}  # deja dans le titre
+FLOW_SHOWN = {"flow_name", "operation_count"}  # le nom est dans le titre ; le compte, la liste
 
 # --- format ---
 
 
-def _detail(op: Operation) -> str:
-    """Tous les champs de l'operation, ceux qu'on ne connait pas compris : une liste en puces."""
-    lines = [f"## {op.title()}", f"Flux {op.flow} : {op.flow_purpose}"]
-    for key, value in op.doc.items():
-        if key in SHOWN:
+def _fields(doc: dict, shown: set[str]) -> list[str]:
+    """Tous les champs, ceux qu'on ne connait pas compris : une liste ou un objet en puces."""
+    lines = []
+    for key, value in doc.items():
+        if key in shown:
             continue
-        if isinstance(value, list):
-            lines += [f"{key} :", *(f"- {text(v)}" for v in value)]
+        if isinstance(value, list | dict):
+            items = pairs(value) if isinstance(value, dict) else map(text, value)
+            lines += [f"{key} :", *(f"- {item}" for item in items)]
         else:
             lines.append(f"{key} : {text(value)}")
-    return "\n".join(lines)
+    return lines
+
+
+def _detail(op: Operation) -> str:
+    """L'operation, champ par champ, sous le but de son flux."""
+    purpose = text(op.flow_doc.get("purpose"))
+    return "\n".join([f"## {op.title()}", f"Flux {op.flow} : {purpose}", *_fields(op.doc, SHOWN)])
 
 
 def _flow(ops: list[Operation]) -> str:
-    """Le flux en une page : son but, puis une ligne par operation."""
-    lines = [f"## Flux {ops[0].chain}.{ops[0].flow}", ops[0].flow_purpose, ""]
+    """Le flux en une page : ses champs (but, sequence, lignage...), puis une ligne par
+    operation."""
+    lines = [f"## Flux {ops[0].chain}.{ops[0].flow}", *_fields(ops[0].flow_doc, FLOW_SHOWN), ""]
     for op in ops:
-        lines += [f"- {op.title()}", f"  - {text(op.doc.get('summary'))}"]
+        lines += [f"- {op.title()}", f"  - {text(op.doc.get('transformation_summary'))}"]
     lines.append("\nDetail : describe_operation avec `operation_nr` ; SQL : get_operation.")
     return truncate("\n".join(lines))
 
@@ -54,8 +63,8 @@ def describe_operation(
 ) -> str:
     """Describe what a documented ETL operation does: summary, sources, key transformations.
 
-    Without `operation_nr`, gives the purpose of the flow and one line per operation. The SQL
-    is read with get_operation, which takes the same arguments.
+    Without `operation_nr`, gives the flow's purpose, sequence and lineage, and one line per
+    operation. The SQL is read with get_operation, which takes the same arguments.
 
     Example: describe_operation("P_TIERS", operation_nr=3, chain="SDE_LOAD")
     """

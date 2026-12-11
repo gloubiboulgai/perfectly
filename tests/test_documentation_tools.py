@@ -17,52 +17,59 @@ def operation(nr: int, target: str, sources: list[str], summary: str, *steps: ob
     return {
         "operation_nr": nr,
         "description": f"Operation {nr}",
+        "target_table": target,
         "source_tables": sources,
-        "target": target,
-        "summary": summary,
+        "transformation_summary": summary,
         "key_transformations": list(steps),
     }
 
 
-RISK = {
-    "name": "DMD_LOAD",
-    "summary": {"flow_count": 1, "total_operation_count": 2, "purpose": "Data marts"},
-    "flows": [
-        {
-            "name": "F_CLIENT_360",
-            "purpose": "Vue client consolidee",
-            "operations": [
-                operation(
-                    1,
-                    "DMDTRG.W_CLIENT_360",
-                    ["DMDTRG.D_TIERS", "DMDTRG.F_OPERATION"],
-                    "Calcule le score de risque de chaque tiers.",
-                    "SCORE_RISQUE = somme ponderee des impayes",
-                ),
-                operation(2, "DMDTRG.W_CLIENT_360", [], "Purge des clients clotures."),
-            ],
-        }
-    ],
-}
-TIERS = {
-    "name": "SDE_LOAD",
-    "summary": {"flow_count": 1, "total_operation_count": 1, "purpose": "Sources enrichies"},
-    "flows": [
-        {
-            "name": "P_TIERS",
-            "purpose": "Tiers historises",
-            "operations": [
-                operation(
-                    3,
-                    "SDETRG.P_TIERS",
-                    ["SDATRG.TIERS"],
-                    "Historise les tiers et leur pays de résidence.",
-                    "Le risque pays vient du referentiel",
-                ),
-            ],
-        }
-    ],
-}
+def chain(name: str, **flows: dict) -> dict:
+    """Une chaine au format de artifacts/documentation/ : `flows` indexe par nom de flux."""
+    summaries = [{"flow_name": f, "purpose": flow.get("purpose")} for f, flow in flows.items()]
+    return {
+        "chain_name": name,
+        "flows": {f: {"flow_name": f, **flow} for f, flow in flows.items()},
+        "chain_doc": {"chain_name": name, "flow_count": len(flows), "flow_summaries": summaries},
+    }
+
+
+SCORE = operation(
+    1,
+    "W_CLIENT_360",
+    ["DMDTRG.D_TIERS", "DMDTRG.F_OPERATION"],
+    "Calcule le score de risque de chaque tiers.",
+    "SCORE_RISQUE = somme ponderee des impayes",
+) | {"table_description": "Vue client", "columns_description": {"RANG_CLIENT": "En centiles"}}
+RISK = chain(
+    "DMD_LOAD",
+    F_CLIENT_360={
+        "operation_count": 2,
+        "target_table": "W_CLIENT_360",
+        "purpose": "Vue client consolidee",
+        "operation_sequence": "Op 1 calcule, op 2 purge.",
+        "data_lineage": "D_TIERS, F_OPERATION -> W_CLIENT_360",
+        "operation_docs": [
+            SCORE,
+            operation(2, "W_CLIENT_360", [], "Purge des clients clotures."),
+        ],
+    },
+)
+TIERS = chain(
+    "SDE_LOAD",
+    P_TIERS={
+        "purpose": "Tiers historises",
+        "operation_docs": [
+            operation(
+                3,
+                "P_TIERS",
+                ["SDATRG.TIERS"],
+                "Historise les tiers et leur pays de résidence.",
+                "Le risque pays vient du referentiel",
+            ),
+        ],
+    },
+)
 
 
 class DocumentationTests(unittest.TestCase):
@@ -70,7 +77,7 @@ class DocumentationTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         for chain in chains:
-            (Path(folder.name) / f"{chain['name']}.json").write_text(
+            (Path(folder.name) / f"{chain['chain_name']}.json").write_text(
                 json.dumps(chain), encoding="utf-8"
             )
         patch = mock.patch.object(documentation, "DOCS", Path(folder.name))
@@ -89,8 +96,8 @@ class DocumentationTests(unittest.TestCase):
         head = "| flow | operation_nr | chain | cible | description | passage trouve |"
         self.assertIn(head, text)
         self.assertIn(
-            "| F_CLIENT_360 | 1 | DMD_LOAD | DMDTRG.W_CLIENT_360 | Operation 1 "
-            "| Calcule le «score» de «risque» de chaque tiers. |",
+            "| F_CLIENT_360 | 1 | DMD_LOAD | W_CLIENT_360 | Operation 1 "
+            "| Calcule le «score» de «risque» de chaque tiers. Vue client |",
             text,
         )
         self.assertNotIn("DMD_LOAD.F_CLIENT_360", text)
@@ -133,17 +140,16 @@ class DocumentationTests(unittest.TestCase):
                       find_tables(["tiers"]))  # fmt: skip
 
     def test_une_chaine_au_lieu_d_une_liste_ne_casse_rien(self) -> None:
-        loose = operation(4, "SDETRG.P_PAYS", [], "Charge les pays.")
+        loose = operation(4, "P_PAYS", [], "Charge les pays.")
         loose |= {"source_tables": "SDATRG.PAYS, SDATRG.DEVISE", "key_transformations": "ISO 3166"}
-        flow = {"name": "P_PAYS", "purpose": "Pays", "operations": [loose]}
-        self.use({"name": "SDE_PAYS", "flows": [flow]})
+        self.use(chain("SDE_PAYS", P_PAYS={"purpose": "Pays", "operation_docs": [loose]}))
         self.assertIn("| P_PAYS | 4 |", find_operations(["3166"]))
         self.assertIn("| SDATRG.DEVISE | 0 | 1 |", find_tables(["pays"]))
         self.assertIn("key_transformations : ISO 3166", describe_operation("p_pays", 4))
 
     def test_un_pipe_ou_un_retour_a_la_ligne_ne_coupe_pas_le_tableau(self) -> None:
-        concat = operation(5, "SDETRG.P_X", [], "Concatene NOM || PRENOM\nen un libelle.")
-        self.use({"name": "SDE_X", "flows": [{"name": "P_X", "operations": [concat]}]})
+        concat = operation(5, "P_X", [], "Concatene NOM || PRENOM\nen un libelle.")
+        self.use(chain("SDE_X", P_X={"operation_docs": [concat]}))
         expected = "| Concatene NOM \\|\\| PRENOM en un «libelle». |"
         self.assertIn(expected, find_operations(["libelle"]))
 
@@ -155,46 +161,72 @@ class DocumentationTests(unittest.TestCase):
         self.assertEqual(lines[0], "## Tables pour « risque »")
         self.assertEqual(
             lines[4],
-            "| DMDTRG.W_CLIENT_360 | 1 | 0 | F_CLIENT_360 | 1 | DMD_LOAD "
-            "| Calcule le score de «risque» de chaque tiers. |",
+            "| W_CLIENT_360 | 1 | 0 | F_CLIENT_360 | 1 | DMD_LOAD "
+            "| Calcule le score de «risque» de chaque tiers. Vue client |",
         )
         self.assertIn("| DMDTRG.D_TIERS | 0 | 1 |  |  |  |  |", text)  # lue seulement
-        self.assertGreater(text.index("| DMDTRG.D_TIERS |"), text.index("| SDETRG.P_TIERS |"))
+        self.assertGreater(text.index("\n| DMDTRG.D_TIERS |"), text.index("\n| P_TIERS |"))
 
     def test_une_table_ecrite_par_plusieurs_operations_est_comptee_une_fois(self) -> None:
         text = find_tables(["client", "score"])
-        self.assertEqual(text.count("| DMDTRG.W_CLIENT_360 |"), 1)
-        self.assertIn("| DMDTRG.W_CLIENT_360 | 2 |", text)
+        self.assertEqual(text.count("| W_CLIENT_360 |"), 1)
+        self.assertIn("| W_CLIENT_360 | 2 |", text)
+
+    def test_la_description_des_colonnes_est_cherchee(self) -> None:
+        self.assertIn("| F_CLIENT_360 | 1 |", find_operations(["centiles"]))
+        self.assertIn("| W_CLIENT_360 | 1 |", find_tables(["centiles"]))
 
     # --- describe_operation --------------------------------------------------
 
     def test_le_detail_d_une_operation_montre_tous_ses_champs(self) -> None:
         text = describe_operation("f_client_360", operation_nr=1, chain="dmd_load")
-        self.assertIn("## DMD_LOAD.F_CLIENT_360 op 1 -> `DMDTRG.W_CLIENT_360`", text)
+        self.assertIn("## DMD_LOAD.F_CLIENT_360 op 1 -> `W_CLIENT_360`", text)
         self.assertIn("Flux F_CLIENT_360 : Vue client consolidee", text)
-        self.assertIn("summary : Calcule le score de risque", text)
+        self.assertIn("transformation_summary : Calcule le score de risque", text)
+        self.assertIn("table_description : Vue client", text)
+        self.assertIn("columns_description :\n- RANG_CLIENT : En centiles", text)
         self.assertIn("source_tables :\n- DMDTRG.D_TIERS\n- DMDTRG.F_OPERATION", text)
         self.assertIn("- SCORE_RISQUE = somme ponderee des impayes", text)
         self.assertNotIn("operation_nr :", text)  # deja dans le titre
+        self.assertNotIn("target_table :", text)
 
     def test_sans_numero_le_flux_tient_en_une_page(self) -> None:
         text = describe_operation("F_CLIENT_360")
-        self.assertIn("## Flux DMD_LOAD.F_CLIENT_360\nVue client consolidee", text)
-        self.assertIn("op 1 -> `DMDTRG.W_CLIENT_360` — Operation 1\n  - Calcule le score", text)
-        self.assertIn("op 2 -> `DMDTRG.W_CLIENT_360` — Operation 2\n  - Purge", text)
+        self.assertIn("## Flux DMD_LOAD.F_CLIENT_360\ntarget_table : W_CLIENT_360\n", text)
+        self.assertIn("purpose : Vue client consolidee", text)
+        self.assertIn("operation_sequence : Op 1 calcule, op 2 purge.", text)
+        self.assertIn("data_lineage : D_TIERS, F_OPERATION -> W_CLIENT_360", text)
+        self.assertNotIn("operation_count", text)  # la liste des operations suit
+        self.assertIn("op 1 -> `W_CLIENT_360` — Operation 1\n  - Calcule le score", text)
+        self.assertIn("op 2 -> `W_CLIENT_360` — Operation 2\n  - Purge", text)
 
     def test_un_champ_inconnu_ou_structure_est_montre(self) -> None:
-        rich = operation(5, "SDETRG.P_X", [], "X.", {"column": "MT", "rule": "SUM"})
+        rich = operation(5, "P_X", [], "X.", {"column": "MT", "rule": "SUM"})
         rich["grain"] = "un tiers par jour"
-        flow = {"name": "P_X", "purpose": "X", "operations": [rich]}
-        self.use({"name": "SDE_X", "flows": [flow]})
+        self.use(chain("SDE_X", P_X={"purpose": "X", "operation_docs": [rich]}))
         text = describe_operation("P_X", 5)
         self.assertIn("grain : un tiers par jour", text)
         self.assertIn('- {"column": "MT", "rule": "SUM"}', text)
 
+    def test_un_json_mal_forme_est_nomme_avec_la_forme_attendue(self) -> None:
+        ancien = {"name": "SDE_X", "flows": [{"name": "P_X", "operations": []}]}
+        flux = {"chain_name": "SDE_X", "flows": [{"operation_docs": []}]}  # liste, pas objet
+        operations = chain("SDE_X", P_X={"operation_docs": {"1": {"target_table": "T"}}})
+        sans_numero = chain("SDE_X", P_X={"operation_docs": [{}]})
+        for nom, contenu in [("ancien format", ancien), ("flows en liste", flux),
+                             ("operation_docs en objet", operations),
+                             ("encode deux fois", json.dumps(TIERS)),
+                             ("sans operation_nr", sans_numero)]:  # fmt: skip
+            with self.subTest(nom):
+                folder = self.use()
+                (folder / "SDE_X.json").write_text(json.dumps(contenu), encoding="utf-8")
+                text = find_operations(["tiers"])
+                self.assertIn(f"Documentation illisible : {folder / 'SDE_X.json'}", text)
+                self.assertIn('"flows": {"<FLUX>": {"operation_docs"', text)
+
     def test_un_flux_inconnu_ou_ambigu_dit_quoi_faire(self) -> None:
         self.assertIn("non documente : chercher avec find_operations", describe_operation("P_Z"))
-        twin = json.loads(json.dumps(TIERS)) | {"name": "SDE_BIS"}
+        twin = json.loads(json.dumps(TIERS)) | {"chain_name": "SDE_BIS"}
         self.use(TIERS, twin)
         self.assertIn("plusieurs chaines (SDE_BIS, SDE_LOAD)", describe_operation("P_TIERS", 3))
         self.assertIn("P_TIERS op 3", describe_operation("P_TIERS", 3, chain="SDE_BIS"))

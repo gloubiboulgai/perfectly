@@ -113,23 +113,36 @@ def _tables(value: object) -> list[str]:
     return [n.strip() for n in names if n.strip()]
 
 
+def _read(path: Path) -> list[Operation]:
+    """Les operations d'un JSON. Un fichier mal forme est nomme, avec la forme attendue : sinon
+    l'erreur (`string indices must be integers`) ne dit pas lequel corriger."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        return [
+            Operation(
+                text(doc.get("name")).upper(),
+                text(flow.get("name")).upper(),
+                text(flow.get("purpose")),
+                int(op["operation_nr"]),
+                text(op.get("description")),
+                text(op.get("target")),
+                _tables(op.get("source_tables")),
+                op,
+            )
+            for flow in doc["flows"]
+            for op in flow["operations"]
+        ]
+    except (ValueError, LookupError, TypeError, AttributeError) as err:
+        raise ValueError(
+            f"Documentation illisible : {path} ({type(err).__name__} : {err}). Forme attendue : "
+            '{"name": ..., "flows": [{"name": ..., "operations": [{"operation_nr": 1, ...}]}]}. '
+            "Prevenir l'administrateur."
+        ) from err
+
+
 @lru_cache(maxsize=1)
 def _index(files: tuple[tuple[Path, float], ...]) -> tuple[sqlite3.Connection, list[Operation]]:
-    found = [
-        Operation(
-            text(doc.get("name")).upper(),
-            text(flow.get("name")).upper(),
-            text(flow.get("purpose")),
-            int(op["operation_nr"]),
-            text(op.get("description")),
-            text(op.get("target")),
-            _tables(op.get("source_tables")),
-            op,
-        )
-        for doc in (json.loads(path.read_text(encoding="utf-8")) for path, _ in files)
-        for flow in doc["flows"]
-        for op in flow["operations"]
-    ]
+    found = [op for path, _ in files for op in _read(path)]
     db = sqlite3.connect(":memory:", check_same_thread=False)  # lu par les threads du serveur
     db.execute(CREATE)
     db.executemany(  # rowid implicite : position dans `found`, a partir de 1

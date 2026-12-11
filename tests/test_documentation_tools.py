@@ -192,6 +192,21 @@ class DocumentationTests(unittest.TestCase):
         self.assertIn("grain : un tiers par jour", text)
         self.assertIn('- {"column": "MT", "rule": "SUM"}', text)
 
+    def test_un_json_mal_forme_est_nomme_avec_la_forme_attendue(self) -> None:
+        flux = {"P_X": {"operations": []}}  # un objet au lieu d'une liste
+        operations = {"name": "P_X", "operations": {"1": {"target": "T"}}}
+        sans_numero = {"name": "P_X", "operations": [{}]}
+        for nom, contenu in [("SDE_FLUX", {"name": "SDE_FLUX", "flows": flux}),
+                             ("SDE_OPS", {"name": "SDE_OPS", "flows": [operations]}),
+                             ("SDE_BIS", json.dumps(TIERS)),  # JSON encode deux fois
+                             ("SDE_NR", {"name": "SDE_NR", "flows": [sans_numero]})]:  # fmt: skip
+            with self.subTest(nom):
+                folder = self.use()
+                (folder / f"{nom}.json").write_text(json.dumps(contenu), encoding="utf-8")
+                text = find_operations(["tiers"])
+                self.assertIn(f"Documentation illisible : {folder / nom}.json", text)
+                self.assertIn('"flows": [{"name"', text)
+
     def test_un_flux_inconnu_ou_ambigu_dit_quoi_faire(self) -> None:
         self.assertIn("non documente : chercher avec find_operations", describe_operation("P_Z"))
         twin = json.loads(json.dumps(TIERS)) | {"name": "SDE_BIS"}

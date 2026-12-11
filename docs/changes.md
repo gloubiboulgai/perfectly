@@ -1,5 +1,13 @@
 # Journal des changements
 
+## 11/12/2026 — documentation : un JSON mal forme est nomme
+
+- Un JSON de `artifacts/documentation/` qui n'a pas la forme attendue (`flows` ou `operations`
+  en objet au lieu d'une liste, JSON encode deux fois, `operation_nr` absent) donnait
+  `string indices must be integers, not 'str'` sans dire quel fichier corriger. L'erreur nomme
+  de nouveau le fichier et la forme attendue (perdu dans la refonte du 01/12), et
+  `find_operations`, `find_tables` et `describe_operation` la renvoient en texte.
+
 ## 10/12/2026 — bench : une campagne TOML, plus d'options
 
 - `vivia-bench <campagne.toml>` : la campagne (`benchmark_campaigns/`) est la seule

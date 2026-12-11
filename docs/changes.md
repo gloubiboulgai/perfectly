@@ -1,11 +1,19 @@
 # Journal des changements
 
-## 11/12/2026 — documentation : un JSON mal forme est nomme
+## 11/12/2026 — documentation : nouveau format JSON
 
-- Un JSON de `artifacts/documentation/` qui n'a pas la forme attendue (`flows` ou `operations`
-  en objet au lieu d'une liste, JSON encode deux fois, `operation_nr` absent) donnait
-  `string indices must be integers, not 'str'` sans dire quel fichier corriger. L'erreur nomme
-  de nouveau le fichier et la forme attendue (perdu dans la refonte du 01/12), et
+- La documentation lit le nouveau format : `chain_name`, `flows` en objet indexe par nom de flux
+  (`purpose`, `operation_sequence`, `data_lineage`, `key_patterns`, `operation_docs`),
+  `chain_doc`. Une operation : `operation_nr`, `description`, `target_table` (sans schema),
+  `source_tables`, `transformation_summary`, `key_transformations`, `table_description`,
+  `columns_description`. L'ancien format (`name`, `flows` en liste, `operations`) n'est plus lu.
+- La recherche couvre aussi `table_description` et `columns_description` : une question sur une
+  colonne trouve l'operation qui la decrit.
+- `describe_operation` sans `operation_nr` montre le but, la sequence, le lignage et les motifs du
+  flux, puis une ligne par operation ; avec, tous les champs de l'operation, colonnes comprises.
+- Un JSON d'une autre forme (ancien format, `flows` en liste, `operation_docs` en objet, JSON
+  encode deux fois, `operation_nr` absent) donnait `string indices must be integers, not 'str'`
+  sans dire quel fichier corriger. L'erreur nomme le fichier et la forme attendue, et
   `find_operations`, `find_tables` et `describe_operation` la renvoient en texte.
 
 ## 10/12/2026 — bench : une campagne TOML, plus d'options

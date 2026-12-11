@@ -1,5 +1,11 @@
 # Journal des changements
 
+## 11/12/2026 — appels au modele retentes
+
+- `llm.chat` (bench : candidat et juge ; retro-doc) retente une coupure reseau, une 429 ou une
+  5xx apres 5, 30 puis 120 s (`WAITS`), en le disant dans la console ; le quatrieme echec leve.
+  Une autre 4xx (contexte depasse, modele absent) leve tout de suite, comme avant.
+
 ## 10/12/2026 — bench : une campagne TOML, plus d'options
 
 - `vivia-bench <campagne.toml>` : la campagne (`benchmark_campaigns/`) est la seule

@@ -9,6 +9,7 @@ Avec Ollama, fixer le contexte cote serveur (ex. OLLAMA_CONTEXT_LENGTH=131072) :
 OpenAI-compatible ne le transmet pas et le defaut est trop court pour le SQL des flux.
 """
 
+import time
 from functools import cache
 
 import httpx
@@ -18,6 +19,7 @@ from pydantic import BaseModel, ValidationError
 from vivia.settings import settings
 
 TIMEOUT = 3600
+WAITS = (5, 30, 120)  # secondes avant chaque nouvel appel, apres une 5xx, une 429 ou une coupure
 RETRIES = 3  # essais pour obtenir un JSON valide ; entre deux, l'erreur repart au modele
 
 
@@ -49,16 +51,28 @@ def render(folder: str, template: str, **data: object) -> str:
 
 def chat(model: str, messages: list[dict], **options: object) -> dict:
     """La reponse de l'API pour `model` (`modele@endpoint`) : le message en
-    `choices[0].message`, les tokens en `usage`. `options` : `tools`, `response_format`."""
+    `choices[0].message`, les tokens en `usage`. `options` : `tools`, `response_format`.
+
+    Une coupure reseau, une 429 ou une 5xx se retente apres chaque attente de `WAITS` ; le
+    dernier echec leve, comme toute autre erreur (modele absent, contexte depasse : une 4xx)."""
     url, api_key, name = target(model)
-    res = httpx.post(
-        f"{url}/chat/completions",
-        json={"model": name, "messages": messages, "temperature": 0, **options},
-        headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
-        timeout=TIMEOUT,
-    )
-    res.raise_for_status()
-    return res.json()
+    for wait in (*WAITS, None):
+        try:
+            res = httpx.post(
+                f"{url}/chat/completions",
+                json={"model": name, "messages": messages, "temperature": 0, **options},
+                headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
+                timeout=TIMEOUT,
+            )
+            res.raise_for_status()
+            return res.json()
+        except httpx.HTTPError as err:
+            status = err.response.status_code if isinstance(err, httpx.HTTPStatusError) else 0
+            if wait is None or (400 <= status < 500 and status != 429):
+                raise
+            print(f"  {model} : {err} -- nouvel essai dans {wait} s")
+            time.sleep(wait)
+    raise AssertionError("unreachable")
 
 
 def structured[T: BaseModel](schema: type[T], model: str, system: str, user: str) -> T:

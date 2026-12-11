@@ -401,7 +401,8 @@ La boucle s'arrête quand le modèle répond sans appeler d'outil. Au-delà de 3
 (`MAX_STEPS`, Open WebUI en autorise 1024), elle fait comme Open WebUI à sa limite : outils
 coupés, le modèle conclut avec ce qu'il a. Un contexte dépassé fait échouer la question, pas la
 campagne. Dans les deux cas, `arret` (`limite`, `contexte`) le note dans le JSON, et le rapport
-compte les arrêts.
+compte les arrêts. Une coupure réseau, une 429 ou une 5xx se retente après 5, 30 puis 120 s
+(`llm.WAITS`) ; au quatrième échec, la campagne s'arrête.
 
 Chaque appel d'outil garde ses arguments (en JSON), la taille de son résultat en caractères, sa
 durée et les 300 premiers caractères du résultat. La console les affiche sous chaque question ;

@@ -29,6 +29,29 @@ class LlmTests(unittest.TestCase):
         self.assertEqual(llm.target("m@sha256:ab@local"),
                          ("http://localhost:11434/v1", "", "m@sha256:ab"))  # fmt: skip
 
+    def test_a_5xx_a_429_or_a_network_cut_is_retried_after_a_wait(self) -> None:
+        requete = httpx.Request("POST", "https://gw/v1/chat/completions")
+        ok = httpx.Response(200, json={"choices": []}, request=requete)
+        reponses = [httpx.Response(500, request=requete), httpx.ConnectError("refus"),
+                    httpx.Response(429, request=requete), ok]  # fmt: skip
+        with (
+            mock.patch.object(llm.httpx, "post", side_effect=reponses),
+            mock.patch.object(llm.time, "sleep") as sleep,
+        ):
+            self.assertEqual(llm.chat("m@cluster", []), {"choices": []})
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], list(llm.WAITS))
+        # Le dernier echec leve ; une autre 4xx (contexte depasse, modele absent) tout de suite.
+        for reponses, attentes in (([httpx.Response(503, request=requete)] * 4, 3),
+                                   ([httpx.Response(400, request=requete)], 0)):  # fmt: skip
+            with (
+                self.subTest(reponses[0].status_code),
+                mock.patch.object(llm.httpx, "post", side_effect=reponses),
+                mock.patch.object(llm.time, "sleep") as sleep,
+                self.assertRaises(httpx.HTTPStatusError),
+            ):
+                llm.chat("m@cluster", [])
+            self.assertEqual(sleep.call_count, attentes)
+
     def test_a_model_without_a_configured_endpoint_stops_everything(self) -> None:
         for model in ["qwen3:8b", "@local", "qwen3:8b@gpu", "qwen3:8b@inconnu"]:
             with self.subTest(model), self.assertRaises(SystemExit):

@@ -239,6 +239,18 @@ Les evenements de role, d'usage ou d'ouverture d'item n'en sont pas un. OpenInfe
 pas de convention de TTFT, l'attribut reste dans le namespace `openwebui`. Sans streaming, il
 est absent plutot qu'estime.
 
+## Statistiques d'usage
+
+`make stats` ouvre `notebooks/openwebui_stats.ipynb` dans Jupyter Lab (ou VS Code, noyau `.venv`,
+apres `uv sync --group stats`) : utilisateurs actifs par jour, 7 et 30 jours (DAU/WAU/MAU),
+questions et conversations par jour, rythme par jour de semaine et heure, segments et detail par
+utilisateur, groupes, retention par cohorte, modeles, outils MCP appeles, votes et erreurs, puis
+une synthese chiffree et un export CSV (`artifacts/openwebui-stats/`). Il lit l'API admin
+d'Open WebUI (`analytics/messages`, `analytics/sessions`, `users`, `feedbacks`) avec le compte
+`[admin]` de `vivia.users.toml`, comme `make configure` ; `ENABLE_ADMIN_CHAT_ACCESS` doit rester
+actif (defaut). Fenetre, fuseau et comptes ecartes (admin, tests) : premiere cellule. Une
+question est un message utilisateur hors messages internes et conversations de sous-agents.
+
 ## Bench
 
 `vivia-bench` mesure l'effet d'un modèle, d'un prompt système et d'un jeu d'outils : le

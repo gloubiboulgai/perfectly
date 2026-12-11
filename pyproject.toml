@@ -35,6 +35,11 @@ dev = [
     "ruff>=0.14",
     "vulture>=2.16",
 ]
+stats = [
+    "ipykernel>=7.4.0",
+    "matplotlib>=3.11.2",
+    "pandas>=3.1.2",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vivia"]
@@ -62,7 +67,8 @@ testpaths = ["tests"]
 [tool.deptry]
 # `src/openwebui/functions/` tourne dans le conteneur Open WebUI, avec ses dependances
 # (`open_webui`, `opentelemetry`) : elles n'ont pas a etre declarees ici.
-extend_exclude = ["scratchpad", "src/openwebui/functions"]
+# `notebooks/` importe le groupe `stats` (pandas, matplotlib), hors dependances du package.
+extend_exclude = ["scratchpad", "src/openwebui/functions", "notebooks"]
 # Les deux paquets du depot : `vivia` (installe, donc vu comme une dependance) et
 # `openwebui`, hors wheel, importe par les tests via `pythonpath`.
 known_first_party = ["vivia", "openwebui"]

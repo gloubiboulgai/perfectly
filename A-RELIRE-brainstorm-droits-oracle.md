@@ -49,7 +49,15 @@ a un compte Oracle, compte de groupe pour les métiers qui n'en ont pas.
 
 ## Transmettre l'identité d'Open WebUI au serveur MCP
 
-Toutes les options sauf la 1 en ont besoin.
+Toutes les options sauf la 1 en ont besoin. Ce qu'Open WebUI 0.13.5 sait envoyer à un serveur
+MCP (lu dans son code : une seule fonction, commune aux serveurs MCP et OpenAPI) :
+
+| Mécanisme | Le serveur MCP reçoit | Attention |
+|---|---|---|
+| `auth_type = "session"` | Le jeton de session complet de l'utilisateur | Agit dans Open WebUI au nom de l'utilisateur ; 4 semaines par défaut |
+| `ENABLE_FORWARD_USER_INFO_HEADERS` + `FORWARD_USER_INFO_HEADER_JWT_SECRET` | Un JWT signé, 5 minutes (email, nom, rôle) | Réglage global : part aussi vers OpenRouter et Ollama |
+| **`headers` de la connexion (`{{USER_EMAIL}}`) + `auth_type = "bearer"`** | **L'email et une clé partagée** | **Seul le MCP le reçoit ; clé en clair dans `webui.db`** |
+| `auth_type = "oauth_2.1"` | Un jeton obtenu sur une page de login du MCP | Le MCP devrait garder les mots de passe Oracle |
 
 ```mermaid
 sequenceDiagram
@@ -58,10 +66,8 @@ sequenceDiagram
     participant M as Serveur MCP (mcp-ha)
     participant O as Oracle HA
     U->>W: question (connectée à Open WebUI)
-    W->>M: appel d'outil, Authorization Bearer = jeton de session
-    M->>W: GET /api/v1/auths/ avec le même jeton
-    W-->>M: email d'Alice
-    Note over M: email → compte Oracle (vivia.users.toml)<br/>inconnu → refus
+    W->>M: appel d'outil, Bearer = clé partagée, X-Vivia-User = email
+    Note over M: clé juste ? sinon 401<br/>email → compte Oracle, inconnu → refus
     alt 7 · Proxy
         M->>O: connect VIVIA_PROXY[ALICE]
     else 2 · Compte par groupe
@@ -74,14 +80,14 @@ sequenceDiagram
     W-->>U: réponse
 ```
 
-- **Pour** : aucun mot de passe en jeu, le jeton existe déjà.
-- **Pour** : pas besoin de partager `WEBUI_SECRET_KEY` avec le MCP, Open WebUI valide son jeton.
+- **Retenu** : en-tête `{{USER_EMAIL}}` + clé partagée, sur la seule connexion MCP.
+- **Pour** : rien ne part chez OpenRouter ; le MCP ne détient aucun jeton Open WebUI.
+- **Pour** : marche dans les sous-agents : Open WebUI y connaît toujours l'utilisateur.
 - **Pour** : une contextvar lue par `client.connection()` : les outils ne changent pas.
+- **Attention** : la clé et le réseau sont la seule preuve : réseau Docker réservé à open-webui et aux MCP.
 - **Attention** : pas de correspondance email → compte : refus, jamais de repli sur le compte de service.
-- **Attention** : un appel HTTP par outil : garder le résultat quelques minutes par jeton.
 - **Attention** : bench, rétro-doc et `vivia-lineage-build` tournent sans HTTP : compte de service.
-- **À vérifier** : la 0.13.5 propose-t-elle `auth_type = "session"` pour une connexion `mcp` ?
-- **À vérifier** : le jeton suit-il dans les appels des sous-agents ?
+- **À faire** : `make configure` prend la clé dans Vault, jamais dans `vivia.toml`.
 
 ## Options à compte partagé (1 à 4)
 
@@ -283,3 +289,163 @@ flowchart LR
 3. CLG accepte-t-il les `GRANT CONNECT THROUGH` ?
 4. Y a-t-il un vrai besoin de filtrage par ligne ?
 5. La base et l'entreprise sont-elles déjà sur Entra ID ou OCI IAM ?
+
+## La solution recommandée en détail (option 7)
+
+Proxy authentication, identité transmise par en-tête et clé partagée, mot de passe du proxy dans
+Vault. Décrit pour `mcp-ha` ; `mcp-ai` est identique, avec son propre compte proxy et ses secrets.
+
+### Vue d'ensemble : qui parle à qui, qui détient quoi
+
+```mermaid
+flowchart LR
+    A["Navigateur d'Alice"] -->|"HTTPS :3000<br/>cookie de session"| W
+    subgraph H["Hôte Docker"]
+        W["open-webui<br/>webui.db : clé MCP (en clair)"]
+        OL["ollama"]
+        PH["phoenix"]
+        subgraph NM["réseau mcp"]
+            M["mcp-ha<br/>middleware : clé, email → compte<br/>contextvar, guard SQL"]
+            AG["vault-agent-ha<br/>AppRole"]
+            T[["tmpfs partagé<br/>proxy_password · mcp_key"]]
+            U[["oracle-users.json<br/>email → compte, lecture seule"]]
+        end
+    end
+    W -->|"messages + outils"| OL
+    W -->|"messages + outils"| OR["OpenRouter"]
+    W -->|"traces"| PH
+    W -->|"POST /mcp tools/call<br/>Bearer clé · X-Vivia-User = email"| M
+    AG -->|écrit| T
+    T -->|lu à chaque connexion| M
+    U --> M
+    AG -->|"HTTPS : static-creds, kv"| V[("Vault")]
+    V -.->|"ALTER USER vivia_proxy<br/>toutes les 24 h"| O
+    M -->|"VIVIA_PROXY[ALICE]<br/>+ client_identifier"| O[("Oracle HA<br/>PROXY_USERS · trigger de logon<br/>audit unifié")]
+```
+
+### Un appel d'outil, pas à pas
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Alice
+    participant W as Open WebUI
+    participant L as LLM
+    participant M as Serveur MCP (mcp-ha)
+    participant G as Vault Agent + tmpfs
+    participant V as Vault
+    participant O as Oracle HA
+
+    rect rgba(128, 128, 128, 0.12)
+        Note over V,O: En continu, hors de toute question
+        V->>O: ALTER USER vivia_proxy IDENTIFIED BY nouveau (toutes les 24 h)
+        G->>V: AppRole, lit static-creds/vivia-proxy-ha et kv/vivia/mcp-key
+        V-->>G: mot de passe courant et clé, écrits dans le tmpfs
+    end
+
+    A->>W: question, cookie de session Open WebUI
+    W->>W: valide le jeton, charge Alice (email, groupes, modèle autorisé)
+    W->>L: messages + outils du modèle (server:mcp:vivia)
+    L-->>W: appel d'outil run_select(sql)
+    W->>M: POST /mcp tools/call<br/>Authorization Bearer = clé partagée<br/>X-Vivia-User = alice@banque
+    M->>G: lit mcp_key
+    M->>M: clé identique ? sinon 401
+    M->>M: alice@banque → ALICE (oracle-users.json)<br/>inconnu → refus en texte
+    M->>M: contextvar = ALICE, email
+    M->>M: outil : ensure_single_select (sqlglot)<br/>refus si ce n'est pas un SELECT
+    M->>G: lit proxy_password
+    M->>O: connect VIVIA_PROXY[ALICE] + mot de passe du proxy
+    O->>O: mot de passe de VIVIA_PROXY juste ?
+    O->>O: PROXY_USERS : ALICE accepte VIVIA_PROXY ? sinon ORA-28150
+    O->>O: session ALICE, rôles = liste WITH ROLE (dwh_lecture)
+    O->>O: trigger de logon : IP du serveur MCP ? puis READ_ONLY = TRUE
+    O-->>M: session ouverte
+    M->>O: SELECT (client_identifier = alice@banque, call_timeout 30 s)
+    O->>O: droits d'ALICE : grants, ALL_*, VPD éventuelle<br/>audit : ALICE via VIVIA_PROXY, alice@banque
+    O-->>M: 500 lignes au plus
+    M->>O: fermeture de la connexion, rollback implicite
+    M-->>W: texte + meta Display
+    W->>L: résultat de l'outil
+    L-->>W: réponse
+    W-->>A: réponse + tableau complet (app Display)
+    Note over W,L: Phoenix trace les messages, résultats d'outils compris
+```
+
+- **Étapes 1 à 3** : Vault change seul le mot de passe du proxy ; le Vault Agent suit et réécrit le fichier.
+- **Réseau mcp** : seuls open-webui, les serveurs MCP et leur Vault Agent y sont ; ni Ollama ni Phoenix.
+- **Étapes 8 à 10** : la clé partagée prouve que l'appel vient d'Open WebUI ; elle seule autorise à croire l'email.
+- **Étape 11** : la table email → compte vient de `oracle_user` dans `vivia.users.toml`, extraite par `make configure`, sans les mots de passe.
+- **Étape 13** : le guard bloque tout ce qui n'est pas un `SELECT` avant d'ouvrir la moindre connexion.
+- **Étapes 16 à 18** : trois contrôles d'Oracle : le mot de passe, l'autorisation du DBA, les rôles permis.
+- **Étape 19** : sans trigger, le serveur MCP lance lui-même `ALTER SESSION SET READ_ONLY = TRUE`.
+- **Étape 21** : `client_identifier` part avec la requête, sans aller-retour de plus.
+- **Étape 24** : rien n'est jamais commité ; une écriture passée malgré tout est annulée.
+- **Sous-agents** : même chemin, Open WebUI envoie le même en-tête.
+
+### Ce qui peut échouer, et où
+
+| Où | Cas | Ce que reçoit le modèle |
+|---|---|---|
+| Serveur MCP | Clé absente ou fausse | 401 : l'outil échoue, rien n'atteint Oracle |
+| Serveur MCP | Email sans compte Oracle | « Compte Oracle non associé : demander l'accès à l'admin vivia » |
+| Serveur MCP | SQL qui n'est pas un `SELECT` | « Rejeté : … » (comme aujourd'hui) |
+| Oracle | Mot de passe tout juste changé (ORA-01017) | Rien : le MCP relit le fichier et réessaie une fois |
+| Oracle | Alice non activée par le DBA (ORA-28150) | « Accès via vivia non activé : demander au DBA » |
+| Oracle | Rôle hors de la liste `WITH ROLE` (ORA-28156) | « Rôle non autorisé via vivia » |
+| Oracle | Connexion hors du serveur MCP | Refusée par le trigger de logon |
+| Oracle | Table non lisible par Alice (ORA-00942, ORA-01031) | « Table inconnue ou sans droit de lecture » |
+| Oracle | Écriture (ORA-28193) | « Session en lecture seule » |
+
+### Qui détient quel secret
+
+| Secret | Où il vit | Qui le lit | Changé |
+|---|---|---|---|
+| Mot de passe de `VIVIA_PROXY` (HA, AI) | Vault (static role), tmpfs du conteneur MCP | Vault Agent, serveur MCP | Toutes les 24 h, par Vault |
+| Clé Open WebUI → MCP | Vault (KV), `webui.db` en clair, tmpfs MCP | Open WebUI, serveur MCP | À la main, puis `make configure` |
+| `secret_id` AppRole (le premier secret) | Docker secret du Vault Agent | Vault Agent | Court, usage limité |
+| Compte Oracle de Vault | Vault | Vault | Par Vault |
+| `WEBUI_SECRET_KEY` | `.env` d'Open WebUI | Open WebUI | Existe déjà |
+| Mots de passe Oracle des utilisateurs | **Nulle part chez nous** | — | — |
+
+### Mise en place : qui fait quoi
+
+```mermaid
+flowchart TB
+    subgraph NOUS["Nous (vivia)"]
+        N1["vivia.users.toml :<br/>oracle_user = ALICE"]
+        N2["make configure :<br/>connexion MCP bearer<br/>+ X-Vivia-User,<br/>oracle-users.json"]
+        N3["compose : réseau mcp,<br/>Vault Agent, tmpfs"]
+        N4["code : middleware,<br/>contextvar, connexion<br/>proxy, cache par compte"]
+        W["Open WebUI"]
+        M["Serveur MCP"]
+        N1 --> N2 --> W
+        N3 & N4 --> M
+    end
+    subgraph VA["Admin Vault"]
+        V1["moteur database,<br/>plugin Oracle"]
+        V2["static role vivia-proxy-ha,<br/>rotation 24 h"]
+        V3["KV : clé<br/>Open WebUI → MCP"]
+        V4["AppRole mcp-ha :<br/>lire ces deux secrets,<br/>rien d'autre"]
+        VLT[("Vault")]
+        V1 & V2 & V3 & V4 --> VLT
+    end
+    subgraph DBA["DBA (CLG)"]
+        D1["CREATE USER vivia_proxy<br/>GRANT CREATE SESSION"]
+        D2["par personne :<br/>ALTER USER alice<br/>GRANT CONNECT THROUGH<br/>vivia_proxy WITH ROLE<br/>dwh_lecture"]
+        D3["trigger de logon :<br/>IP du serveur MCP,<br/>READ_ONLY"]
+        D4["politique d'audit :<br/>sessions via VIVIA_PROXY"]
+        D5["compte Oracle pour Vault :<br/>change le mot de passe<br/>de vivia_proxy"]
+        O[("Oracle HA et AI")]
+        D1 & D2 & D3 & D4 & D5 --> O
+    end
+```
+
+### À vérifier avant de construire
+
+- **HA et AI en 23ai ou plus** : sinon pas de session `READ_ONLY`.
+- **Plugin Oracle de Vault** activé chez vous, et static roles autorisés.
+- **Compte Oracle de Vault** : quel droit exact pour changer le mot de passe de `vivia_proxy` (à cadrer avec le DBA).
+- **Grants directs** des utilisateurs à activer : les requêtes du DBA plus haut.
+- **IP vue par Oracle** : celle de l'hôte Docker, à fixer dans le trigger.
+- **Proxy en mode thin** de `python-oracledb` : à tester contre `docker/oracle-test`.
+- **Nommage des comptes Oracle** : si c'est le login de l'annuaire, la table email → compte peut en être déduite.

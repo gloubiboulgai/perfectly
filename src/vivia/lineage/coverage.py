@@ -362,8 +362,8 @@ def walker(
         table, column = node.rsplit(".", 1)
         state, detail = states.get(table, {}).get(column, ("", ""))
         rupture, found, cyclic = "", frozenset[Guess](), False
-        if state in ("", "source", CONSTANT) and node in graph.values:
-            links = graph.values[node]
+        links = [v for v in graph.values.get(node, []) if v[0] != node]  # T.A <- T.A : rien
+        if state in ("", "source", CONSTANT) and links:
             if filters:
                 links = links + graph.filters.get(table, [])
                 if table in graph.unresolved:
@@ -373,6 +373,8 @@ def walker(
                 if source:
                     broken, more, loop = walk(source)
                     rupture, found, cyclic = rupture or broken, found | more, cyclic or loop
+        elif state in ("", "source") and node in graph.values:
+            rupture = f"{node} (ne lit qu'elle-meme)"
         elif state:
             rupture = f"{node} ({state}{' : ' + detail if detail else ''})"
         elif table in states or table in graph.written:

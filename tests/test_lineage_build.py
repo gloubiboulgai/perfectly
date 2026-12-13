@@ -1,5 +1,6 @@
 """Construction du graphe colonne : analyse d'une operation, rapport et graphe, sans base."""
 
+import copy
 import json
 import signal
 import sys
@@ -218,3 +219,88 @@ class LoadTests(unittest.TestCase):
         self.assertIn("validity_end_date > SYSDATE", operations)
         self.assertIn("validity_end_date", build.framework.OPERATION_COLUMNS)
         self.assertTrue(any("all_views" in q for q in seen))
+
+
+# Compte sans droit sur SDETRG.T : le dictionnaire n'a que ses vues d'interface, et une table
+# de meme nom, visible, dans un autre schema.
+HIDDEN = {
+    "SDEINT": {"V_T": {"A": "NUMBER", "B": "VARCHAR2"}, "V_T$C": {"A": "NUMBER"}},
+    "SDESTG": {"T": {"A": "NUMBER", "B": "VARCHAR2"}},
+    "SDATRG": {"SRC": {"A": "NUMBER", "B": "VARCHAR2"}},
+    "DMDTRG": {"X": {"A": "NUMBER"}},
+}
+VIEWS = [
+    ("SDEINT", "V_T$C", "SELECT A FROM SDETRG.T WHERE B IS NOT NULL"),
+    ("SDEINT", "V_T", "SELECT * FROM SDETRG.T"),
+]
+
+
+class HiddenTableTests(unittest.TestCase):
+    def test_a_table_without_rights_takes_the_columns_of_its_bare_view(self) -> None:
+        columns = copy.deepcopy(HIDDEN)
+        columns["SDEINT"] |= {"V_U$C": {"A": "NUMBER"}, "V_SRC": {}, "V_Z": {}}
+        views = [
+            *VIEWS,
+            # Une jointure : seule la table de meme nom commun que la vue est ajoutee.
+            ("SDEINT", "V_U$C", "SELECT u.A FROM SDETRG.U u JOIN SDETRG.W w ON w.A = u.A"),
+            ("SDEINT", "V_SRC", "SELECT * FROM SDATRG.SRC"),  # visible : rien a ajouter
+            ("SDEINT", "V_Z", "SELECT FROM ((("),  # illisible : ignoree ici, signalee a l'analyse
+        ]
+        self.assertEqual(build.add_hidden_tables(columns, views), ["SDETRG.T", "SDETRG.U"])
+        # Les colonnes de V_T, sans suffixe, meme listee apres V_T$C.
+        self.assertEqual(columns["SDETRG"], {"T": HIDDEN["SDEINT"]["V_T"], "U": {"A": "NUMBER"}})
+        self.assertEqual(columns["SDATRG"], HIDDEN["SDATRG"])
+
+    def test_the_load_of_a_table_without_rights_reaches_those_who_read_it(self) -> None:
+        columns = copy.deepcopy(HIDDEN)
+        build.add_hidden_tables(columns, VIEWS)
+        build.init(columns)
+        ops = [
+            (
+                "CH",
+                "F1",
+                1,
+                None,
+                "SDETRG.T",
+                "INSERT INTO T (A, B) SELECT s.A, s.B FROM SDATRG.SRC s",
+            ),
+            ("CH", "F2", 1, None, "DMDTRG.X", "INSERT INTO X (A) SELECT v.A FROM SDEINT.V_T$C v"),
+            ("CH", "F3", 1, None, "DMDTRG.X", "INSERT INTO X (A) SELECT t.A FROM SDETRG.T t"),
+            (build.VIEW, "SDEINT.V_T$C", 0, None, "SDEINT.V_T$C", VIEWS[0][2]),
+        ]
+        rows = [build.analyze(o) for o in ops]
+        self.assertEqual(
+            [r["aretes"] for r in rows],
+            [
+                # SDETRG.T, pas SDESTG.T : visible, mais ce n'est pas la table chargee.
+                [
+                    ["SDATRG.SRC.A", "SDETRG.T.A", "valeur"],
+                    ["SDATRG.SRC.B", "SDETRG.T.B", "valeur"],
+                ],
+                [["SDEINT.V_T$C.A", "DMDTRG.X.A", "valeur"]],
+                [["SDETRG.T.A", "DMDTRG.X.A", "valeur"]],  # la table, pas sa vue
+                # La vue lit sa table, plus V_T : SDATRG.SRC.A -> SDETRG.T.A -> V_T$C -> X.
+                [
+                    ["SDETRG.T.A", "SDEINT.V_T$C.A", "valeur"],
+                    ["SDETRG.T.B", "SDEINT.V_T$C.*", "filtre"],
+                ],
+            ],
+        )
+        self.assertEqual([r["suppositions"] for r in rows], [{}, {}, {}, {}])
+
+    def test_every_view_completes_the_dictionary_even_in_a_partial_run(self) -> None:
+        def fetch(sql: str, params: dict | None = None, **_: object) -> tuple[list, list]:
+            if "all_views" in sql:
+                return [], VIEWS
+            if "all_tab_columns" in sql:
+                return [], [(o, t, c, d) for o, ts in HIDDEN.items() for t, cs in ts.items()
+                            for c, d in cs.items()]  # fmt: skip
+            return [], []
+
+        with (
+            mock.patch.object(build.framework, "select", lambda view, columns: f"<{view}>"),
+            mock.patch.object(build.client, "fetch", fetch),
+        ):
+            ops, columns = build.load(["X"], None)
+        self.assertEqual(ops, [])  # aucune vue nommee X
+        self.assertEqual(columns["SDETRG"], {"T": HIDDEN["SDEINT"]["V_T"]})

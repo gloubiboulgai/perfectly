@@ -651,8 +651,12 @@ PL/SQL (`BEGIN`/`DECLARE`, meme precedes d'un commentaire ou d'un label `<<x>>`)
 (`#DMDTRG#.#T#`) est lu comme ce nom, pour retrouver ses colonnes. Une table nommee sans schema (ou derriere un
 `#SCH#` non resolu), absente du schema d'execution, est supposee dans cet ordre, la zone de
 l'operation d'abord : un `*TRG` qui la porte ; pour une source, la vue `V_<table>`, puis
-`V_<table>$C`, `$V`, `$CV` d'un `*INT` ; sinon tout schema qui la porte (ex. SDESTG et DMDSTG). Une source qualifiee absente du dictionnaire (`SDETRG.T`) est
-cherchee dans les memes vues du `*INT` de sa zone (`SDEINT`). Une colonne que sqlglot ne sait
+`V_<table>$C`, `$V`, `$CV` d'un `*INT` ; sinon tout schema qui la porte (ex. SDESTG et DMDSTG).
+Une table sans droit pour le compte (`SDETRG.T`) mais lue par une vue d'interface visible
+(`SDEINT.V_T$C`) entre au dictionnaire avec les colonnes de la vue, `V_T` d'abord
+(`add_hidden_tables`, sur toutes les vues, meme pour un run partiel) : son nom reste `SDETRG.T`,
+lue par la table ou par la vue. Une source qualifiee absente du dictionnaire et qu'aucune vue ne
+nomme est cherchee dans les memes vues du `*INT` de sa zone (`SDEINT`). Une colonne que sqlglot ne sait
 pas suivre (`Could not find X` : branches d'un `UNION` qui ne la nomment pas pareil) est
 `non_resolue`, sans faire echouer les autres colonnes de l'operation.
 

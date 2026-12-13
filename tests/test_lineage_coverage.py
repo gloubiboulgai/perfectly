@@ -264,6 +264,21 @@ class ChainTests(unittest.TestCase):
         chain = cov.chains(cov.upstream(rows), states)
         self.assertEqual(chain["SDETRG.B.X"][0], "SDETRG.C.X (echec : C.F.9 (erreur))")
 
+    def test_a_column_that_only_reads_itself_breaks_the_chain(self) -> None:
+        rows = [
+            edge_row("C.F.1", ["SDATRG.S.X", "SDETRG.T.X", "valeur"]),
+            edge_row("C.F.2", ["SDETRG.T.X", "SDETRG.T.X", "valeur"]),  # incremental : T lit T
+            # Une vue lue a la place de sa table, sans droit dessus : elle se lit elle-meme.
+            edge_row("VUE.SDEINT.V_U", ["SDEINT.V_U.X", "SDEINT.V_U.X", "valeur"]),
+            edge_row("C.F.3", ["SDEINT.V_U.X", "DMDTRG.F.X", "valeur"]),
+        ]
+        states: cov.States = {
+            t: {"X": ("source", "")} for t in ("SDETRG.T", "SDEINT.V_U", "DMDTRG.F")
+        }
+        chain = cov.chains(cov.upstream(rows), states)
+        self.assertEqual(chain["SDETRG.T.X"][0], "")  # SDATRG.S.X aussi : complete
+        self.assertEqual(chain["DMDTRG.F.X"][0], "SDEINT.V_U.X (ne lit qu'elle-meme)")
+
     def test_with_filters_the_chain_also_climbs_the_columns_that_choose_the_rows(self) -> None:
         unfollowed = edge_row("C.F.2", ["SDATRG.S.X", "DMDTRG.G.A", "valeur"])
         unfollowed["ecrites_sans_source"] = [["DMDTRG.G.*", "non_resolue", "CODE"]]

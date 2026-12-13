@@ -1,5 +1,26 @@
 # Journal des changements
 
+## 13/12/2026 — lignage : tables sans droit, lues par leurs vues d'interface
+
+- Le compte qui construit le graphe ne voit pas toujours la table (`SDETRG.T`), seulement ses
+  vues (`SDEINT.V_T`, `V_T$C`...). Le lignage lisait alors la vue a la place de la table, y
+  compris dans le texte de la vue elle-meme (`V_T` lisait `V_T`) : l'operation qui charge
+  `SDETRG.T` n'etait plus reliee a celles qui la lisent, et la remontee s'arretait a la vue.
+- `build.add_hidden_tables` : une table que nomme le texte d'une vue d'interface visible, mais
+  absente de `ALL_TAB_COLUMNS`, entre au dictionnaire avec les colonnes de la vue (`V_T` sans
+  suffixe d'abord). Le nom reste `SDETRG.T`, que le code lise la table ou une de ses vues, et un
+  `SELECT` seul ou un `INSERT` sans liste range ses colonnes dans les vraies colonnes de la
+  table. Toutes les vues sont lues, meme pour un run partiel.
+- Un schema ecrit n'est plus remplace : une table invisible `SDETRG.T` devenait `SDESTG.T` si
+  une table de meme nom etait visible en SDESTG (`qualify_node`).
+- Couverture : une colonne qui ne lit qu'elle-meme coupe la chaine (`ne lit qu'elle-meme`) ; la
+  boucle comptait comme une chaine complete, ce qui cachait le probleme.
+- Sur le code de `docker/oracle-test` (plus `V_P_TIERS$C`, `V_P_FLUX$V` et une lecture directe de
+  `SDETRG.P_FLUX`), compte sans droit sur SDETRG : avant, aucune des 4 colonnes DMD tracees ne
+  remontait en SDA, 39 liens sur 138 etaient faux (dont 15 boucles d'une vue sur elle-meme), et
+  la couverture disait 60/62 chaines DMD completes (0/62 en realite) ; apres, le graphe est
+  identique a celui d'un compte qui a tous les droits.
+
 ## 11/12/2026 — appels au modele retentes
 
 - `llm.chat` (bench : candidat et juge ; retro-doc) retente une coupure reseau, une 429 ou une

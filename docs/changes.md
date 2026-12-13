@@ -1,5 +1,15 @@
 # Journal des changements
 
+## 13/12/2026 — affichage : le bloc suit la taille du tableau ou du graphe
+
+- Replier un groupe du graphe, regrouper, ou filtrer un tableau ne reduisait jamais le bloc dans
+  le chat : un vide restait dessous (351 px apres un groupe de 12 tables deplie puis regroupe,
+  652 px apres un filtre sur un tableau de 25 lignes). `display.html` annoncait
+  `scrollHeight`, qui vaut au moins la hauteur de l'iframe, donc ne redescend pas.
+- La hauteur annoncee est celle du contenu, envoyee a chaque changement (`ResizeObserver`) :
+  repli, page, filtre, et largeur du chat, qui redimensionne le graphe ajuste (une iframe
+  etroite coupait le bas du graphe).
+
 ## 13/12/2026 — lignage : tables sans droit, lues par leurs vues d'interface
 
 - Le compte qui construit le graphe ne voit pas toujours la table (`SDETRG.T`), seulement ses

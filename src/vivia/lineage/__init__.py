@@ -63,7 +63,8 @@ def default_table(
     le SQL (`home`) : c'est sur. Sinon, supposition, la zone de `home` d'abord, puis :
     1. sans schema : un `*TRG` qui la porte ;
     2. pour une source : la vue `V_<table>`, puis `V_<table>$C`, `$V`, `$CV` d'un `*INT`
-       (de la zone de `db` : SDETRG.T, invisible du dictionnaire -> SDEINT.V_T) ;
+       (de la zone de `db` : SDETRG.T, invisible du dictionnaire -> SDEINT.V_T). Dernier
+       recours : `build.add_hidden_tables` met au dictionnaire celles qu'une vue nomme ;
     3. sans schema : tout schema qui la porte (une meme table existe souvent en SDESTG et
        DMDSTG ; sqlglot refuserait l'ambiguite)."""
     if not isinstance(schema, MappingSchema):

@@ -87,9 +87,15 @@ l'analyse, le SQL du framework est préparé :
   2. pour une table lue, la vue `V_<table>`, puis `V_<table>$C`, `$V`, `$CV` d'un `*INT` ;
   3. sinon, tout schéma qui porte la table.
 
-  Une table lue introuvable mais qualifiée (`SDETRG.T`, invisible du compte) est supposée
-  être une des mêmes vues de l'INT de sa zone (`SDEINT`). Chaque supposition garde la table
-  retenue et ses candidats, jusque dans `colonnes.csv`.
+  Chaque supposition garde la table retenue et ses candidats, jusque dans `colonnes.csv`.
+- **Tables sans droit** : le compte qui construit le graphe ne voit pas toujours la table
+  (`SDETRG.T`), seulement ses vues d'interface (`SDEINT.V_T`, `V_T$C`...). Le texte d'une vue
+  dit quelle table elle lit : cette table entre au dictionnaire avec les colonnes de la vue,
+  `V_T` sans suffixe d'abord (elle expose toute la table). Le lignage garde ainsi le vrai nom,
+  `SDETRG.T`, que le code lise la table ou une de ses vues, et l'opération qui la charge reste
+  reliée à celles qui la lisent. Une table qu'aucune vue ne nomme avec son schéma, introuvable
+  mais qualifiée, est en dernier recours supposée être une des vues de l'INT de sa zone ; un
+  schéma écrit n'est jamais remplacé par un autre (`SDETRG.T` n'est pas `SDESTG.T`).
 
 ## 4. Du lineage d'une requête au graphe
 
@@ -148,7 +154,7 @@ les nuits.
 | **derrière un `*`** | colonnes sans source précise dans une opération qui a un lien de niveau table : elles viennent peut-être du `*` non développé |
 | **sans source** | par opération : constantes, colonnes que l'opération n'écrit pas (`UPDATE` partiel), ou échec partiel |
 | état par colonne (`colonnes.csv`) | sur tout le graphe, chaque colonne avec sa raison si elle n'a pas de source : `source_partielle` (une source, mais une opération de sa table n'est pas analysée et l'écrit peut-être aussi), `derriere_etoile` (table du `*` hors dictionnaire), `constante` (`SYSDATE`, `#PNDATE#`… : normal), `non_resolue` (expression non suivie, à surveiller), `echec` (une opération de la table n'a pas été analysée), `non_ecrite` (aucune opération ne l'écrit : DEFAULT ou NULL) |
-| **chaînes complètes** | par zone, DMD d'abord : part des colonnes dont chaque branche, en remontant, arrive en SDATRG ou SDAINT (la donnée brute) ou sur une constante. Toute autre table lue que rien n'écrit, STG compris (table de travail d'un flux), coupe la chaîne. Sinon, la `rupture` dit où la chaîne casse et pourquoi, et dans quelle chaîne ETL ; les ruptures qui coupent le plus de chaînes sont à corriger d'abord |
+| **chaînes complètes** | par zone, DMD d'abord : part des colonnes dont chaque branche, en remontant, arrive en SDATRG ou SDAINT (la donnée brute) ou sur une constante. Toute autre table lue que rien n'écrit, STG compris (table de travail d'un flux), coupe la chaîne. Une colonne qui ne lit qu'elle-même (T.A ← T.A, sans autre source) la coupe aussi. Sinon, la `rupture` dit où la chaîne casse et pourquoi, et dans quelle chaîne ETL ; les ruptures qui coupent le plus de chaînes sont à corriger d'abord |
 | **filtres compris** | la même chaîne, en remontant aussi les colonnes qui choisissent les lignes (WHERE, jointure, GROUP BY) de chaque table du chemin. Une colonne de filtre que le parseur ne suit pas coupe la chaîne (`filtre non suivi`) au lieu d'être perdue |
 | **par chaîne ETL** (`chaines_etl.csv`) | sur les colonnes des tables qu'écrit la chaîne : opérations non analysées, part avec une origine, `complete` (chaîne propre : jusqu'aux tables qu'elle lit sans les écrire, dont elle répond), `bout_en_bout` (jusqu'en SDATRG/SDAINT), avec et sans filtres ; `coupee_par` dit dans quelles chaînes ETL casse le bout en bout, `amont` les chaînes qu'elle lit (à travers les vues), `entrees_orphelines` les tables qu'elle lit et que rien n'écrit |
 | **suppositions** | une table nommée sans schéma, absente du schéma où s'exécute l'opération : choisie parmi des candidats (zone de l'opération d'abord). `seul_candidat` : un seul possible ; `oui` : plusieurs, le lien peut être faux. Chaque colonne dit si sa chaîne en contient, et lesquelles |

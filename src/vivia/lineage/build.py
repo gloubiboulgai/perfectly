@@ -21,12 +21,15 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Never
 
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
 from sqlglot.schema import ensure_schema
 
 from vivia.lineage import default_table, lineage
 from vivia.lineage.graph import ANY, GRAPH, VIEW, Edge
 from vivia.oracle import client, framework
-from vivia.oracle.framework import mask_templates, strip_noise
+from vivia.oracle.framework import base_name, mask_templates, strip_noise
 
 REPORT = Path("artifacts/lineage/report.jsonl")
 ALL = 10_000_000
@@ -50,7 +53,7 @@ DICTIONARY_COLUMNS = (
 # Vues : leur texte est lu comme une operation `CREATE VIEW <vue> AS <texte>` (TEXT est un LONG).
 VIEWS = (
     "SELECT owner, view_name, text FROM all_views "
-    f"WHERE REGEXP_LIKE(owner, '{framework.DATA_SCHEMAS}') AND {{where}}"
+    f"WHERE REGEXP_LIKE(owner, '{framework.DATA_SCHEMAS}')"
 )
 # SQL qu'on ne sait pas analyser : a signaler, jamais a ignorer en silence.
 UNSUPPORTED = {
@@ -138,9 +141,10 @@ def home_of(op: tuple, target: str) -> str:
 
 def qualify_node(node: str) -> str:
     """`T.COL` ou `#SCH#.T.COL` -> `SCHEMA.T.COL` quand le dictionnaire connait la table : un meme
-    noeud porte le meme nom dans toutes les operations, et le graphe se raccorde."""
+    noeud porte le meme nom dans toutes les operations, et le graphe se raccorde. Un schema ecrit
+    reste, meme absent du dictionnaire (pas de droit) : SDETRG.T n'est pas SDESTG.T."""
     *path, column = node.split(".")
-    if len(path) == 2 and path[0] in state["owners"].get(path[1], ()):
+    if len(path) == 2 and not path[0].startswith("#"):
         return node
     table = target_of(path[-1]) if path else ""
     return f"{table}.{column}" if "." in table else node
@@ -255,9 +259,33 @@ def write_graph(rows: list[dict], ops: list[tuple]) -> int:
     return count
 
 
+def add_hidden_tables(columns: dict, views: list[tuple[str, str, str]]) -> list[str]:
+    """Ajoute au dictionnaire les tables que lit une vue d'interface, mais que le compte ne voit
+    pas (pas de droit SELECT), avec les colonnes de la vue : SDEINT.V_T$C lit SDETRG.T, absente
+    de ALL_TAB_COLUMNS -> SDETRG.T. Sans elles, le lignage lirait la vue a la place de la table
+    et ne relierait plus l'operation qui charge SDETRG.T a celles qui la lisent. La vue sans
+    suffixe d'abord : elle expose toute la table. Renvoie les tables ajoutees."""
+    added = []
+    for owner, view, text in sorted(views, key=lambda v: v[1].endswith(framework.VIEW_VARIANTS)):
+        name = base_name(f"{owner}.{view}")
+        if name == view or view not in columns.get(owner, {}):
+            continue
+        try:
+            tables = list(sqlglot.parse_one(strip_noise(text), read="oracle").find_all(exp.Table))
+        except SqlglotError:  # la vue est analysee plus loin : son echec y sera signale
+            continue
+        for t in tables:
+            db = t.db.upper()
+            if db and t.name.upper() == name and name not in columns.get(db, {}):
+                columns.setdefault(db, {})[name] = dict(columns[owner][view])
+                added.append(f"{db}.{name}")
+    return added
+
+
 def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict]:
     """Operations (vues comprises) et dictionnaire {schema: {table: {colonne: type}}}, lus en
-    base."""
+    base. Toutes les vues completent le dictionnaire (`add_hidden_tables`), meme pour un run
+    partiel : une operation donne le meme lignage dans les deux."""
     params = {f"cible_{i}": c.strip().upper() for i, c in enumerate(cibles)}
     where = f"target_table IN ({', '.join(':' + n for n in params)})" if cibles else "1 = 1"
     sql = OPERATIONS.format(source=framework.operations(), where=where)
@@ -266,11 +294,10 @@ def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict]:
     _, rows = client.fetch(DICTIONARY_COLUMNS, max_rows=ALL, max_seconds=LOAD_SECONDS)
     for owner, table, column, data_type in rows:
         columns.setdefault(owner, {}).setdefault(table, {})[column] = data_type
-    names = ", ".join(":" + n for n in params)
-    where = f"view_name IN ({names})" if cibles else "1 = 1"
-    _, views = client.fetch(
-        VIEWS.format(where=where), params, max_rows=limit or ALL, max_seconds=LOAD_SECONDS
-    )
+    _, views = client.fetch(VIEWS, max_rows=ALL, max_seconds=LOAD_SECONDS)
+    hidden = add_hidden_tables(columns, views)
+    print(f"{len(hidden)} table(s) sans droit, colonnes lues sur leur vue d'interface")
+    views = [v for v in views if not cibles or v[1] in params.values()][: limit or ALL]
     ops += [(VIEW, f"{o}.{v}", 0, None, f"{o}.{v}", text) for o, v, text in views]
     return ops, columns
 

@@ -274,7 +274,6 @@
         const pre = document.createElement("pre");
         pre.textContent = (result.content || []).map((c) => c.text || "").join("\n");
         app.replaceChildren(pre);
-        resize();
       }
 
       function csv(lines) {
@@ -315,19 +314,18 @@
         const pre = document.createElement("pre");
         pre.textContent = text;
         details.append(summary, pre);
-        details.ontoggle = () => {
-          unfolded = details.open;
-          resize();
-        };
+        details.ontoggle = () => (unfolded = details.open);
         return [details];
       }
 
-      function resize() {
-        send({
-          method: "ui/notifications/size-changed",
-          params: { height: document.documentElement.scrollHeight },
-        });
-      }
+      // La hauteur du contenu, a chaque changement : repli, page, largeur qui redimensionne le
+      // graphe ajuste. Pas `scrollHeight`, qui vaut au moins la hauteur de l'iframe : la taille
+      // ne redescendait jamais, un vide restait sous le graphe apres un repli.
+      let sent = 0;
+      const sizes = new ResizeObserver(() => {
+        const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
+        if (height !== sent) send({ method: "ui/notifications/size-changed", params: { height: (sent = height) } });
+      });
 
       // --- tableau ---
 
@@ -423,7 +421,6 @@
           }
           body.append(tr);
         }
-        resize();
       }
 
       // --- graphe ---
@@ -744,7 +741,6 @@
         app.querySelector("#csv").onclick = () =>
           csv(detail ? [detail.columns, ...detail.rows] : [["source", "cible"], ...graph.edges]);
         rest();
-        resize();
       }
 
       function edgePath(e, at, w) {
@@ -860,6 +856,7 @@
       }).then((result) => {
         context(result.hostContext || {});
         send({ method: "ui/notifications/initialized", params: {} });
+        sizes.observe(document.documentElement);
       });
     </script>
   </body>

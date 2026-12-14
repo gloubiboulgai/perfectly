@@ -1,5 +1,14 @@
 # Journal des changements
 
+## 14/12/2026 — vivia-usage : les questions des utilisateurs, classees par categorie
+
+- `make usage` relit les questions posees dans Open WebUI (export admin) et dans Phoenix (chats
+  temporaires ou supprimes), les classe par categorie avec un LLM (`USAGE_MODEL`) et ecrit
+  `artifacts/usage/rapport.md` (par utilisateur, par categorie) et `questions.csv`.
+- Idempotent : les classements sont gardes par empreinte (modele, prompt, question) dans
+  `classements.json` ; relancer ne classe que les nouvelles questions.
+- Ecartes : les messages ecrits par Open WebUI (`meta.internal`) et les tours des sous-agents.
+
 ## 14/12/2026 — get_code_dependencies : une table par schema, ses vues a part
 
 - Le lignage table regroupait les noeuds par nom commun (`base_name`) : SDESTG.T et SDETRG.T

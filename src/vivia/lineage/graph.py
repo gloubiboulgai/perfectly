@@ -21,14 +21,14 @@ from pathlib import Path
 from typing import NamedTuple
 
 from vivia.display import Display, lineage, table
-from vivia.lineage import FILTER, TABLE, VALUE
+from vivia.lineage import FILTER, JOIN, TABLE, VALUE
 from vivia.oracle.format import MAX_CHARS, markdown_table
-from vivia.oracle.framework import DATA_SCHEMAS, base_name
+from vivia.oracle.framework import DATA_SCHEMAS
 
 GRAPH = Path("artifacts/lineage/edges.csv")
 VIEW = "VUE"  # `chain` d'une arete issue du texte d'une vue (`flow` = SCHEMA.VUE)
 DATA = frozenset({VALUE, TABLE})  # liens qui portent des valeurs
-FILTERS = frozenset({FILTER})  # liens qui choisissent des lignes
+FILTERS = frozenset({FILTER, JOIN})  # liens qui choisissent des lignes (d'une colonne : sa valeur)
 ANY = DATA | FILTERS
 EDGE_COLUMNS = ["niveau", "nature", "source", "cible", "chaine", "flux", "op"]
 SHOWN = 30  # noms affiches au plus dans une liste
@@ -249,24 +249,26 @@ def built() -> str:
 def table_links(name: str, upstream: bool) -> tuple[str, list[tuple[str, str]], dict[str, str]]:
     """Le lignage colonne de toutes les colonnes de la table `name`, filtres compris, ramene aux
     tables : (table, liens (source, cible), zones). Une table n'y entre que par les colonnes
-    vraiment lues, jamais par une autre colonne d'une table intermediaire. Noms communs
-    (`base_name`, comme V_M_TRAC_DATA) : une vue d'interface compte comme sa table, et la table
-    de depart avec ses vues. Zone : celle du schema (SDETRG -> SDE)."""
+    vraiment lues, jamais par une autre colonne d'une table intermediaire. Chaque table et
+    chaque vue garde son nom `SCHEMA.TABLE` : SDESTG.T, SDETRG.T et SDEINT.V_T sont trois
+    noeuds. Zone : celle du schema (SDETRG -> SDE)."""
     graph = load()
-    root = base_name(name)
-    starts = [n for t, nodes in graph.tables.items() if base_name(t) == root for n in nodes]
-    if not starts:
+    table = name.strip().replace('"', "").upper()
+    found = [t for t in graph.tables if t == table or t.endswith("." + table)]
+    if len(found) > 1:
+        raise LookupError(f"`{name}` ambigu, preciser le schema : {', '.join(sorted(found))}.")
+    if not found:
         raise LookupError(
             f"`{name}` absente du graphe : aucune operation ni vue ne la lit ni ne l'ecrit "
             "(verifier le nom avec search_objects)."
         )
-    links, tables = set(), {_table(n) for n in starts}
-    for e in (e for level in walk(starts, graph, upstream, ANY) for e in level):
+    root = found[0]
+    links, tables = set(), {root}
+    for e in (e for level in walk(sorted(graph.tables[root]), graph, upstream, ANY) for e in level):
         source, target = _table(e.source), _table(e.target)
         tables.update((source, target))
-        if source == target or base_name(source) != base_name(target):  # pas une vue vers sa table
-            links.add((base_name(source), base_name(target)))
-    zones = {base_name(t): zone for t in sorted(tables) if (zone := _zone(t))}
+        links.add((source, target))
+    zones = {t: zone for t in tables if (zone := _zone(t))}
     return root, sorted(links), zones
 
 
@@ -316,7 +318,7 @@ def _summary(
     depth = {e: d for d, level in enumerate(levels, 1) for e in level}
     rows = []
     for zoom, edges in groups.items():
-        values = [_end(e, upstream) for e in edges if e.kind != FILTER]
+        values = [_end(e, upstream) for e in edges if e.kind not in FILTERS]
         near = min((depth[e] for e in edges if e in depth), default=None)
         flows = [len({e.flow for e in edges})] if by_chain else []
         tables = len({_table(_end(e, upstream)) for e in edges})
@@ -363,9 +365,9 @@ def _rows(filters: list[Edge], graph: Graph, upstream: bool) -> list[str]:
     if not filters:
         return []
     if upstream:
-        found = [f"- `{e.source}` filtre `{_table(e.target)}` — {e.via()}" for e in filters]
+        found = [f"- `{e.source}` {_verb(e)} `{_filtered(e)}` — {e.via()}" for e in filters]
         return ["", "## Filtres", "", FILTERS_UP, *_capped(found)]
-    found = [f"- `{_table(e.target)}` filtree par `{e.source}` — {e.via()}" for e in filters]
+    found = [f"- `{_filtered(e)}` {_verb(e)}e par `{e.source}` — {e.via()}" for e in filters]
     lines = ["", "## Lignes touchees", "", ROWS_DOWN, *_capped(found)]
     filtered = {_table(e.target) for e in filters}
     below = {_table(e.target) for level in walk({e.target for e in filters}, graph, False, ANY)
@@ -373,6 +375,15 @@ def _rows(filters: list[Edge], graph: Graph, upstream: bool) -> list[str]:
     if below:
         lines += ["", f"Tables alimentees par ces tables ({len(below)}) : {_names(sorted(below))}"]
     return lines
+
+
+def _verb(e: Edge) -> str:
+    return "joint" if e.kind == JOIN else "filtre"
+
+
+def _filtered(e: Edge) -> str:
+    """La table filtree, ou la colonne dont une sous-requete est filtree."""
+    return _table(e.target) if e.target.endswith(".*") else e.target
 
 
 def _capped(lines: list[str]) -> list[str]:

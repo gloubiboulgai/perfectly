@@ -121,6 +121,18 @@ class GraphTests(unittest.TestCase):
         self.assertEqual((shown.meta or {})["view"], "table")  # pas de graphe sans valeur
         self.assertTrue((shown.meta or {})["title"].startswith("Impacts de SDESTG.CLIENT.STATUT"))
 
+    def test_a_join_or_a_subquery_filter_names_what_it_touches(self) -> None:
+        self.use([
+            ("SDESTG.CLIENT.ID", "SDETRG.P_TIERS.*", "CH", "F_T", 1, "jointure"),
+            ("SDESTG.SEG.K", "SDETRG.P_TIERS.LIB", "CH", "F_T", 1, "filtre"),
+            ("SDETRG.P_TIERS.LIB", "DMDTRG.R.LIB", "CH2", "F_R", 1),
+        ])  # fmt: skip
+        self.assertIn("`SDETRG.P_TIERS` jointe par", find_impacts("SDESTG.CLIENT.ID"))
+        self.assertIn("`SDETRG.P_TIERS.LIB` filtree par", find_impacts("SDESTG.SEG.K"))
+        up = trace_column("DMDTRG.R.LIB")
+        self.assertIn("`SDESTG.SEG.K` filtre `SDETRG.P_TIERS.LIB`", up)
+        self.assertIn("`SDESTG.CLIENT.ID` joint `SDETRG.P_TIERS`", up)  # ses lignes, LIB compris
+
     def test_a_column_behind_an_unexpanded_star_falls_back_to_the_table_level(self) -> None:
         self.use([
             ("X.INCONNUE.*", "SDETRG.T.*", "CH", "F_T", 2, "table"),
@@ -198,25 +210,37 @@ class GraphTests(unittest.TestCase):
             ("X.HORS.Z", "DMDTRG.R.M", "CH3", "F_R", 1),
         ])  # fmt: skip
         up = get_code_dependencies("T")
-        self.assertIn("## Sources de T selon le code (lignage colonne du ", up)
-        self.assertIn("- Niveau 1 (2) : `F` (SDA), `I` (SDE)", up)  # F : un filtre compte
-        self.assertIn("- Niveau 2 (1) : `A` (SDA)", up)
-        self.assertNotIn("`B`", up)  # alimente I.Y, que T ne lit pas
+        self.assertIn("## Sources de DMDTRG.T selon le code (lignage colonne du ", up)
+        self.assertIn("- Niveau 1 (2) : `SDATRG.F` (SDA), `SDESTG.I` (SDE)", up)  # un filtre compte
+        self.assertIn("- Niveau 2 (1) : `SDATRG.A` (SDA)", up)
+        self.assertNotIn("`SDATRG.B`", up)  # alimente I.Y, que T ne lit pas
 
         down = get_code_dependencies("SDATRG.B", direction="down")
-        self.assertIn("Tables finales (1) : `U` (DMD)", down)
-        self.assertNotIn("`T`", down)
+        self.assertIn("Tables finales (1) : `DMDTRG.U` (DMD)", down)
+        self.assertNotIn("`DMDTRG.T`", down)
 
         down = get_code_dependencies("DMDTRG.T", direction="down")
         assert isinstance(down, Display) and down.meta
-        self.assertEqual([n["id"] for n in down.meta["nodes"]], ["T", "R"])  # la vue est T
-        self.assertTrue(down.meta["title"].startswith("Tables alimentees par T selon le code"))
-        self.assertIn("- Niveau 1 (1) : `R` (DMD)", down)
-        self.assertIn("`HORS` (?)", get_code_dependencies("R"))  # hors des zones de donnees
+        nodes = [n["id"] for n in down.meta["nodes"]]
+        self.assertEqual(nodes, ["DMDTRG.T", "DMDINT.V_T$C", "DMDTRG.R"])  # la vue est un noeud
+        title = "Tables alimentees par DMDTRG.T selon le code"
+        self.assertTrue(down.meta["title"].startswith(title))
+        self.assertIn("- Niveau 2 (1) : `DMDTRG.R` (DMD)", down)
+        self.assertIn("`X.HORS` (?)", get_code_dependencies("R"))  # hors des zones de donnees
+
+    def test_code_dependencies_keep_each_schema_apart(self) -> None:
+        self.use([
+            ("SDATRG.A.K", "SDESTG.T.K", "CH", "F_S", 1),
+            ("SDESTG.T.K", "SDETRG.T.K", "CH", "F_T", 1),
+        ])  # fmt: skip
+        self.assertIn("ambigu, preciser le schema : SDESTG.T, SDETRG.T", get_code_dependencies("T"))
+        up = get_code_dependencies("SDETRG.T")
+        self.assertIn("- Niveau 1 (1) : `SDESTG.T` (SDE)", up)
+        self.assertIn("- Niveau 2 (1) : `SDATRG.A` (SDA)", up)
 
     def test_code_dependencies_of_an_unknown_table_say_what_to_try(self) -> None:
         self.assertIn("search_objects", get_code_dependencies("NULLE_PART"))
-        self.assertIn("Aucune source pour SRC selon le code", get_code_dependencies("SRC"))
+        self.assertIn("Aucune source pour SDESTG.SRC selon le code", get_code_dependencies("SRC"))
 
     def test_a_wide_graph_is_cut_with_a_count(self) -> None:
         self.use([("S.T.K", f"S.U{i}.C", "CH", "F", i) for i in range(2000)])

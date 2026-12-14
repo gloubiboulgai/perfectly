@@ -26,7 +26,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.schema import ensure_schema
 
-from vivia.lineage import default_table, lineage
+from vivia.lineage import TABLE, default_table, lineage
 from vivia.lineage.graph import ANY, GRAPH, VIEW, Edge
 from vivia.oracle import client, framework
 from vivia.oracle.framework import base_name, mask_templates, strip_noise
@@ -232,6 +232,7 @@ def _analyze(op: tuple) -> dict:
         "aretes": [list(a) for a in aretes],
         "ecrites_sans_source": [list(u) for u in unsourced if u[1] not in ANY],
         "suppositions": guesses,
+        "par_position": sorted({qualify_node(e["target"]) for e in edges if e.get("par_position")}),
         "statut": "ok" if edges else ("vide" if target else "sans_cible"),
         "secondes": _since(start),
     }
@@ -280,6 +281,59 @@ def add_hidden_tables(columns: dict, views: list[tuple[str, str, str]]) -> list[
                 columns.setdefault(db, {})[name] = dict(columns[owner][view])
                 added.append(f"{db}.{name}")
     return added
+
+
+def _names(row: dict) -> set[str]:
+    """Noms (sans schema) des tables qu'une ligne du rapport lit ou ecrit."""
+    nodes = [n for a in row.get("aretes", ()) for n in a[:2]]
+    nodes += [u[0] for u in row.get("ecrites_sans_source", ())]
+    return {n.rsplit(".", 1)[0].rsplit(".", 1)[-1] for n in nodes}
+
+
+def written_tables(rows: list[dict], ops: list[tuple], columns: dict) -> dict:
+    """Tables lues par un `*` non developpe (absentes du dictionnaire : table de travail creee
+    par un flux...) qu'une operation analysee ecrit : {schema: {table: {colonne: type}}}, avec
+    les colonnes que les operations y ecrivent. Une table ecrite sans schema est dans celui ou
+    s'execute son operation (`home_of`). Etat `init` requis."""
+    # shortcut: colonnes reunies sur tous les flux ; une table de travail recreee avec d'autres
+    # colonnes d'un flux a l'autre developpe trop large. Passer par flux si cela se voit.
+    stars = {
+        s[:-2].rsplit(".", 1)[-1] for r in rows for s, _, k in r.get("aretes", ()) if k == TABLE
+    }
+    by_id = {op_id(o): o for o in ops}
+    found: dict = {}
+    for r in rows:
+        targets = [a[1] for a in r.get("aretes", ())] + [
+            u[0] for u in r.get("ecrites_sans_source", ())
+        ]
+        for node in targets:
+            table, column = node.rsplit(".", 1)
+            schema, _, name = table.rpartition(".")
+            if column == "*" or name not in stars or r["op"] not in by_id:
+                continue
+            schema = schema or home_of(by_id[r["op"]], target_of(r["cible"]))
+            if schema and name not in columns.get(schema, {}):
+                found.setdefault(schema, {}).setdefault(name, {})[column] = "UNKNOWN"
+    return found
+
+
+def expand_stars(rows: list[dict], ops: list[tuple], columns: dict, workers: int) -> list[dict]:
+    """Seconde passe : les tables de `written_tables` entrent au dictionnaire, et les operations
+    qui les lisent ou les ecrivent sont refaites (meme nom de noeud des deux cotes). Jusqu'a ce
+    qu'aucune ne s'ajoute : un `*` developpe peut remplir une autre table de travail."""
+    init(columns)
+    while added := written_tables(rows, ops, columns):
+        columns = {o: {**columns.get(o, {}), **added.get(o, {})} for o in columns | added}
+        names = {t for tables in added.values() for t in tables}
+        redo = {r["op"] for r in rows if names & _names(r)}
+        print(f"{len(names)} table(s) lue(s) par un * et ecrite(s) par le corpus : "
+              f"{len(redo)} operation(s) refaite(s)")  # fmt: skip
+        jobs = [o for o in ops if op_id(o) in redo]
+        with ProcessPoolExecutor(workers, initializer=init, initargs=(columns,)) as pool:
+            again = {r["op"]: r for r in pool.map(analyze, jobs, chunksize=1)}
+        rows = [again.get(r["op"], r) for r in rows]
+        init(columns)
+    return rows
 
 
 def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict]:
@@ -337,6 +391,10 @@ def main() -> None:
             out.flush()  # rien n'est perdu si le script s'arrete : --resume reprend
             if i % 100 == 0:
                 print(f"  {i}/{len(jobs)}", file=sys.stderr)
+    rows = expand_stars(rows, ops, columns, args.j)
+    REPORT.write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8"
+    )
     status = Counter(r["statut"].split(":")[0] for r in rows)
     print(", ".join(f"{k} {v}" for k, v in status.most_common()) + f" ; rapport : {REPORT}")
     if not args.cibles and not args.n:  # un run partiel n'ecrase pas le graphe complet

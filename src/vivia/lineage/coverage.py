@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 from sqlglot import exp
 
-from vivia.lineage import CONSTANT, FILTER, TABLE, UNRESOLVED, VALUE, build, prepare
+from vivia.lineage import CONSTANT, FILTER, JOIN, TABLE, UNRESOLVED, VALUE, build, prepare
 from vivia.lineage.build import ALL, LOAD_SECONDS, REPORT, op_id, state, target_of
 from vivia.lineage.graph import GRAPH, VIEW
 from vivia.oracle import client, framework
@@ -162,6 +162,12 @@ def summarize(rows: list[dict]) -> str:
                  f"avec source ({metier_ok / max(metier, 1):.0%})")  # fmt: skip
     full = sum(1 for r in ok if r["colonnes"] and r["exactes"] == r["colonnes"])
     lines.append(f"  operations dont toutes les colonnes ont une source : {full}/{len(ok)}")
+    # SELECT seul ecrit par l'outil ETL : une expression sans alias qui nomme une colonne cible
+    # prend celle de sa position. Juste seulement si l'outil range aussi par position.
+    placed = [r for r in ok if r.get("par_position")]
+    count = sum(len(r["par_position"]) for r in placed)
+    lines.append(f"  colonnes rangees par position, sans alias qui les nomme (supposition) : "
+                 f"{count} dans {len(placed)} operations")  # fmt: skip
 
     times = sorted(r["secondes"] for r in rows if "secondes" in r)
     if times:
@@ -179,7 +185,8 @@ def summarize(rows: list[dict]) -> str:
     kinds = Counter(a[2] if len(a) > 2 else VALUE for a in links)
     lines += ["", f"Graphe : {len(links)} liens colonne ; tables lues alimentees par une "
               f"operation ou une vue : {len(read.keys() & written)}/{len(read)}",
-              f"  dont filtres (WHERE, ON, GROUP BY...) : {kinds[FILTER]} ; "
+              f"  dont filtres (WHERE, GROUP BY...) : {kinds[FILTER]} ; jointures (ON) : "
+              f"{kinds[JOIN]} ; "
               f"niveau table (* non developpe) : {kinds[TABLE]}"]  # fmt: skip
     # ALL_DEPENDENCIES ne connait que les objets compiles : les vues, pas les operations.
     views = sum(len(r.get("aretes", ())) for r in rows if r["op"].startswith(f"{VIEW}."))
@@ -215,6 +222,7 @@ def summarize(rows: list[dict]) -> str:
 STATES = {
     "source": "avec source",
     "source_partielle": "avec source, mais une operation de sa table non analysee",
+    "auto_alimentee": "ne lit qu'elle-meme (T.A <- T.A) : premier chargement hors corpus",
     "derriere_etoile": "derriere un * non developpe (table hors dictionnaire)",
     CONSTANT: "constante (litteral, SYSDATE, sequence, gabarit)",
     UNRESOLVED: "expression non suivie jusqu'a une table",
@@ -236,8 +244,11 @@ def column_states(rows: list[dict], columns: dict) -> States:
     nombre d'operations qui ecrivent sa table. Etat (`STATES`) : le premier qui s'applique ;
     detail : tables du `*`, expressions ou operations en cause. Une colonne avec source dont la
     table a une operation non analysee est `source_partielle` : celle-ci l'ecrit peut-etre aussi.
-    Etat `build.init` requis."""
+    Une colonne dont la seule source est elle-meme est `auto_alimentee`, avec pour detail les
+    operations non analysees (PL/SQL...) de sa table, ou se cache peut-etre son premier
+    chargement. Etat `build.init` requis."""
     fed: dict[str, set[str]] = {}  # table ecrite -> colonnes qui ont une source
+    sources: dict[str, set[str]] = {}  # `T.COL` -> ses sources de valeur
     star: dict[str, set[str]] = {}  # `T.COL`, ou `T.*` pour toute la table -> tables du `*`
     unsourced: dict[str, dict[str, set[str]]] = {}  # `T.COL` -> {etat: expressions}
     failed: dict[str, set[str]] = {}  # table -> operations non analysees qui l'ecrivent
@@ -254,6 +265,7 @@ def column_states(rows: list[dict], columns: dict) -> States:
                 star.setdefault(target, set()).add(source.rsplit(".", 1)[0])
             elif kind == VALUE:
                 known.add(column)
+                sources.setdefault(target, set()).add(source)
         for target, kind, expr in r.get("ecrites_sans_source", ()):
             fed.setdefault(target.rsplit(".", 1)[0], set())
             text = expr if kind == CONSTANT else f"{expr} ({r['op']})"
@@ -265,8 +277,10 @@ def column_states(rows: list[dict], columns: dict) -> States:
             node = f"{table}.{column}"
             behind = star.get(node, set()) | star.get(f"{table}.*", set())
             found = unsourced.get(node, {})
+            alone = sources.get(node) == {node}  # T.A <- T.A seulement : historisation, MERGE
             state = (
-                ("source", "") if column in known and table not in failed
+                ("auto_alimentee", _detail(failed.get(table, set()))) if alone
+                else ("source", "") if column in known and table not in failed
                 else ("source_partielle", _detail(failed[table])) if column in known
                 else ("derriere_etoile", _detail(behind)) if behind
                 else (CONSTANT, _detail(found[CONSTANT])) if CONSTANT in found
@@ -329,7 +343,7 @@ def upstream(rows: list[dict]) -> Upstream:
             graph.written.add(table)
             if kind == VALUE and not source.endswith(".*"):
                 graph.values.setdefault(target, []).append((source, _guesses(r, source, target)))
-            elif kind == FILTER:
+            elif kind in (FILTER, JOIN):
                 graph.filters.setdefault(table, []).append((source, _guesses(r, source, target)))
         for target, kind, expr in r.get("ecrites_sans_source", ()):
             if target.endswith(".*"):  # colonne de filtre non suivie

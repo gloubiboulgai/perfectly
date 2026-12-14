@@ -43,8 +43,8 @@ donne :
 ```
 SDEINT.V_CLIENT.ID       -> SDETRG.P_TIERS.ID_TIERS       valeur
 SDESTG.SEGMENT.LIBELLE   -> SDETRG.P_TIERS.LIB_SEGMENT    valeur
-SDEINT.V_CLIENT.CD_SEG   -> SDETRG.P_TIERS.*              filtre
-SDESTG.SEGMENT.CD_SEG    -> SDETRG.P_TIERS.*              filtre
+SDEINT.V_CLIENT.CD_SEG   -> SDETRG.P_TIERS.*              jointure
+SDESTG.SEGMENT.CD_SEG    -> SDETRG.P_TIERS.*              jointure
 ```
 
 `'Inconnu'` est une constante : elle ne crée pas de lien dans le graphe, mais le rapport note
@@ -52,9 +52,12 @@ que `LIB_SEGMENT` reçoit `'Inconnu'`. Chaque lien a une **nature** :
 
 - **valeur** : la valeur de la colonne cible est calculée à partir de la colonne source ;
 - **filtre** : la colonne source choisit les lignes de la table cible. Elle est lue dans un
-  `WHERE`, une jointure (`ON`, `MERGE ... ON`), un `GROUP BY`, un `HAVING`, ou une sous-requête
-  `EXISTS` / `IN`. Le lien va vers `TABLE.*`, toute la table : si `CD_SEG` change de format, la
-  jointure ne trouve plus rien et toutes les lignes sont touchées ;
+  `WHERE`, un `GROUP BY`, un `HAVING`, ou une sous-requête `EXISTS` / `IN`. Le lien va vers
+  `TABLE.*`, toute la table. Lue dans une sous-requête d'une expression du `SELECT` (ou d'un
+  `SET`), elle ne choisit que la valeur de cette colonne : le lien va vers la colonne ;
+- **jointure** : de même, mais lue dans un `ON` (`MERGE ... ON` compris), ou dans une égalité
+  entre deux tables d'un `WHERE` (`FROM A, B WHERE a.K = b.K(+)`, corrélation d'un `EXISTS`). Si `CD_SEG` change de
+  format, la jointure ne trouve plus rien et toutes les lignes sont touchées ;
 - **table** : un `SELECT *` sur une table hors dictionnaire (voir § 3). On sait quelle table
   alimente l'autre, pas quelles colonnes : le lien va de `SOURCE.*` vers `CIBLE.*`.
 
@@ -69,14 +72,20 @@ l'analyse, le SQL du framework est préparé :
   des tables de travail.
 - **Le dictionnaire `ALL_TAB_COLUMNS`** sert à développer les `SELECT *` et à nommer les
   colonnes d'un `INSERT` sans liste de colonnes. Oracle range la i-ème expression dans la
-  i-ème colonne. Un `SELECT` seul écrit par l'outil ETL, ou une vue, est rangé **par nom**,
+  i-ème colonne. Un `SELECT` seul écrit par l'outil ETL, ou une vue, est rangé **par nom** (règle du
+  moteur, vue sur un cas réel : alias dans un autre ordre que les colonnes de la cible),
   colonne par colonne : un alias qui nomme une colonne de la cible va dans cette colonne ; les
-  autres expressions prennent la colonne de leur position si aucun alias ne l'a prise. Après un
-  `*` non développé (table inconnue), la position ne dit plus rien : seuls les alias comptent.
+  autres expressions prennent la colonne de leur position si aucun alias ne l'a prise
+  (supposition : le lien porte `par_position`, compté par le résumé). Après un `*` non
+  développé (table inconnue), la position ne dit plus rien : seuls les alias comptent.
 - **`*` non développé** : la table lue n'est pas dans le dictionnaire (schéma hors
   `SDA/SDE/DMD/SIN/SIG × STG/TRG/INT`, droits du compte, gabarit non résolu, db link, table créée puis
   supprimée par le flux). Si une colonne est nommée plus loin (`c.K` sur une CTE
   `SELECT * FROM T`), le lien va vers `T.K`. Sinon, repli au niveau table : `T.*` → `CIBLE.*`.
+  Une table de travail qu'une autre opération remplit (`CREATE TABLE TMP_X AS SELECT ...`) est
+  rattrapée par une seconde passe : elle entre au dictionnaire avec les colonnes que le corpus
+  y écrit (sans schéma : celui où s'exécute l'opération qui l'écrit), et les opérations qui la
+  lisent ou l'écrivent sont refaites. Les colonnes sont réunies sur tous les flux.
 - **Tables sans schéma**, ou derrière un `#SCH#` inconnu : comme Oracle, dans le schéma où
   s'exécute le SQL. Pour une vue, c'est son schéma. Pour une opération, c'est le `*INT` de la
   zone de sa cible : une opération de `DMDINT.V_M_OPERATION` s'exécute dans DMDINT. La cible
@@ -153,7 +162,7 @@ les nuits.
 | colonnes **avec source** | part des colonnes écrites dont on a trouvé au moins une colonne d'origine par un lien de valeur. C'est le chiffre principal (≈ 90 % au 24/11) |
 | **derrière un `*`** | colonnes sans source précise dans une opération qui a un lien de niveau table : elles viennent peut-être du `*` non développé |
 | **sans source** | par opération : constantes, colonnes que l'opération n'écrit pas (`UPDATE` partiel), ou échec partiel |
-| état par colonne (`colonnes.csv`) | sur tout le graphe, chaque colonne avec sa raison si elle n'a pas de source : `source_partielle` (une source, mais une opération de sa table n'est pas analysée et l'écrit peut-être aussi), `derriere_etoile` (table du `*` hors dictionnaire), `constante` (`SYSDATE`, `#PNDATE#`… : normal), `non_resolue` (expression non suivie, à surveiller), `echec` (une opération de la table n'a pas été analysée), `non_ecrite` (aucune opération ne l'écrit : DEFAULT ou NULL) |
+| état par colonne (`colonnes.csv`) | sur tout le graphe, chaque colonne avec sa raison si elle n'a pas de source : `auto_alimentee` (sa seule source est elle-même, T.A ← T.A : historisation, premier chargement hors corpus ; le détail liste les opérations non analysées de la table), `source_partielle` (une source, mais une opération de sa table n'est pas analysée et l'écrit peut-être aussi), `derriere_etoile` (table du `*` hors dictionnaire), `constante` (`SYSDATE`, `#PNDATE#`… : normal), `non_resolue` (expression non suivie, à surveiller), `echec` (une opération de la table n'a pas été analysée), `non_ecrite` (aucune opération ne l'écrit : DEFAULT ou NULL) |
 | **chaînes complètes** | par zone, DMD d'abord : part des colonnes dont chaque branche, en remontant, arrive en SDATRG ou SDAINT (la donnée brute) ou sur une constante. Toute autre table lue que rien n'écrit, STG compris (table de travail d'un flux), coupe la chaîne. Une colonne qui ne lit qu'elle-même (T.A ← T.A, sans autre source) la coupe aussi. Sinon, la `rupture` dit où la chaîne casse et pourquoi, et dans quelle chaîne ETL ; les ruptures qui coupent le plus de chaînes sont à corriger d'abord |
 | **filtres compris** | la même chaîne, en remontant aussi les colonnes qui choisissent les lignes (WHERE, jointure, GROUP BY) de chaque table du chemin. Une colonne de filtre que le parseur ne suit pas coupe la chaîne (`filtre non suivi`) au lieu d'être perdue |
 | **par chaîne ETL** (`chaines_etl.csv`) | sur les colonnes des tables qu'écrit la chaîne : opérations non analysées, part avec une origine, `complete` (chaîne propre : jusqu'aux tables qu'elle lit sans les écrire, dont elle répond), `bout_en_bout` (jusqu'en SDATRG/SDAINT), avec et sans filtres ; `coupee_par` dit dans quelles chaînes ETL casse le bout en bout, `amont` les chaînes qu'elle lit (à travers les vues), `entrees_orphelines` les tables qu'elle lit et que rien n'écrit |
@@ -174,8 +183,8 @@ une relecture par échantillon (`sample/`) mesure la justesse, et elle n'a pas �
 | Limite | Effet | Contournement |
 |---|---|---|
 | PL/SQL (`BEGIN…END`, `EXECUTE IMMEDIATE`) | ≈ 18 % des opérations ignorées, les chaînes qui y passent sont coupées | aucun pour l'instant |
-| Filtres au niveau table | un lien `filtre` touche toute la table cible, sans dire quelle condition. Un filtre dans une sous-requête scalaire du `SELECT` compte aussi pour toute la table (sur-approximation) | `get_operation` pour lire la condition |
-| `*` non développé | lien de niveau table : on ne sait pas quelles colonnes | ajouter la table au dictionnaire (schéma, droits) |
+| Filtres au niveau table | un lien `filtre` ou `jointure` touche toute la table cible, sans dire quelle condition (sauf dans une sous-requête du `SELECT` : la colonne seule) | `get_operation` pour lire la condition |
+| `*` non développé | lien de niveau table : on ne sait pas quelles colonnes (sauf table remplie par le corpus : seconde passe) | ajouter la table au dictionnaire (schéma, droits) |
 | Nature de la transformation | le graphe dit « vient de », pas « copie », « somme » ou « règle » | `get_operation` sur le saut |
 | Table nommée sans schéma, absente du schéma d'exécution | supposée parmi des candidats (zone de l'opération d'abord), peut tomber à côté ; marquée `suppose` avec ses candidats | qualifier la table dans le SQL ; synonymes Oracle (`ALL_SYNONYMS`) à ajouter si les suppositions sont nombreuses |
 | Gabarit de requête (`#WHERE_CLAUSE#`) | non analysable | aucun |

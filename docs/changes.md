@@ -1,5 +1,73 @@
 # Journal des changements
 
+## 14/12/2026 — get_code_dependencies : une table par schema, ses vues a part
+
+- Le lignage table regroupait les noeuds par nom commun (`base_name`) : SDESTG.T et SDETRG.T
+  devenaient un seul noeud `T`, avec de faux liens et de fausses boucles entre zones, et les vues
+  `V_T`, `V_T$C`... disparaissaient dans leur table.
+- Chaque table et chaque vue garde son nom `SCHEMA.TABLE` ; le lien vue -> table est montre. Un
+  nom sans schema qui designe plusieurs tables est refuse, avec les candidats.
+
+## 14/12/2026 — lignage : jointures a part, filtres de sous-requete sur leur colonne
+
+- Nouvelle nature `jointure` : une colonne lue dans un `ON` (`MERGE ... ON` compris), ou dans une
+  egalite entre deux tables d'un `WHERE` (jointure Oracle `a.K = b.K(+)`, correlation d'un
+  `EXISTS`) ; `filtre` garde `WHERE`, `GROUP BY`, `HAVING`, `EXISTS`/`IN`. Les outils disent
+  « joint » ou « filtre ».
+- Une colonne lue dans le `WHERE` ou le `ON` d'une sous-requete d'une expression du `SELECT` (ou
+  d'un `SET`) ne filtre plus toute la table cible, seulement la colonne que l'expression ecrit :
+  `ca = (SELECT SUM(f.amount) FROM f WHERE f.id = d.id)` donne `F.ID -> CLIENT.CA`, pas
+  `CLIENT.*`. `find_impacts` remontait trop large.
+- Un graphe construit avant reste lisible ; ses jointures restent des `filtre` jusqu'au
+  prochain build.
+
+## 14/12/2026 — lignage : tables de travail developpees, colonnes auto-alimentees, rangement par position
+
+- `*` sur une table hors dictionnaire qu'une operation du corpus remplit (`CREATE TABLE TMP_X AS
+  SELECT ...`) : seconde passe du build (`expand_stars`). La table entre au dictionnaire avec les
+  colonnes que le corpus y ecrit, les operations qui la lisent ou l'ecrivent sont refaites, et le
+  lien `TMP_X.* -> CIBLE.*` devient un lien par colonne. Le rapport est reecrit a la fin.
+- Couverture : nouvel etat `auto_alimentee`, une colonne dont la seule source est elle-meme
+  (historisation `INSERT INTO T SELECT ... FROM T`). Le detail liste les operations non analysees
+  (PL/SQL...) de sa table, ou se cache peut-etre son premier chargement.
+- `SELECT` seul ecrit par l'outil ETL : une colonne rangee par sa position, faute d'alias qui
+  nomme une colonne cible, est marquee (`par_position` dans `report.jsonl`) et comptee par le
+  resume. A confronter a la regle reelle de l'outil.
+
+### Doute ouvert : rangement d'un `SELECT` seul, et ce qu'il faut verifier
+
+Ce qui est sur : le moteur ETL range un `SELECT` seul dans sa cible **par alias**, pas par
+position. Bug vu sur un cas reel : alias `MT_BLCG, MT_PJ, MT_F` dans un autre ordre que les
+colonnes de la cible (`test_a_bare_select_is_matched_to_its_target_by_alias_not_by_position`). Ne
+pas passer a un rangement par position : il a ete essaye le 14/12 puis annule pour cette raison.
+
+Ce qui reste a savoir : que fait le moteur d'une expression **sans alias qui nomme une colonne de
+la cible** (`SELECT a.ID, a.LIB AS NOM, a.MT` vers `T(ID, NOM, MONTANT)` : que devient `a.MT` ?).
+`_by_name` la range a sa position (`MONTANT`), ce qui n'est juste que dans un des cas :
+
+| Ce que fait le moteur | Effet sur le lignage |
+|---|---|
+| il range le reste par position | `_by_name` est juste, `par_position` peut disparaitre |
+| il ignore l'expression (colonnes communes seulement) | les liens `par_position` sont faux : les retirer, la colonne cible est `non_ecrite` |
+| l'operation echoue (`ORA-00904`) | cas impossible en prod : les liens `par_position` doivent etre rares ou absents |
+
+A verifier :
+
+1. Le moteur : la procedure PL/SQL qui execute `V_M_OPERATION`, dans `ALL_SOURCE`. Chercher
+   comment est construit l'`INSERT` d'un `SELECT` seul (`DBMS_SQL.DESCRIBE_COLUMNS`,
+   `'INSERT INTO ' ||`, liste de colonnes calculee par intersection avec `ALL_TAB_COLUMNS`...).
+2. Apres un `vivia-lineage-build` complet : la ligne « colonnes rangees par position » du resume de
+   couverture. Zero ou presque : la question est sans enjeu. Sinon, prendre une operation de
+   `report.jsonl` qui a `par_position`, et comparer en base la colonne cible et l'expression.
+3. Selon la reponse, corriger `_by_name` (`src/vivia/lineage/__init__.py`) et son test.
+
+Les autres changements du 14/12 sont aussi a voir sur le premier build complet : nombre
+d'operations refaites par `expand_stars` (et temps ajoute), liens `jointure` contre `filtre`,
+colonnes `auto_alimentee`, lisibilite de `get_code_dependencies` avec des noms `SCHEMA.TABLE`. Et
+pour l'`UNION`, que `docs/lineage.md` donne encore comme limite mais qui passe sur tous les
+essais (sqlglot 30.29) : chercher dans `colonnes.csv` des `non_resolue` dont l'operation contient
+un `UNION` ; s'il n'y en a pas, retirer la limite de la doc.
+
 ## 13/12/2026 — affichage : le bloc suit la taille du tableau ou du graphe
 
 - Replier un groupe du graphe, regrouper, ou filtrer un tableau ne reduisait jamais le bloc dans

@@ -494,8 +494,8 @@ tout le lignage declare parcouru par niveau ; zone d'une source par `source_appl
 d'une cible par `target_application_code` (une table finale n'est jamais source).
 `get_code_dependencies` rend la meme forme a partir du graphe colonne (`vivia/lineage/graph.py`,
 `table_links`) : il part de toutes les colonnes de la table, suit valeurs et filtres, et ne
-garde que les tables traversees, sous leur nom commun (`base_name` : une vue d'interface est sa
-table) et la zone de leur schema. Une table alimentant seulement une autre colonne d'une table
+garde que les tables traversees, chacune sous son nom `SCHEMA.TABLE` (SDESTG.T, SDETRG.T et la
+vue SDEINT.V_T sont trois noeuds) et la zone de son schema ; un nom sans schema ambigu est refuse. Une table alimentant seulement une autre colonne d'une table
 intermediaire n'y entre pas, la ou le lignage declare la compte. Les deux partagent leur texte
 et leur graphe (`vivia/lineage/tables.py`) ; le titre dit d'ou vient le lignage.
 
@@ -665,7 +665,8 @@ Options de `vivia-lineage-build` : tables cibles en arguments, `-n` (nombre d'op
 `vivia-lineage-coverage` dans `artifacts/lineage_coverage/` : `preflight.txt` (forme des cibles,
 types d'instruction, formes non reconnues, ecrit avant de lire le rapport), `colonnes.csv`
 (`table,colonne,etat,detail,chaine,rupture,suppose,candidats` : chaque colonne des tables ecrites,
-une fois. `etat` : `source`, `source_partielle` (une source, mais une operation de sa table n'est
+une fois. `etat` : `source`, `auto_alimentee` (sa seule source est elle-meme, T.A <- T.A ;
+detail : les operations non analysees de la table), `source_partielle` (une source, mais une operation de sa table n'est
 pas analysee et l'ecrit peut-etre aussi), ou la premiere raison sans source qui s'applique :
 `derriere_etoile` (detail : la table du `*` hors dictionnaire), `constante` (l'expression),
 `non_resolue` (l'expression et l'operation), `echec` (les operations de la table non analysees et

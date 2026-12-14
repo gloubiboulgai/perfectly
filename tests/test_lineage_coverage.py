@@ -310,6 +310,19 @@ class ChainTests(unittest.TestCase):
         rupture = cov.chains(cov.upstream(rows), states)["SDETRG.T.A"][0]
         self.assertEqual(rupture, "SDETRG.T.A (source_partielle : CH.T.2 (non_analysable:plsql))")
 
+    def test_a_column_fed_only_by_itself_names_the_operations_not_analyzed(self) -> None:
+        build.init(COLUMNS)
+        rows = [
+            analyze(op("INSERT INTO T (A, B) SELECT A, SYSDATE FROM T")),  # historisation
+            analyze(op("BEGIN INSERT INTO T (A) SELECT 1 FROM DUAL; END;", nr=2)),
+        ]
+        states = cov.column_states(rows, COLUMNS)
+        self.assertEqual(
+            states["SDETRG.T"]["A"], ("auto_alimentee", "CH.T.2 (non_analysable:plsql)")
+        )
+        rupture = cov.chains(cov.upstream(rows), states)["SDETRG.T.A"][0]
+        self.assertEqual(rupture, "SDETRG.T.A (auto_alimentee : CH.T.2 (non_analysable:plsql))")
+
     def test_metrics_are_compared_to_the_previous_run(self) -> None:
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

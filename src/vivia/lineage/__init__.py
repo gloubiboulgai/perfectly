@@ -23,10 +23,12 @@ from sqlglot.schema import MappingSchema, Schema, ensure_schema
 from vivia.oracle.framework import MASKED, VIEW_VARIANTS, mask_templates, strip_noise
 
 # Nature d'une arete colonne. `valeur` : la valeur de la cible est calculee a partir de la
-# source. `filtre` : la source decide des lignes de la table cible (WHERE, ON, GROUP BY...),
-# la cible est alors `TABLE.*`. `table` : un `*` sur une table hors dictionnaire alimente des
+# source. `filtre` : la source decide des lignes de la table cible (WHERE, GROUP BY...), la
+# cible est alors `TABLE.*` ; `jointure` : de meme, lue dans un `ON` (MERGE compris). Lue dans
+# une sous-requete d'une expression du SELECT, elle ne choisit que la valeur de cette colonne :
+# la cible est la colonne. `table` : un `*` sur une table hors dictionnaire alimente des
 # colonnes inconnues de la cible, d'ou `SOURCE.*` -> `CIBLE.*`.
-VALUE, FILTER, TABLE = "valeur", "filtre", "table"
+VALUE, FILTER, JOIN, TABLE = "valeur", "filtre", "jointure", "table"
 # Colonne ecrite sans colonne source : la source de l'arete est l'expression SQL. `constante` :
 # elle ne lit aucune colonne (`SYSDATE`, `'x'`, `seq.NEXTVAL`) ; `non_resolue` : elle en lit,
 # mais aucune n'a ete suivie jusqu'a une table. Hors du graphe : aucun noeud n'y mene.
@@ -141,10 +143,12 @@ def lineage(
     ecrite qui porte son nom, sans schema, est `target`.
     `home` : schema ou s'execute le SQL, ou Oracle cherche les tables nommees sans schema.
     Une arete dont une table a ete supposee (`default_table`) porte `suppose` : {table: candidats,
-    la retenue en premier}.
+    la retenue en premier} ; celle d'une colonne rangee par sa position faute d'alias qui la
+    nomme (`_by_name`), `par_position`.
     """
     edges: dict[tuple[str, str], str] = {}
     guesses: dict[str, list[str]] = {}  # table supposee -> candidats
+    positional: set[str] = set()  # colonnes cibles rangees par position (`_by_name`)
     mapping = ensure_schema(schema, dialect="oracle")  # construit une seule fois
     goal = exp.to_table(prepare(target, mapping), dialect="oracle") if target else None
     for stmt in sqlglot.parse(prepare(sql, mapping), read="oracle"):
@@ -197,7 +201,11 @@ def lineage(
         names = mapping.column_names(into) if into else []
         by_name = isinstance(stmt, exp.Create) and not cols and bool(names)
         if by_name:
-            cols = _by_name([sel.alias_or_name.upper() for sel in query.selects], names)
+            selected = [sel.alias_or_name.upper() for sel in query.selects]
+            cols = _by_name(selected, names)
+            positional |= {
+                f"{out}.{_unmask(c)}" for s, c in zip(selected, cols, strict=True) if c and c != s
+            }
         cols = cols or names or query.named_selects
         keys = []  # alias positionnels (doublons, expressions sans nom), sauf `*` non resolu
         for i, sel in enumerate(query.selects):
@@ -207,6 +215,7 @@ def lineage(
         if "*" in keys and not by_name:  # un `*` non developpe couvre un nombre inconnu de
             keys = keys[: keys.index("*") + 1]  # colonnes : la suite ne se range plus
         nodes = _nodes(query, mapping, keys)
+        written = {}  # expression du SELECT -> colonne cible
         for key, col, sel in zip(keys, cols, query.selects, strict=False):
             # Un `*` non developpe alimente des colonnes inconnues de la cible : lien de table.
             if key == "*":
@@ -215,16 +224,17 @@ def lineage(
                 dst, kind = f"{out}.{_unmask(col)}", VALUE
             else:
                 continue
+            written[id(sel)] = dst
             sources = list(_leaves(nodes[key], root=True)) if key in nodes else []
             for src in sources:
                 edges.setdefault((src, dst), kind)
             if not sources and kind == VALUE:
                 text, kind = _unsourced(sel.unalias())
                 edges.setdefault((text, dst), kind)
-        found, missed = _filter_sources(query, mapping)
-        for src in found:
+        found, missed = _filter_sources(query, mapping, written)
+        for src, dst, kind in found:
             if src.rsplit(".", 1)[0] != out:  # MERGE ON / UPDATE WHERE sur la cible elle-meme
-                edges.setdefault((src, f"{out}.*"), FILTER)
+                edges.setdefault((src, dst or f"{out}.*"), kind)
         for text in missed:  # signale, comme une valeur non suivie, jamais perdu en silence
             edges.setdefault((text, f"{out}.*"), UNRESOLVED)
     result = []
@@ -233,6 +243,8 @@ def lineage(
         edge: dict = {"source": s, "target": t, "kind": k}
         if found := {x: guesses[x] for x in tables if x in guesses}:
             edge["suppose"] = found
+        if columns and t in positional:
+            edge["par_position"] = True
         result.append(edge)
     return result
 
@@ -259,23 +271,29 @@ def _leaves(node: Node, column: str = "", root: bool = False) -> Iterator[str]:
         yield from _leaves(child, column)
 
 
-def _filter_sources(query: exp.Query, schema: Schema) -> tuple[set[str], set[str]]:
+def _filter_sources(
+    query: exp.Query, schema: Schema, written: dict[int, str]
+) -> tuple[set[tuple[str, str, str]], set[str]]:
     """Colonnes lues pour choisir les lignes (WHERE, ON, GROUP BY, HAVING, QUALIFY, sous-requete
-    d'un EXISTS ou d'un IN), suivies jusqu'aux tables ; a part, le texte de celles qu'on ne sait
-    pas suivre. Un echec ne coute que les filtres, et il est signale."""
-    found: set[str] = set()
+    d'un EXISTS ou d'un IN), suivies jusqu'aux tables : (source, cible, nature `filtre` ou
+    `jointure`) ; a part, le texte de celles qu'on ne sait pas suivre. La cible est la colonne
+    de `written` ({id d'une expression du SELECT: colonne}) dont une sous-requete lit la source,
+    sinon "" (toute la table). Un echec ne coute que les filtres, et il est signale."""
+    found: set[tuple[str, str, str]] = set()
     missed: set[str] = set()
     try:
         for scope in traverse_scope(query):
             for col in scope.columns:
-                if not _in_filter(col) or (not col.table and col.name.upper() in _PSEUDO):
+                kind = _filter_kind(col)
+                if not kind or (not col.table and col.name.upper() in _PSEUDO):
                     continue
                 # Sans prefixe ni dictionnaire, une colonne d'une requete sur une seule table
                 # est a elle, comme pour les valeurs.
                 table = col.table or (next(iter(scope.sources)) if len(scope.sources) == 1 else "")
                 named = exp.column(col.name, table=table)
                 sources = list(_column_sources(named, scope, schema)) if table else []
-                found.update(sources)
+                dst = next((written[id(a)] for a in _ancestors(col) if id(a) in written), "")
+                found.update((src, dst, kind) for src in sources)
                 if not sources:
                     missed.add(" ".join(MASKED.sub(r"#\1#", col.sql(dialect="oracle")).split()))
     except (SqlglotError, ValueError, KeyError) as err:
@@ -283,14 +301,32 @@ def _filter_sources(query: exp.Query, schema: Schema) -> tuple[set[str], set[str
     return found, missed
 
 
-def _in_filter(node: exp.Expr) -> bool:
-    child, parent = node, node.parent
-    while parent:
-        on = isinstance(parent, exp.Join) and child.arg_key in ("on", "using")
-        if on or isinstance(parent, _FILTER_CLAUSES):
-            return True
-        child, parent = parent, parent.parent
-    return False
+def _filter_kind(node: exp.Expr) -> str | None:
+    """`jointure` (ON, USING, ou egalite entre deux tables dans un WHERE : `FROM A, B WHERE
+    a.K = b.K(+)`), `filtre` (WHERE, GROUP BY...) ou None : la clause la plus proche."""
+    child, eq = node, None
+    for parent in _ancestors(node):
+        if isinstance(parent, exp.Join) and child.arg_key in ("on", "using"):
+            return JOIN
+        if isinstance(parent, exp.Where) and eq and _joins(eq):
+            return JOIN
+        if isinstance(parent, _FILTER_CLAUSES):
+            return FILTER
+        eq = eq or (parent if isinstance(parent, exp.EQ) else None)
+        child = parent
+    return None
+
+
+def _joins(eq: exp.EQ) -> bool:
+    """Chaque cote lit des colonnes, et pas des memes tables : `a.K = b.K`, pas `a.X = 1`."""
+    left, right = ({c.table for c in side.find_all(exp.Column)} for side in (eq.left, eq.right))
+    return bool(left and right) and not left & right
+
+
+def _ancestors(node: exp.Expr) -> Iterator[exp.Expr]:
+    while node.parent:
+        node = node.parent
+        yield node
 
 
 def _column_sources(col: exp.Column, scope: Scope, schema: Schema) -> Iterator[str]:
@@ -352,7 +388,7 @@ def to_mermaid(edges: list[dict[str, str]], columns: bool = False) -> str:
             lines.append("  end")
         else:
             lines.append(f"  {ids[table]}[{label(table)}]")
-    arrow = {FILTER: "-. filtre .->", TABLE: "-. table .->"}
+    arrow = {FILTER: "-. filtre .->", JOIN: "-. jointure .->", TABLE: "-. table .->"}
     lines += [
         f"  {ids[e['source']]} {arrow.get(e.get('kind', VALUE), '-->')} {ids[e['target']]}"
         for e in edges

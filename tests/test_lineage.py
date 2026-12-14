@@ -62,12 +62,25 @@ def test_lineage_columns() -> None:
         ("DWH.CLIENT.ID", "TMP_X.ID"),
         ("#SCH#.FACT_SALES.AMOUNT", "TMP_X.MT"),
     }
-    # Jointures, MERGE ON et sous-requete correlee : ces colonnes choisissent les lignes.
-    assert {(e["source"], e["target"]) for e in edges if e["kind"] == "filtre"} == {
+    # Jointures et MERGE ON : ces colonnes choisissent les lignes.
+    assert {(e["source"], e["target"]) for e in edges if e["kind"] == "jointure"} == {
         ("#SCH#_STG.ORDERS.CID", "#SCH#.FACT_SALES.*"),
         ("REF.CUST.ID", "#SCH#.FACT_SALES.*"),
         ("STG_#ENV#.CLIENT.ID", "DWH.CLIENT.*"),
-        ("#SCH#.FACT_SALES.ID", "DWH.CLIENT.*"),
+        ("#SCH#.FACT_SALES.ID", "DWH.CLIENT.CA"),  # correlee : la valeur de `ca`, pas les lignes
+    }
+    assert not [e for e in edges if e["kind"] == "filtre"]
+
+
+def test_an_equality_between_two_tables_in_a_where_is_a_join() -> None:
+    sql = "INSERT INTO t (c) SELECT a.x FROM a, b WHERE a.k = b.k(+) AND a.x > 0 AND a.y = a.z"
+    kinds = {(e["source"], e["kind"]) for e in lineage(sql, columns=True) if e["kind"] != "valeur"}
+    assert kinds == {
+        ("A.K", "jointure"),
+        ("B.K", "jointure"),
+        ("A.X", "filtre"),
+        ("A.Y", "filtre"),  # meme table des deux cotes : pas une jointure
+        ("A.Z", "filtre"),
     }
 
 
@@ -116,8 +129,8 @@ def test_filter_columns_point_at_the_whole_target_table() -> None:
     assert edges == {
         ("S.SRC.A", "S.T.X", "valeur"),
         ("S.SRC.F", "S.T.*", "filtre"),  # a travers la CTE
-        ("S.SRC.A", "S.T.*", "filtre"),  # colonne correlee de l'EXISTS
-        ("S.REF.K", "S.T.*", "filtre"),
+        ("S.SRC.A", "S.T.*", "jointure"),  # colonne correlee de l'EXISTS
+        ("S.REF.K", "S.T.*", "jointure"),
     }
     update = "UPDATE S.T t SET X = 1 WHERE t.X IN (SELECT K FROM S.REF)"
     assert lineage(update, True, schema) == [
@@ -315,8 +328,8 @@ def test_join_mark_inside_a_select_expression_does_not_warn(
     assert {(e["source"], e["target"], e["kind"]) for e in edges} == {
         ("S.A.X", "T.P", "valeur"),
         ("S.B.Y", "T.Q", "valeur"),
-        ("S.A.ID", "T.*", "filtre"),  # cle de la jointure externe
-        ("S.B.ID", "T.*", "filtre"),
+        ("S.A.ID", "T.*", "jointure"),  # cle de la jointure externe
+        ("S.B.ID", "T.*", "jointure"),
     }
     assert "(+)" not in caplog.text
 
@@ -399,4 +412,16 @@ def test_table_behind_an_unknown_template_schema_is_found_by_name() -> None:
             "kind": "valeur",
             "suppose": {"DMDTRG.T_SIMLEY": ["DMDTRG.T_SIMLEY"]},  # seul candidat, mais suppose
         }
+    ]
+
+
+def test_a_column_placed_by_position_is_flagged() -> None:
+    schema = {
+        "S": {"A": {"ID": "N", "LIB": "N", "MT": "N"}, "T": {"ID": "N", "NOM": "N", "M": "N"}}
+    }
+    edges = lineage("SELECT a.ID, a.LIB AS NOM, a.MT FROM S.A a", True, schema, target="S.T")
+    assert [(e["target"], e.get("par_position", False)) for e in edges] == [
+        ("S.T.ID", False),
+        ("S.T.NOM", False),
+        ("S.T.M", True),  # MT ne nomme aucune colonne de T : rangee a sa position
     ]

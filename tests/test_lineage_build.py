@@ -191,6 +191,25 @@ class MainTests(unittest.TestCase):
             run_build(self.out, [good], "--resume")
         self.assertEqual(analyze.call_count, 1)
 
+    def test_a_star_on_a_work_table_is_expanded_from_the_operation_that_fills_it(self) -> None:
+        fill = "CREATE TABLE TMP_X AS SELECT ID_TIERS AS A, NOM AS B FROM SDEINT.V_P_TIERS"
+        ops = [("CH", "F1", 1, None, "T", fill), ("CH", "F1", 2, None, "T", "SELECT * FROM TMP_X")]
+        run_build(self.out, ops)
+        rows = {r["op"]: r for r in self.report()}
+        self.assertEqual(
+            rows["CH.F1.1"]["aretes"],
+            [["SDEINT.V_P_TIERS.ID_TIERS", "SDEINT.TMP_X.A", "valeur"],
+             ["SDEINT.V_P_TIERS.NOM", "SDEINT.TMP_X.B", "valeur"]],
+        )  # fmt: skip
+        self.assertEqual(
+            rows["CH.F1.2"]["aretes"],
+            [
+                ["SDEINT.TMP_X.A", "SDETRG.T.A", "valeur"],
+                ["SDEINT.TMP_X.B", "SDETRG.T.B", "valeur"],
+            ],
+        )
+        self.assertNotIn("TMP_X", COLUMNS["SDEINT"])  # le dictionnaire d'origine est intact
+
     def test_a_full_run_writes_the_graph_a_partial_one_does_not(self) -> None:
         sql = "INSERT INTO T (A) SELECT ID_TIERS FROM V_P_TIERS"
         run_build(self.out, [("CH", "F1", 2, None, "T", sql)], "T")

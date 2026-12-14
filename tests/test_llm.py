@@ -40,6 +40,9 @@ class LlmTests(unittest.TestCase):
         ):
             self.assertEqual(llm.chat("m@cluster", []), {"choices": []})
         self.assertEqual([c.args[0] for c in sleep.call_args_list], list(llm.WAITS))
+        # Ce que `chat` retente, et que le bench compte comme un echec de la question.
+        self.assertEqual([llm.transient(s) for s in (0, 429, 500, 503, 400, 404)],
+                         [True, True, True, True, False, False])  # fmt: skip
         # Le dernier echec leve ; une autre 4xx (contexte depasse, modele absent) tout de suite.
         for reponses, attentes in (([httpx.Response(503, request=requete)] * 4, 3),
                                    ([httpx.Response(400, request=requete)], 0)):  # fmt: skip

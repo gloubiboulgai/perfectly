@@ -58,12 +58,26 @@ def render(folder: str, template: str, **data: object) -> str:
     return _templates(folder).get_template(template).render(**data)
 
 
+def failure(err: httpx.HTTPError) -> tuple[int, str]:
+    """Le statut d'un echec, 0 pour une coupure reseau (pas de reponse), et son detail : la
+    reponse du serveur, ou l'erreur reseau."""
+    if isinstance(err, httpx.HTTPStatusError):
+        return err.response.status_code, err.response.text
+    return 0, f"{type(err).__name__} : {err}"
+
+
+def transient(status: int) -> bool:
+    """Une coupure reseau (0), une 429 ou une 5xx : l'etat du serveur a ce moment, que `chat`
+    retente. Une autre 4xx tient a la requete (modele absent, contexte depasse)."""
+    return not 400 <= status < 500 or status == 429
+
+
 def chat(model: str, messages: list[dict], **options: object) -> dict:
     """La reponse de l'API pour `model` (`modele@endpoint`) : le message en
     `choices[0].message`, les tokens en `usage`. `options` : `tools`, `response_format`.
 
-    Une coupure reseau, une 429 ou une 5xx se retente apres chaque attente de `WAITS` ; le
-    dernier echec leve, comme toute autre erreur (modele absent, contexte depasse : une 4xx)."""
+    Une erreur `transient` se retente apres chaque attente de `WAITS` ; le dernier echec leve,
+    comme toute autre erreur (modele absent, contexte depasse : une 4xx)."""
     url, api_key, name = target(model)
     payload = {"model": name, "messages": messages, "temperature": 0, **options}
     request = {"modele": model, "url": url, "messages": len(messages),
@@ -80,19 +94,16 @@ def chat(model: str, messages: list[dict], **options: object) -> dict:
             )
             res.raise_for_status()
         except httpx.HTTPError as err:
-            status, detail = 0, str(err)  # une coupure : pas de reponse
-            if isinstance(err, httpx.HTTPStatusError):
-                status, detail = err.response.status_code, err.response.text
-            delay = None if 400 <= status < 500 and status != 429 else wait
+            status, detail = failure(err)
+            delay = wait if transient(status) else None
             duree = round(time.monotonic() - start, 2)
             log.warning(
                 "%s : %s en %.1f s, %s (tentative %d/%d) : %s",
-                model, status or type(err).__name__, duree,
+                model, status or "coupure", duree,
                 "abandon" if delay is None else f"nouvel essai dans {delay} s",
                 tentative, len(WAITS) + 1, " ".join(detail.split())[:200],
-                extra={**request, "statut": status, "erreur": type(err).__name__,
-                       "duree_s": duree, "tentative": tentative, "attente_s": delay,
-                       "reponse": detail[:EXTRAIT]},
+                extra={**request, "statut": status, "duree_s": duree, "tentative": tentative,
+                       "attente_s": delay, "reponse": detail[:EXTRAIT]},
             )  # fmt: skip
             if delay is None:
                 raise

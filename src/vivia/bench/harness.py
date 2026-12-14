@@ -176,7 +176,8 @@ def delegate(args: dict, candidate: Candidate, calls: list[dict], tokens: list[i
     summary, limit, chat = sub["reponse"], config["SUBAGENTS_MAX_OUTPUT"], uuid4()
     if len(summary) > limit:
         summary = f"{summary[:limit]}\n\n{TRUNCATED}"
-    if sub["arret"] == "contexte":  # Open WebUI rend alors une erreur, avec la sortie partielle
+    # Contexte depasse, serveur muet : Open WebUI rend alors une erreur, avec la sortie partielle.
+    if sub["arret"] in ("contexte", "serveur"):
         return f"Error: sub-agent failed.\nSubagent chat: {chat}\nPartial output:\n{summary}"
     return f"Subagent chat: {chat}\n\n{summary or 'Sub-agent produced no output.'}"
 
@@ -314,11 +315,12 @@ def ask(
 ) -> dict:
     """Un tour complet. `outils` : les appels dans l'ordre, avec leurs arguments, la taille et
     la duree du resultat, et son debut ; ceux d'un sous-agent portent `sous_agent`. `arret` :
-    pourquoi la boucle a ete coupee (`limite`, `contexte`), None si le modele a conclu seul ;
-    `erreur` : la reponse du serveur dans le second cas. `tokens` : ceux de chaque appel au
-    modele, entree et sortie, sous-agents compris. `extra` : des outils locaux en plus de
-    ceux de skill. Les sous-agents tournent l'un apres l'autre, quand Open WebUI en lance
-    jusqu'a 3 a la fois : la latence mesuree est plus forte."""
+    pourquoi la boucle a ete coupee (`limite`, `contexte`, `serveur` : pas de reponse apres les
+    nouveaux essais de `llm.chat`), None si le modele a conclu seul ; `erreur` : la reponse du
+    serveur dans les deux derniers cas. `tokens` : ceux de chaque appel au modele, entree et
+    sortie, sous-agents compris. `extra` : des outils locaux en plus de ceux de skill. Les
+    sous-agents tournent l'un apres l'autre, quand Open WebUI en lance jusqu'a 3 a la fois : la
+    latence mesuree est plus forte."""
     calls: list[dict] = []
     tokens: list[int] = []
     if candidate.subagents:
@@ -352,14 +354,23 @@ def ask(
             messages.append({"role": "user", "content": FINAL_ANSWER_PROMPT})
             message = turn(messages, candidate, tokens, tools=specs, tool_choice="none")
         reponse = message.get("content") or ""
-    except httpx.HTTPStatusError as err:
-        # Les resultats d'outils ont rempli le contexte : un echec de la question, pas de la
-        # campagne. Toute autre erreur (modele absent...) l'arrete.
-        if not CONTEXT_OVERFLOW.search(err.response.text):
+    except httpx.HTTPError as err:
+        # Les resultats d'outils ont rempli le contexte, ou le serveur ne repond plus (503...) :
+        # un echec de la question, pas de la campagne. Toute autre erreur (modele absent...)
+        # l'arrete.
+        status, detail = llm.failure(err)
+        if CONTEXT_OVERFLOW.search(detail):
+            arret, reponse = "contexte", f"Contexte depasse apres {len(calls)} appels d'outils."
+        elif llm.transient(status):
+            arret = "serveur"
+            reponse = (
+                f"Pas de reponse du modele ({status or 'coupure'}) apres {len(calls)} appels "
+                "d'outils."
+            )
+        else:
             raise
-        arret, erreur = "contexte", parse(err.response.text)
-        reponse = f"Contexte depasse apres {len(calls)} appels d'outils."
-        log.warning("%s La question echoue, la campagne continue.", reponse)
+        erreur = parse(detail)
+        log.warning("arret %s : %s", arret, reponse)
     return {
         "reponse": reponse,
         "outils": calls,

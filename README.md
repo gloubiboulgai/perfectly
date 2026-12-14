@@ -403,9 +403,15 @@ from ...
 La boucle s'arrête quand le modèle répond sans appeler d'outil. Au-delà de 30 étapes
 (`MAX_STEPS`, Open WebUI en autorise 1024), elle fait comme Open WebUI à sa limite : outils
 coupés, le modèle conclut avec ce qu'il a. Un contexte dépassé fait échouer la question, pas la
-campagne. Dans les deux cas, `arret` (`limite`, `contexte`) le note dans le JSON, et le rapport
-compte les arrêts. Une coupure réseau, une 429 ou une 5xx se retente après 5, 30 puis 120 s
-(`llm.WAITS`) ; au quatrième échec, la campagne s'arrête.
+campagne. Une coupure réseau, une 429 ou une 5xx (une 503) se retente après 5, 30 puis 120 s
+(`llm.WAITS`). Au quatrième échec, la question échoue, pas la campagne : la réponse du candidat
+dit `Pas de reponse du modele (503)`, et le juge la note fausse. Un juge qui ne répond plus
+rend deux verdicts faux, de raison `pas de reponse du juge (503)`. Un sous-agent qui ne répond
+plus rend une erreur au candidat, comme Open WebUI, et le candidat continue. `arret` (`limite`,
+`contexte`, `serveur`) note ces cas dans le JSON, et le rapport compte les arrêts. Toute autre
+erreur (modèle absent, une autre 4xx) arrête la campagne. Un endpoint injoignable dès le départ
+fait donc échouer chaque question, après 2 min 35 d'attente chacune : la console le montre
+dès la première, Ctrl-C l'arrête.
 
 Chaque appel d'outil garde ses arguments (en JSON), la taille de son résultat en caractères, sa
 durée et les 300 premiers caractères du résultat. Le rapport final donne, par outil, le nombre

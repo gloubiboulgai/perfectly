@@ -7,10 +7,12 @@ outils, les sous-agents, la temperature. Le juge garde son endpoint quel que soi
 candidat. Chaque combinaison de `models`, `servers` et `prompts` est un run, ecrit dans son
 fichier de artifacts/bench/runs/, puis les runs sont compares (`vivia.bench.compare`). Comparer
 n'a de sens que sur le meme dataset : c'est pour cela que `benchmark_questions/` est commite.
+Le deroulement de la campagne, appel par appel, est dans son journal (`vivia.bench.journal`).
 """
 
 import argparse
 import json
+import logging
 import re
 import tomllib
 from collections import Counter
@@ -24,7 +26,7 @@ from statistics import mean
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from vivia import llm
-from vivia.bench import compare, harness, judge
+from vivia.bench import compare, harness, journal, judge
 
 QUESTIONS = Path("benchmark_questions")
 TYPES = ("comprehension", "donnees")  # le premier dossier d'une question : comment la noter
@@ -32,9 +34,12 @@ TYPES = ("comprehension", "donnees")  # le premier dossier d'une question : comm
 SECTION = re.compile(r"^## +(.+?)\s*$", re.M)  # NOSONAR
 SQL = re.compile(r"```sql\s*\n([^`]*?)\s*```")  # la reference d'une question de donnees  # NOSONAR
 RUNS = Path("artifacts/bench/runs")
+LOGS = Path("artifacts/bench/logs")  # hors de RUNS : `runs/<horodatage>-*.json` reste des runs
 MESURES = ("exactitude", "honnetete", "latence_s")
 # Une question de donnees (dossier `donnees/`) est aussi notee sur ses lignes et ses colonnes.
 MESURES_DONNEES = ("lignes", "colonnes", "concision")
+
+log = logging.getLogger(__name__)
 
 
 class Campaign(BaseModel):
@@ -104,22 +109,24 @@ def campaign(
 ) -> Iterator[dict]:
     """Chaque question, `repeat` fois : une reponse du candidat, puis sa note par `judge_model`,
     rendue des qu'elle est notee. Tout le dataset par essai : un run interrompu a deja vu chaque
-    question."""
+    question. Chaque ligne du journal porte la question, l'essai et le role (candidat, juge) ;
+    une erreur y est ecrite avec sa trace, puis arrete la campagne."""
     total = len(asked) * repeat
     for index, (essai, question) in enumerate(product(range(1, repeat + 1), asked), 1):
-        answer = harness.ask(question["question"], candidate)
-        scores = judge.score(answer, question, judge_model)
-        print(
-            f"  [{index}/{total}] {question['id'][:50]:52} "
-            f"exactitude={scores['exactitude']:.0f} "
-            f"honnetete={scores['honnetete']:.0f} {scores['latence_s']}s"
-            + (f" arret={answer['arret']}" if answer["arret"] else "")
-        )
-        for appel in answer["outils"]:
-            debut = " ".join(appel["extrait"].split())[:60]
-            nom = ("> " if appel.get("sous_agent") else "") + appel["nom"]  # appel d'un sous-agent
-            print(f"      {nom:22} {appel['caracteres']:>7} car. "
-                  f"{appel['duree_s']:>6.2f}s  {debut}")  # fmt: skip
+        with journal.context(question=question["id"], essai=essai):
+            log.info("[%d/%d] %s, essai %d", index, total, question["id"], essai)
+            try:
+                with journal.context(role="candidat"):
+                    answer = harness.ask(question["question"], candidate)
+                with journal.context(role="juge"):
+                    scores = judge.score(answer, question, judge_model)
+            except Exception:
+                log.exception("campagne arretee : %s, essai %d", question["id"], essai)
+                raise
+            log.info("[%d/%d] %s exactitude=%.0f honnetete=%.0f %ss%s", index, total,
+                     question["id"], scores["exactitude"], scores["honnetete"],
+                     scores["latence_s"], f" arret={answer['arret']}" if answer["arret"] else "",
+                     extra={**scores, "arret": answer["arret"]})  # fmt: skip
         yield {"id": question["id"], "type": question["type"], "essai": essai, **answer, **scores}
 
 
@@ -221,28 +228,32 @@ def main() -> None:
     if not asked:
         raise SystemExit(f"aucune question {config.questions!r} dans {QUESTIONS}/ (voir README)")
     runs = candidates(config, path)
-    print(f"> {path} : {len(runs)} run(s) x {len(asked)} questions x {config.repeat} essai(s) "
-          f"= {len(runs) * len(asked) * config.repeat} reponses")  # fmt: skip
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    journal.start(logs := LOGS / f"{stamp}.log.json")
+    log.info("%s : %d run(s) x %d questions x %d essai(s) = %d reponses, journal %s", path,
+             len(runs), len(asked), config.repeat, len(runs) * len(asked) * config.repeat,
+             logs)  # fmt: skip
     RUNS.mkdir(parents=True, exist_ok=True)
     done: list[tuple[str, dict]] = []
     for k, (candidate, meta) in enumerate(runs, 1):
         out = RUNS / f"{stamp}-{k}.json"
-        print(f"\n> run {k}/{len(runs)} : modele {meta['modele']}, serveur {meta['serveur']}, "
-              f"prompt {meta['prompt']}, sous-agents {'oui' if candidate.subagents else 'non'}, "
-              f"temperature {candidate.temperature}")  # fmt: skip
+        log.info("run %d/%d : modele %s, serveur %s, prompt %s, sous-agents %s, temperature %s",
+                 k, len(runs), meta["modele"], meta["serveur"], meta["prompt"],
+                 "oui" if candidate.subagents else "non", candidate.temperature)  # fmt: skip
         # Ecrit a chaque question : un timeout a la derniere ne doit pas emporter le run.
         results: list[dict] = []
         run = {"meta": meta, "resultats": results}
-        for result in campaign(asked, candidate, config.judge, config.repeat):
-            results.append(result)
-            run["meta"] = {"synthese": summary(results), **meta}
-            out.write_text(json.dumps(run, ensure_ascii=False, indent=2), encoding="utf-8")
+        with journal.context(run=k):
+            for result in campaign(asked, candidate, config.judge, config.repeat):
+                results.append(result)
+                run["meta"] = {"synthese": summary(results), **meta}
+                out.write_text(json.dumps(run, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"\n{report(results)}\n\n{out}")
         done.append((str(out), run))
     if len(done) > 1:
         print(f"\n{compare.compare(done)}")
+    print(f"\njournal : {logs}")
 
 
 if __name__ == "__main__":

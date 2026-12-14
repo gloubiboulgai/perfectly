@@ -52,6 +52,30 @@ class LlmTests(unittest.TestCase):
                 llm.chat("m@cluster", [])
             self.assertEqual(sleep.call_count, attentes)
 
+    def test_each_attempt_is_logged_with_the_server_response(self) -> None:
+        requete = httpx.Request("POST", "https://gw/v1/chat/completions")
+        reponses = [httpx.Response(503, text="no healthy upstream", request=requete),
+                    httpx.Response(200, json={"choices": [], "usage": {"total_tokens": 7}},
+                                   request=requete)]  # fmt: skip
+        with (
+            mock.patch.object(llm.httpx, "post", side_effect=reponses),
+            mock.patch.object(llm.time, "sleep"),
+            self.assertLogs(llm.log, "DEBUG") as logs,
+        ):
+            llm.chat("m@cluster", [{"role": "user", "content": "Q"}])
+        envoi, echec, succes = (vars(record) for record in logs.records)
+        self.assertEqual((envoi["url"], envoi["messages"]), ("https://gw/v1", 1))
+        self.assertGreater(envoi["taille"], 0)
+        # La reponse du serveur dit d'ou vient la 503 ; la taille de la requete, si elle y est
+        # pour quelque chose.
+        self.assertEqual((echec["statut"], echec["tentative"], echec["attente_s"]), (503, 1, 5))
+        self.assertEqual(
+            (echec["reponse"], echec["taille"]), ("no healthy upstream", envoi["taille"])
+        )
+        self.assertEqual((succes["statut"], succes["tentative"]), (200, 2))
+        self.assertEqual(succes["usage"], {"total_tokens": 7})
+        self.assertNotIn("secret", str([vars(record) for record in logs.records]))
+
     def test_a_model_without_a_configured_endpoint_stops_everything(self) -> None:
         for model in ["qwen3:8b", "@local", "qwen3:8b@gpu", "qwen3:8b@inconnu"]:
             with self.subTest(model), self.assertRaises(SystemExit):

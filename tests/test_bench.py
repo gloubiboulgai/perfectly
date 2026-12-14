@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import logging
 import sys
 import tempfile
 import tomllib
@@ -13,7 +14,7 @@ from unittest import mock
 
 import httpx
 
-from vivia.bench import cli, compare, harness, judge
+from vivia.bench import cli, compare, harness, journal, judge
 
 CANDIDAT = harness.Candidate("m@local", "p")
 # Un second serveur MCP, comme `vivia_old.mcp.server` : un autre paquet, d'autres outils.
@@ -52,6 +53,22 @@ def old_server() -> Iterator[str]:
                 harness.server.cache_clear()
                 for name in ("bench_old.mcp", "bench_old"):
                     sys.modules.pop(name, None)
+
+
+@contextlib.contextmanager
+def journal_(path: Path) -> Iterator[io.StringIO]:
+    """`journal.start(path)` le temps du bloc ; rend ce qui s'affiche a l'ecran."""
+    ecran, racine = io.StringIO(), logging.getLogger()
+    avant = list(racine.handlers)
+    with contextlib.redirect_stdout(ecran):
+        journal.start(path)
+    try:
+        yield ecran
+    finally:
+        for handler in [h for h in racine.handlers if h not in avant]:
+            racine.removeHandler(handler)
+            handler.close()
+        logging.getLogger("vivia").setLevel(logging.NOTSET)
 
 
 class HarnessTests(unittest.TestCase):
@@ -226,6 +243,44 @@ class HarnessTests(unittest.TestCase):
                          [("view_skill", True), ("delegate_task", None)])  # fmt: skip
         self.assertEqual((answer["delegations"], answer["resumes_coupes"]), (1, 1))
         self.assertEqual(answer["tokens"], 1111)  # ceux du sous-agent compris
+
+    def test_le_journal_dit_d_ou_vient_une_503(self) -> None:
+        """Une 503 au sous-agent, retentee, puis au candidat, fatale : chaque tentative est
+        journalisee avec sa question, son role et son etape, puis l'arret, avec sa trace."""
+        requete = httpx.Request("POST", "http://localhost:11434/v1/chat/completions")
+        fonction = {"name": "delegate_task", "arguments": '{"task": "Compter les flux"}'}
+        delegation = {"tool_calls": [{"id": "1", "function": fonction}]}
+        ok = [httpx.Response(200, json=body(m), request=requete)
+              for m in (delegation, {"content": "3 flux."})]  # fmt: skip
+        indisponible = httpx.Response(503, text="no healthy upstream", request=requete)
+        question = {"id": "q", "type": "comprehension", "question": "Q ?", "reference": "R"}
+        candidat = harness.Candidate("m@local", "P", only=[], subagents=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "logs" / "campagne.log.json"
+            reponses = [ok[0], indisponible, ok[1], *[indisponible] * 4]
+            with (
+                journal_(path) as ecran,
+                mock.patch.object(harness.llm.httpx, "post", side_effect=reponses),
+                mock.patch.object(harness.llm.time, "sleep"),
+                self.assertRaises(httpx.HTTPStatusError),
+            ):
+                list(cli.campaign([question], candidat, "juge@local"))
+            lignes = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        erreurs = [line for line in lignes if line.get("statut") == 503]
+        candidat_2 = [("candidat", 2, tentative) for tentative in (1, 2, 3, 4)]
+        self.assertEqual([(e["role"], e["etape"], e["tentative"]) for e in erreurs],
+                         [("sous-agent", 1, 1), *candidat_2])  # fmt: skip
+        self.assertEqual({(e["question"], e["essai"], e["reponse"]) for e in erreurs},
+                         {("q", 1, "no healthy upstream")})  # fmt: skip
+        self.assertIn("abandon", erreurs[-1]["message"])
+        arret = lignes[-1]
+        self.assertEqual((arret["niveau"], arret["question"]), ("ERROR", "q"))
+        self.assertIn("HTTPStatusError", arret["trace"])
+        # L'ecran : une ligne par evenement, sans DEBUG ni trace, avec le role et l'etape.
+        affiche = ecran.getvalue().splitlines()
+        self.assertEqual(len(affiche), sum(line["niveau"] != "DEBUG" for line in lignes))
+        self.assertIn("  sous-agent 1  m@local : 503 en ", ecran.getvalue())
+        self.assertNotIn("Traceback", ecran.getvalue())
 
     def test_une_delegation_invalide_repond_comme_open_webui(self) -> None:
         self.assertEqual(harness.delegate({"task": " "}, CANDIDAT, [], []),

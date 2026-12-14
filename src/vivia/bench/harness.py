@@ -14,6 +14,7 @@ offerts : c'est l'axe A/B des sous-agents. Le serveur MCP ne porte aucun de ces 
 import asyncio
 import importlib
 import json
+import logging
 import re
 import time
 import tomllib
@@ -29,6 +30,7 @@ from fastmcp.exceptions import FastMCPError, NotFoundError
 from mcp.types import TextContent
 
 from vivia import llm
+from vivia.bench import journal
 from vivia.configure.settings import read_files
 from vivia.configure.skills import read_skill
 
@@ -51,6 +53,8 @@ EXTRAIT = 300  # caracteres du resultat d'un outil gardes dans le JSON de campag
 # Le message varie selon le serveur : vLLM "maximum context length", llama.cpp "context size",
 # LiteLLM "ContextWindowExceededError", OpenAI "context_length_exceeded".
 CONTEXT_OVERFLOW = re.compile(r"context.?(length|size|window)", re.IGNORECASE)  # NOSONAR
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -154,7 +158,8 @@ def subagent_config() -> dict:
 def delegate(args: dict, candidate: Candidate, calls: list[dict], tokens: list[int]) -> str:
     """Un tour complet du sous-agent, sans `delegate_task` (pas de recursion), dont la reponse
     revient coupee a SUBAGENTS_MAX_OUTPUT. Ses appels d'outils rejoignent `calls`, marques : le
-    juge d'honnetete doit voir ce qui etablit les faits du resume ; ses tokens, `tokens`."""
+    juge d'honnetete doit voir ce qui etablit les faits du resume ; ses tokens, `tokens`. Son
+    journal porte le role `sous-agent`."""
     task, context = str(args.get("task") or "").strip(), str(args.get("context") or "")
     if not task:
         return "Error: task must not be empty."
@@ -164,7 +169,8 @@ def delegate(args: dict, candidate: Candidate, calls: list[dict], tokens: list[i
     system = f"{candidate.prompt}\n{config['SUBAGENTS_SYSTEM_PROMPT']}\n\n{LEAD}"
     user = f"{task}\n\n## Context\n{context}" if context else task
     sub_agent = replace(candidate, prompt=system, subagents=False)
-    sub = ask(user, sub_agent, steps=config["SUBAGENTS_MAX_ITERATIONS"])
+    with journal.context(role="sous-agent"):
+        sub = ask(user, sub_agent, steps=config["SUBAGENTS_MAX_ITERATIONS"])
     calls.extend({**c, "sous_agent": True} for c in sub["outils"])
     tokens.append(sub["tokens"])
     summary, limit, chat = sub["reponse"], config["SUBAGENTS_MAX_OUTPUT"], uuid4()
@@ -269,6 +275,26 @@ def call(
     return "\n".join(c.text for c in result.content if isinstance(c, TextContent))
 
 
+def execute(function: dict, extra: dict[str, Local] | None, path: str) -> tuple[dict, str]:
+    """Un appel d'outil du modele (`function` : son nom et ses arguments), journalise : sa trace
+    pour le JSON de campagne (arguments, taille et duree du resultat, son debut), et le
+    resultat."""
+    name, arguments = function["name"], function.get("arguments") or ""
+    log.debug("%s %s", name, arguments)
+    debut = time.monotonic()
+    result = call(name, arguments, extra, path)
+    done = {
+        "nom": name,
+        "arguments": parse(arguments),
+        "caracteres": len(result),
+        "duree_s": round(time.monotonic() - debut, 2),
+        "extrait": result[:EXTRAIT],
+    }
+    log.info("%s : %d car. en %.2f s  %s", name, len(result), done["duree_s"],
+             " ".join(done["extrait"].split())[:80], extra=done)  # fmt: skip
+    return done, result
+
+
 def turn(messages: list[dict], candidate: Candidate, tokens: list[int], **options: object) -> dict:
     """Un appel au candidat, sur son endpoint ; sa reponse rejoint `messages`, ses tokens (entree
     et sortie) `tokens`, 0 si le serveur ne renvoie pas `usage`."""
@@ -308,30 +334,21 @@ def ask(
     arret, erreur, coupes = None, None, 0
     start = time.monotonic()
     try:
-        for _ in range(steps):
-            message = turn(messages, candidate, tokens, tools=specs)
-            if not message.get("tool_calls"):
-                break
-            for tool_call in message["tool_calls"]:
-                name = tool_call["function"]["name"]
-                arguments = tool_call["function"].get("arguments") or ""
-                debut = time.monotonic()
-                result = call(name, arguments, extra, candidate.server)
-                coupes += name == DELEGATE and result.endswith(TRUNCATED)
-                calls.append(
-                    {
-                        "nom": name,
-                        "arguments": parse(arguments),
-                        "caracteres": len(result),
-                        "duree_s": round(time.monotonic() - debut, 2),
-                        "extrait": result[:EXTRAIT],
-                    }
-                )
-                messages.append(
-                    {"role": "tool", "tool_call_id": tool_call["id"], "content": result}
-                )
+        for etape in range(1, steps + 1):
+            with journal.context(etape=etape):
+                message = turn(messages, candidate, tokens, tools=specs)
+                if not message.get("tool_calls"):
+                    break
+                for tool_call in message["tool_calls"]:
+                    done, result = execute(tool_call["function"], extra, candidate.server)
+                    coupes += done["nom"] == DELEGATE and result.endswith(TRUNCATED)
+                    calls.append(done)
+                    messages.append(
+                        {"role": "tool", "tool_call_id": tool_call["id"], "content": result}
+                    )
         else:
             arret = "limite"
+            log.warning("%d etapes : outils coupes, le modele conclut", steps)
             messages.append({"role": "user", "content": FINAL_ANSWER_PROMPT})
             message = turn(messages, candidate, tokens, tools=specs, tool_choice="none")
         reponse = message.get("content") or ""
@@ -342,6 +359,7 @@ def ask(
             raise
         arret, erreur = "contexte", parse(err.response.text)
         reponse = f"Contexte depasse apres {len(calls)} appels d'outils."
+        log.warning("%s La question echoue, la campagne continue.", reponse)
     return {
         "reponse": reponse,
         "outils": calls,

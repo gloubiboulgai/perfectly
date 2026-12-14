@@ -18,8 +18,9 @@ Tout se lance depuis la racine du depot. Avant de pousser : `make lint`, `make t
 ## Ajouter un outil MCP
 
 Un outil = un fichier `src/vivia/tools/<categorie>/<verbe_objet>.py`, dont la fonction du meme
-nom est decoree par `@tool`. Rien d'autre a enregistrer : `vivia.mcp` importe tous les modules
-de `vivia.tools`. Modele a copier : `tools/explore/list_distinct_values.py`.
+nom est decoree par `@tool`. Pour l'activer, l'importer et l'ajouter a `TOOLS` dans
+`src/vivia/mcp.py` : un outil absent de cette liste n'est pas servi. Modele a copier :
+`tools/explore/list_distinct_values.py`.
 
 Le fichier a trois sections, dans cet ordre (une section vide est omise) :
 

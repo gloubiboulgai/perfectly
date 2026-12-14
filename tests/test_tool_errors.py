@@ -10,7 +10,7 @@ from unittest import mock
 import oracledb
 
 from vivia.oracle import client
-from vivia.tools import guarded
+from vivia.tools import tool
 from vivia.tools.explore.get_dependencies import get_dependencies
 from vivia.tools.explore.run_select import run_select
 
@@ -20,12 +20,12 @@ def oracle_error(code: str, message: str) -> oracledb.DatabaseError:
 
 
 def failing(error: Exception) -> Callable[[str], str]:
-    @guarded
-    def tool(table: str) -> str:
+    @tool
+    def broken(table: str) -> str:
         """Doc."""
         raise error
 
-    return tool
+    return broken
 
 
 class GuardedTests(unittest.TestCase):
@@ -50,13 +50,13 @@ class GuardedTests(unittest.TestCase):
     def test_a_bug_is_reported_with_the_tool_name_not_raised(self) -> None:
         with self.assertLogs("vivia.tools", "ERROR"):
             text = failing(RuntimeError("boom"))("x")
-        self.assertIn("Erreur interne dans tool (RuntimeError : boom)", text)
+        self.assertIn("Erreur interne dans broken (RuntimeError : boom)", text)
 
     def test_the_wrapper_keeps_the_signature_and_the_doc_the_agent_reads(self) -> None:
-        tool = failing(ValueError())
-        self.assertEqual(list(inspect.signature(tool).parameters), ["table"])
-        self.assertEqual(tool.__doc__, "Doc.")
-        self.assertEqual(tool.__name__, "tool")
+        wrapped = failing(ValueError())
+        self.assertEqual(list(inspect.signature(wrapped).parameters), ["table"])
+        self.assertEqual(wrapped.__doc__, "Doc.")
+        self.assertEqual(wrapped.__name__, "broken")
 
 
 class RealToolsTests(unittest.TestCase):

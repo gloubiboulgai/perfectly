@@ -1,5 +1,17 @@
 # Journal des changements
 
+## 14/12/2026 — serveur MCP : outils actives listes a la main
+
+- `src/vivia/mcp.py` sert les outils de sa liste `TOOLS`, importes un a un, dans l'ordre ou le
+  modele les voit. Un module de `vivia.tools` absent de la liste n'est pas servi : desactiver un
+  outil, c'est le retirer de la liste. Plus d'import automatique de tout le paquet.
+- `@tool` ne fait plus que rendre les erreurs en texte (l'ancien `guarded`, qu'il remplace) ;
+  plus de registre global `tools.TOOLS`.
+- Les 16 outils restent actives, dans le meme ordre : rien ne change pour le modele.
+- Tests : chaque module porte toujours sa fonction `@tool` du meme nom, active ou non ; chaque
+  outil de `TOOLS` vient de son propre module, une seule fois ; le serveur expose exactement
+  `TOOLS`, dans son ordre.
+
 ## 14/12/2026 — graphe de lignage : vues masquables
 
 - Bouton « Masquer les vues » dans le graphe de `trace_column`, `find_impacts` et

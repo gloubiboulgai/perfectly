@@ -1,5 +1,16 @@
 # Journal des changements
 
+## 14/12/2026 — graphe de lignage : vues masquables
+
+- Bouton « Masquer les vues » dans le graphe de `trace_column`, `find_impacts` et
+  `get_code_dependencies` : les vues (ou leurs colonnes) disparaissent, ce qu'elles reliaient
+  reste relie par un lien direct en pointille. Une vue est une table qu'ecrit le texte d'une vue
+  (`chaine = VUE`), marquee `view` dans les noeuds envoyes a l'app.
+- Vues ou passages masques, les niveaux sont recomptes sur les liens visibles : un chemin
+  raccourci va d'une colonne a la suivante, au lieu de n'etre dessine qu'au survol.
+- `get_dependencies` (lignage declare, `V_M_TRAC_DATA`) est inchange : ni `view`, ni bouton, ni
+  recalcul des niveaux. Seuls les outils du graphe de lignage sont concernes.
+
 ## 14/12/2026 — get_code_dependencies : une table par schema, ses vues a part
 
 - Le lignage table regroupait les noeuds par nom commun (`base_name`) : SDESTG.T et SDETRG.T

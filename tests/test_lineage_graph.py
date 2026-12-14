@@ -63,6 +63,8 @@ class GraphTests(unittest.TestCase):
             ("SDESTG.OTHER.Y", 1, "SDE", "SDESTG.OTHER"),
             ("SDESTG.SRC.X", 2, "SDE", "SDESTG.SRC"),
         ])  # fmt: skip
+        views = [n["id"] for n in meta["nodes"] if n["view"]]
+        self.assertEqual(views, ["SDEINT.V_MID.X"])  # l'app peut la masquer, ses liens gardes
         self.assertIn(["SDESTG.SRC.X", "SDEINT.V_MID.X"], meta["edges"])
         self.assertIn(["SDETRG.T.A", "SDETRG.T.A"], meta["edges"])  # T lit T : marquee ↻
         self.assertEqual(len(meta["detail"]["rows"]), 4)  # tous les liens, a cote du graphe
@@ -223,6 +225,8 @@ class GraphTests(unittest.TestCase):
         assert isinstance(down, Display) and down.meta
         nodes = [n["id"] for n in down.meta["nodes"]]
         self.assertEqual(nodes, ["DMDTRG.T", "DMDINT.V_T$C", "DMDTRG.R"])  # la vue est un noeud
+        views = [n["id"] for n in down.meta["nodes"] if n.get("view")]
+        self.assertEqual(views, ["DMDINT.V_T$C"])
         title = "Tables alimentees par DMDTRG.T selon le code"
         self.assertTrue(down.meta["title"].startswith(title))
         self.assertIn("- Niveau 2 (1) : `DMDTRG.R` (DMD)", down)

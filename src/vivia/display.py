@@ -53,7 +53,8 @@ def lineage(
 ) -> Display:
     """Graphe de tables ou de colonnes sous `title`, coupe a `NODES` noeuds. `nodes` : {id,
     zone, level}, du plus proche au plus lointain, plus `table` pour une colonne (l'app regroupe
-    les colonnes d'une table) ; `edges` : (source, cible) ; `upstream` : niveaux comptes vers
+    les colonnes d'une table) et `view` pour une vue ou sa colonne (l'app peut masquer les vues
+    en gardant leurs liens) ; `edges` : (source, cible) ; `upstream` : niveaux comptes vers
     les sources (l'app les place a gauche) ; `detail` : un tableau (`table`) que l'app montre
     sur demande a la place du graphe, et exporte en CSV."""
     kept = nodes[:NODES]

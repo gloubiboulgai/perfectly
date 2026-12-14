@@ -64,6 +64,7 @@ class Graph(NamedTuple):
     up: Index  # aretes par noeud cible
     down: Index  # aretes par noeud source
     tables: dict[str, set[str]]  # noeuds de chaque table
+    views: set[str]  # tables qui sont des vues : celles qu'ecrit le texte d'une vue
 
 
 def load() -> Graph:
@@ -78,6 +79,7 @@ def _read(path: Path, mtime: float) -> Graph:
     up: Index = defaultdict(list)
     down: Index = defaultdict(list)
     tables: dict[str, set[str]] = defaultdict(set)
+    views: set[str] = set()
     data = path.read_bytes()
     try:
         text = data.decode("utf-8")
@@ -90,7 +92,9 @@ def _read(path: Path, mtime: float) -> Graph:
         down[edge.source].append(edge)
         for node in (edge.source, edge.target):
             tables[_table(node)].add(node)
-    return Graph(dict(up), dict(down), dict(tables))
+        if edge.chain == VIEW:
+            views.add(_table(edge.target))
+    return Graph(dict(up), dict(down), dict(tables), views)
 
 
 def _table(node: str) -> str:
@@ -208,7 +212,14 @@ def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
         return detail
     ids = sorted({node, *(n for p in drawn for n in p)}, key=lambda n: (distance[n], n))
     nodes = [
-        {"id": n, "zone": _zone(_table(n)), "level": distance[n], "table": _table(n)} for n in ids
+        {
+            "id": n,
+            "zone": _zone(_table(n)),
+            "level": distance[n],
+            "table": _table(n),
+            "view": _table(n) in graph.views,
+        }
+        for n in ids
     ]
     return lineage(text, title, nodes, drawn, upstream, detail)
 
@@ -246,9 +257,11 @@ def built() -> str:
     return datetime.fromtimestamp(GRAPH.stat().st_mtime).strftime("%d/%m/%Y %H:%M")
 
 
-def table_links(name: str, upstream: bool) -> tuple[str, list[tuple[str, str]], dict[str, str]]:
+def table_links(
+    name: str, upstream: bool
+) -> tuple[str, list[tuple[str, str]], dict[str, str], set[str]]:
     """Le lignage colonne de toutes les colonnes de la table `name`, filtres compris, ramene aux
-    tables : (table, liens (source, cible), zones). Une table n'y entre que par les colonnes
+    tables : (table, liens (source, cible), zones, vues). Une table n'y entre que par les colonnes
     vraiment lues, jamais par une autre colonne d'une table intermediaire. Chaque table et
     chaque vue garde son nom `SCHEMA.TABLE` : SDESTG.T, SDETRG.T et SDEINT.V_T sont trois
     noeuds. Zone : celle du schema (SDETRG -> SDE)."""
@@ -269,7 +282,7 @@ def table_links(name: str, upstream: bool) -> tuple[str, list[tuple[str, str]], 
         tables.update((source, target))
         links.add((source, target))
     zones = {t: zone for t in tables if (zone := _zone(t))}
-    return root, sorted(links), zones
+    return root, sorted(links), zones, tables & graph.views
 
 
 def _zone(table: str) -> str | None:

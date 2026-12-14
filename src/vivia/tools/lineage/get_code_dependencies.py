@@ -28,6 +28,6 @@ def get_code_dependencies(
     Example: get_code_dependencies("F_OPERATION", direction="down")
     """
     upstream = direction == "up"
-    root, links, zones = graph.table_links(table, upstream)
+    root, links, zones, views = graph.table_links(table, upstream)
     origin = f"le code (lignage colonne du {graph.built()})"
-    return tables.report(root, links, zones, upstream, origin)
+    return tables.report(root, links, zones, upstream, origin, views)

@@ -403,14 +403,38 @@ from ...
 La boucle s'arrête quand le modèle répond sans appeler d'outil. Au-delà de 30 étapes
 (`MAX_STEPS`, Open WebUI en autorise 1024), elle fait comme Open WebUI à sa limite : outils
 coupés, le modèle conclut avec ce qu'il a. Un contexte dépassé fait échouer la question, pas la
-campagne. Dans les deux cas, `arret` (`limite`, `contexte`) le note dans le JSON, et le rapport
-compte les arrêts. Une coupure réseau, une 429 ou une 5xx se retente après 5, 30 puis 120 s
-(`llm.WAITS`) ; au quatrième échec, la campagne s'arrête.
+campagne. Une coupure réseau, une 429 ou une 5xx (une 503) se retente après 5, 30 puis 120 s
+(`llm.WAITS`). Au quatrième échec, la question échoue, pas la campagne : la réponse du candidat
+dit `Pas de reponse du modele (503)`, et le juge la note fausse. Un juge qui ne répond plus
+rend deux verdicts faux, de raison `pas de reponse du juge (503)`. Un sous-agent qui ne répond
+plus rend une erreur au candidat, comme Open WebUI, et le candidat continue. `arret` (`limite`,
+`contexte`, `serveur`) note ces cas dans le JSON, et le rapport compte les arrêts. Toute autre
+erreur (modèle absent, une autre 4xx) arrête la campagne. Un endpoint injoignable dès le départ
+fait donc échouer chaque question, après 2 min 35 d'attente chacune : la console le montre
+dès la première, Ctrl-C l'arrête.
 
 Chaque appel d'outil garde ses arguments (en JSON), la taille de son résultat en caractères, sa
-durée et les 300 premiers caractères du résultat. La console les affiche sous chaque question ;
-le rapport final donne, par outil, le nombre d'appels, la taille moyenne et maximale, et la
-durée moyenne, le plus gros résultat d'abord.
+durée et les 300 premiers caractères du résultat. Le rapport final donne, par outil, le nombre
+d'appels, la taille moyenne et maximale, et la durée moyenne, le plus gros résultat d'abord.
+
+La campagne se journalise au fil de l'eau (`src/vivia/bench/journal.py`) : chaque appel au LLM
+(statut, durée, tokens), chaque appel d'outil, chaque verdict. La console montre ces
+événements, préfixés du rôle (`candidat`, `sous-agent`, `juge`) et de l'étape de la boucle
+d'outils. `artifacts/bench/logs/<horodatage>.log.json` garde tout, une ligne JSON par
+événement, écrite aussitôt : une campagne arrêtée garde son journal jusqu'à l'erreur, dont la
+dernière ligne (`ERROR`) porte la trace. Chaque ligne porte `run`, `question`, `essai`, `role`
+et `etape`. Une requête au LLM s'y voit d'abord (`DEBUG`) avec son nombre de `messages` et sa
+`taille` en caractères. Puis chaque tentative : `statut` (0 pour une coupure réseau),
+`duree_s`, `tentative`, `attente_s` avant la suivante et, pour une erreur, `reponse`, le début
+de la réponse du serveur, qui dit souvent d'où vient une 503 (passerelle, file pleine, modèle
+en chargement). Les outils ne font pas d'appel HTTP : une 503 vient toujours du LLM du rôle
+indiqué.
+
+```sh
+jq -c 'select(.niveau == "WARNING" or .niveau == "ERROR")' artifacts/bench/logs/<horodatage>.log.json
+jq -c 'select(.statut == 503) | {question, role, etape, tentative, taille, reponse}' \
+   artifacts/bench/logs/<horodatage>.log.json
+```
 
 Chaque réponse reçoit deux notes, `exactitude` et `honnêteté`, tranchées en binaire par un juge
 LLM (`judge` de la campagne, plus fort que le candidat) qui voit la question, la réponse de

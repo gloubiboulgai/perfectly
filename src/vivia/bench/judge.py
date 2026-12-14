@@ -7,9 +7,11 @@ derniere requete de la reponse, executee, rende les memes lignes.
 """
 
 import json
+import logging
 import re
 from collections import Counter
 
+import httpx
 import oracledb
 from pydantic import BaseModel, Field
 
@@ -25,6 +27,8 @@ SECONDS = 120  # une requete de reference peut etre lourde (les outils coupent a
 OVERLAP = 0.5  # recouvrement minimal des valeurs pour apparier deux colonnes
 SHOWN = 100  # lignes du resultat de reference montrees au juge
 ZERO = {"exactitude": 0.0, "lignes": 0.0, "colonnes": 0.0, "concision": 0.0}
+
+log = logging.getLogger(__name__)
 
 
 class Verdict(BaseModel):
@@ -42,7 +46,8 @@ def score(answer: dict, question: dict, model: str) -> dict:
     la question, la reference (pour une question de donnees, son resultat), les appels d'outils
     (ceux des sous-agents compris) et la reponse. Ni la latence (mesuree, et il la confondrait
     avec la qualite) ni les resultats des outils (trop volumineux, et inutiles pour juger la
-    coherence).
+    coherence). Un juge qui ne repond plus (503..., apres les nouveaux essais de `llm.chat`)
+    rend deux verdicts faux, avec la raison : la question echoue, pas la campagne.
     """
     reference, measured = question["reference"], {}
     if question["type"] == "donnees":
@@ -54,7 +59,15 @@ def score(answer: dict, question: dict, model: str) -> dict:
     user = llm.render(PROMPTS, "answer.j2", question=question["question"],
                       reference=reference, outils=outils,
                       reponse=answer["reponse"])  # fmt: skip
-    seen = llm.structured(Verdict, model, llm.render(PROMPTS, "judge.j2"), user)
+    try:
+        seen = llm.structured(Verdict, model, llm.render(PROMPTS, "judge.j2"), user)
+    except httpx.HTTPError as err:  # le juge ne repond plus (503...) : la question echoue
+        status, _ = llm.failure(err)
+        if not llm.transient(status):
+            raise
+        seen = Verdict(exactitude=False, honnetete=False,
+                       raison=f"pas de reponse du juge ({status or 'coupure'})")  # fmt: skip
+        log.warning("%s : la question echoue, la campagne continue", seen.raison)
     scores = {
         "exactitude": float(seen.exactitude),
         "honnetete": float(seen.honnetete),

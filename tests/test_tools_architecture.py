@@ -10,7 +10,7 @@ import unittest
 from fastmcp import Client
 
 from vivia import tools
-from vivia.mcp import TOOLS, mcp
+from vivia.mcp import mcp
 
 NAME = re.compile(r"^[a-z]+(_[a-z]+)+$")  # verb_object, snake_case
 ARG = re.compile(r"^[a-z]+(_[a-z]+)*$")
@@ -18,28 +18,22 @@ EXAMPLE = re.compile(r"^Example: (.+)$", re.M)
 
 
 def tool_modules() -> list[str]:
-    """Modules de `vivia.tools` hors paquets : chacun porte un outil, active ou non."""
+    """Modules de `vivia.tools` hors paquets : chacun doit porter exactement un outil."""
     found = pkgutil.walk_packages(tools.__path__, "vivia.tools.")
     return [m.name for m in found if not m.ispkg]
 
 
 class ToolLayoutTests(unittest.TestCase):
     def test_every_module_holds_the_tool_of_the_same_name(self) -> None:
-        for name in tool_modules():
-            fn = getattr(importlib.import_module(name), name.rsplit(".", 1)[1], None)
-            with self.subTest(module=name):
-                self.assertTrue(hasattr(fn, "__wrapped__"), "fonction du meme nom, en @tool")
-
-    def test_enabled_tools_are_listed_once_from_their_own_module(self) -> None:
-        modules = [fn.__module__ for fn in TOOLS]
-        self.assertEqual(len(modules), len(set(modules)))
-        for fn in TOOLS:
-            with self.subTest(tool=fn.__name__):
-                self.assertIn(fn.__module__, tool_modules())
-                self.assertEqual(fn.__module__.rsplit(".", 1)[1], fn.__name__)
+        names = {fn.__name__: fn.__module__ for fn in tools.TOOLS}
+        for module in tool_modules():
+            importlib.import_module(module)
+            with self.subTest(module=module):
+                self.assertEqual(names.get(module.rsplit(".", 1)[1]), module)
+        self.assertEqual(len(names), len(tool_modules()))
 
     def test_every_tool_returns_text(self) -> None:
-        for fn in TOOLS:
+        for fn in tools.TOOLS:
             with self.subTest(tool=fn.__name__):
                 self.assertTrue(issubclass(inspect.signature(fn).return_annotation, str))
 
@@ -49,8 +43,8 @@ class ToolInterfaceTests(unittest.IsolatedAsyncioTestCase):
         async with Client(mcp) as client:
             self.tools = await client.list_tools()
 
-    def test_the_enabled_tools_are_exposed_in_their_order(self) -> None:
-        self.assertEqual([t.name for t in self.tools], [fn.__name__ for fn in TOOLS])
+    def test_all_tools_are_exposed(self) -> None:
+        self.assertEqual({t.name for t in self.tools}, {fn.__name__ for fn in tools.TOOLS})
 
     def test_names(self) -> None:
         for tool in self.tools:

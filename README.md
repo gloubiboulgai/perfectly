@@ -154,9 +154,8 @@ celles qu'elles lisent.
 
 Un outil = un fichier `src/vivia/tools/<categorie>/<verbe_objet>.py` dont la fonction du meme
 nom est decoree par `@tool` (`vivia/tools/__init__.py`). Le fichier porte ses trois sections :
-`queries` (son SQL), `format` (son texte), `tool` (la fonction). `src/vivia/mcp.py` liste a la
-main les outils actives (`TOOLS`, dans l'ordre ou le modele les voit) : un outil absent de la
-liste n'est pas servi. Le
+`queries` (son SQL), `format` (son texte), `tool` (la fonction). `src/vivia/mcp.py` importe tous
+les modules de `vivia.tools` : chaque `@tool` s'y enregistre, sans liste a tenir a jour. Le
 serveur tourne en streamable-HTTP sur `http://mcp-ha:8000/mcp` et `http://mcp-ai:8000/mcp` (voir
 « Deux bases : HA et AI »). L'image embarque le code : apres modification,
 `docker compose build mcp-ha mcp-ai` puis `up -d`.

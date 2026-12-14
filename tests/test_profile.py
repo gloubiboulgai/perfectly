@@ -1,11 +1,16 @@
 """Profil par echantillon : requetes et texte, avec `client.fetch` simule."""
 
+import json
+import tempfile
 import unittest
 from datetime import datetime
+from pathlib import Path
 from unittest import mock
 
 import oracledb
 
+from tests.test_documentation_tools import chain, operation
+from vivia import documentation
 from vivia.oracle import client, framework
 from vivia.oracle import profile as prof
 from vivia.oracle.identifiers import ObjectName
@@ -230,3 +235,49 @@ class WritersTests(unittest.TestCase):
         result = fmt.describe_table("SDEINT.V_P_TIERS$C")
         self.assertIn("| `ID` | NUMBER |", result)
         self.assertIn("Operations non lues (vue SQMINT.V_M_OPERATION_ALL introuvable", result)
+
+    def docs(self, *chains: dict) -> None:
+        """La documentation des chaines, ecrite dans un dossier temporaire."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for doc in chains:
+            path = Path(folder.name) / f"{doc['chain_name']}.json"
+            path.write_text(json.dumps(doc), encoding="utf-8")
+        patcher = mock.patch.object(documentation, "DOCS", Path(folder.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_documentation_of_the_operations_writing_the_table_is_shown(self) -> None:
+        # Les flux sont ceux qu'Oracle donne (SDE_LOAD.P_TIERS) : la cible, sans schema dans la
+        # doc, ne suffit pas a distinguer P_TIERS d'une autre zone (SDA_LOAD).
+        tiers = operation(1, "P_TIERS", [], "Historise.") | {
+            "table_description": "Un tiers par jour.",
+            "columns_description": {"ID": "Identifiant du tiers", "HORS_TABLE": "Retiree"},
+        }
+        purge = operation(3, "p_tiers", [], "Purge.") | {
+            "table_description": "Un tiers par jour.",  # deja dit par l'op 1 : une fois
+            "columns_description": {"id": "Seconde description"},
+        }
+        archive = operation(2, "P_TIERS_HISTO", [], "Archive.") | {"table_description": "Archive"}
+        sda = operation(1, "P_TIERS", [], "Charge.") | {"table_description": "Zone SDA"}
+        self.docs(
+            chain("SDE_LOAD", P_TIERS={"operation_docs": [tiers, archive, purge]}),
+            chain("SDA_LOAD", P_TIERS={"operation_docs": [sda]}),
+        )
+        result = fmt.describe_table("SDEINT.V_P_TIERS$C")
+        self.assertIn(
+            "## SDEINT.V_P_TIERS$C\n\n### Documentation (resume du SQL des operations, a verifier)"
+            "\n- Un tiers par jour. (SDE_LOAD.P_TIERS op 1)\n\n### Colonnes",
+            result,
+        )
+        self.assertIn("| colonne | type | null | commentaire | documentation |", result)
+        self.assertIn("| `ID` | NUMBER | non |  | Identifiant du tiers |", result)
+        for other in ("Archive", "Zone SDA", "Seconde description", "Retiree"):
+            self.assertNotIn(other, result)
+
+    def test_missing_documentation_is_said_without_breaking_the_description(self) -> None:
+        self.docs()
+        result = fmt.describe_table("SDEINT.V_P_TIERS$C")
+        self.assertIn("### Documentation\nDocumentation absente : deposer les", result)
+        self.assertIn("| colonne | type | null | commentaire |\n", result)  # sans documentation
+        self.assertIn("| SDE_LOAD | P_TIERS | 1, 3 |", result)

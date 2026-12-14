@@ -150,7 +150,11 @@ les conteneurs `mcp-ha` et `mcp-ai`, un JSON nouveau ou modifié est relu sans r
 et casse ignorés, `_` sépare les mots, tous les mots d'un terme requis, termes en OU,
 classement BM25 pondéré par champ (cible, sources et flux, puis résumé et description, puis
 transformations). `find_tables` classe les tables écrites par les opérations trouvées avant
-celles qu'elles lisent.
+celles qu'elles lisent. `describe_table` montre ce que les opérations qui écrivent la table en
+disent : chaque `table_description` différente une fois, avec l'opération qui la donne, et une
+colonne `documentation` (la première description de chaque colonne). Ces opérations sont celles
+des flux qu'Oracle donne pour la table, filtrés sur sa zone, dont la cible est son nom commun :
+`target_table`, sans schéma, ne distinguerait pas deux zones.
 
 Un outil = un fichier `src/vivia/tools/<categorie>/<verbe_objet>.py` dont la fonction du meme
 nom est decoree par `@tool` (`vivia/tools/__init__.py`). Le fichier porte ses trois sections :

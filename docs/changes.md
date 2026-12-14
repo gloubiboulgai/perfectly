@@ -1,5 +1,17 @@
 # Journal des changements
 
+## 14/12/2026 — describe_table : la documentation des operations qui ecrivent la table
+
+- `describe_table` montre, sous le nom de la table, sa `table_description` tiree de la
+  documentation des chaines (chaque texte different une fois, avec l'operation qui le donne), et
+  une colonne `documentation` dans le tableau des colonnes (`columns_description`, la premiere
+  operation qui decrit la colonne). Marquee comme un resume du SQL, a verifier.
+- Pas de refonte des JSON : les operations retenues sont celles des flux qu'Oracle donne pour la
+  table (`Alimentee par`, filtres sur sa zone) dont `target_table` est son nom commun. Sans ce
+  filtre, une cible sans schema confondrait deux zones.
+- Une documentation absente ou illisible est dite dans la fiche, sans la faire echouer ; une
+  table qu'aucune operation n'ecrit ne la lit pas.
+
 ## 14/12/2026 — get_code_dependencies : une table par schema, ses vues a part
 
 - Le lignage table regroupait les noeuds par nom commun (`base_name`) : SDESTG.T et SDETRG.T

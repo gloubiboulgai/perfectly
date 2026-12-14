@@ -3,6 +3,8 @@ from typing import Annotated
 import oracledb
 from pydantic import Field
 
+from vivia import documentation
+from vivia.documentation import Operation, text
 from vivia.oracle import client, framework
 from vivia.oracle.format import markdown_table, oracle_error
 from vivia.oracle.framework import base_name
@@ -111,13 +113,46 @@ def _profil(column: str, profile: dict | None) -> tuple[str, ...]:
     return (profile_text(stats, profile["rows"]) if stats else "",)
 
 
-def columns_table(cols: list[tuple], profile: dict | None) -> str:
-    """Une ligne par colonne ; la colonne `profil` n'existe que si le profil a ete calcule."""
-    head = ["colonne", "type", "null", "commentaire"] + (["profil"] if profile else [])
+def _described(docs: list[Operation] | str) -> dict[str, str]:
+    """La description de chaque colonne, celle de la premiere operation qui en donne une."""
+    found: dict[str, str] = {}
+    for op in docs if isinstance(docs, list) else []:
+        columns = op.doc.get("columns_description")
+        for column, value in columns.items() if isinstance(columns, dict) else []:
+            if text(value).strip():
+                found.setdefault(str(column).strip().upper(), text(value))
+    return found
+
+
+def columns_table(cols: list[tuple], profile: dict | None, described: dict[str, str]) -> str:
+    """Une ligne par colonne ; les colonnes `documentation` et `profil` n'existent que si la
+    documentation decrit des colonnes et si le profil a ete calcule."""
+    head = ["colonne", "type", "null", "commentaire"]
+    head += (["documentation"] if described else []) + (["profil"] if profile else [])
     rows = [
-        (f"`{c}`", t, "oui" if n == "Y" else "non", m, *_profil(c, profile)) for c, t, n, m in cols
-    ]
+        (f"`{c}`", t, "oui" if n == "Y" else "non", m,
+         *((described.get(c, ""),) if described else ()), *_profil(c, profile))
+        for c, t, n, m in cols
+    ]  # fmt: skip
     return markdown_table(head, rows, len(rows))
+
+
+def _documentation(docs: list[Operation] | str) -> list[str]:
+    """Ce que les operations documentees disent de la table : chaque description une fois,
+    avec la premiere operation qui la donne, pour describe_operation."""
+    if isinstance(docs, str):
+        return ["", "### Documentation", docs]
+    first: dict[str, Operation] = {}
+    for op in docs:
+        first.setdefault(text(op.doc.get("table_description")).strip(), op)
+    first.pop("", None)
+    if not first:
+        return []
+    return [
+        "",
+        "### Documentation (resume du SQL des operations, a verifier)",
+        *(f"- {d} ({op.chain}.{op.flow} op {op.operation_nr})" for d, op in first.items()),
+    ]
 
 
 def _keys(pk: list[tuple], uniques: list[tuple]) -> list[str]:
@@ -163,16 +198,19 @@ def report(
     partition_kind: str | None,
     profile: dict | str | None = None,
     writers: list[tuple] | str | None = None,
+    docs: list[Operation] | str | None = None,
 ) -> str:
     """`profile` : le dict de `oracle.profile.profile`, ou un texte qui dit pourquoi il manque.
-    `writers` : les lignes de `WRITERS`, ou un texte qui dit pourquoi elles manquent."""
-    lines = [f"## {obj}", "", "### Colonnes"]
+    `writers` : les lignes de `WRITERS`, ou un texte qui dit pourquoi elles manquent.
+    `docs` : les operations documentees qui ecrivent la table, ou pourquoi elles manquent."""
+    docs = docs or []
+    lines = [f"## {obj}", *_documentation(docs), "", "### Colonnes"]
     if isinstance(profile, dict):
         lines.append(volume_text(profile))
     elif profile:
         lines.append(profile)
     stats = profile if isinstance(profile, dict) and profile["rows"] else None
-    lines += ["", columns_table(cols, stats)]
+    lines += ["", columns_table(cols, stats, _described(docs))]
     lines += _keys(pk, uniques)
     if partition_kind:
         lines += ["", "### Partitionnement", partition_kind]
@@ -182,6 +220,17 @@ def report(
 
 
 # --- tool ---
+
+
+def _documented(writers: list[tuple], base: str) -> list[Operation] | str:
+    """Les operations documentees qui ecrivent la table : sa cible dans la doc est sans schema,
+    les flux lus dans Oracle (`writers`, filtres sur sa zone) levent l'ambiguite."""
+    flows = {(chain, flow) for chain, flow, _ in writers}
+    try:
+        ops = documentation.operations()
+    except ValueError as err:  # absente ou illisible : le message dit quoi faire
+        return str(err)
+    return [op for op in ops if (op.chain, op.flow) in flows and op.target.strip().upper() == base]
 
 
 @tool
@@ -194,11 +243,12 @@ def describe_table(
         ),
     ],
 ) -> str:
-    """Describe a table or view: row count, profiled columns, keys, and the operations writing it.
+    """Describe a table or view: documentation, row count, profiled columns, keys and writers.
 
     Each column is profiled on a sample, without Oracle statistics: nulls, distinct values,
     frequent codes, bounds and sentinel values (9999-12-31, -1...). The writers are the ETL
-    operations loading the table (or the table behind a view), with their flow and chain.
+    operations loading the table (or the table behind a view), with their flow and chain; the
+    documentation is what the documented ones say of the table and its columns.
 
     Example: describe_table("DMDTRG.D_TIERS")
     """
@@ -215,11 +265,13 @@ def describe_table(
         profile = profile_of_the_day(obj.schema, obj.name, tuple((c, t) for c, t, _, _ in cols))
     except oracledb.DatabaseError as err:
         profile = f"Profil non calcule ({oracle_error(err)})."
-    params = {"base": base_name(str(obj)), "zone": f"{obj.schema[:3]}%"}
+    base = base_name(str(obj))
+    params = {"base": base, "zone": f"{obj.schema[:3]}%"}
     try:  # comme le profil : les vues du framework enrichissent la fiche, sans la conditionner
         writers = client.fetch(WRITERS.format(source=framework.operations()), params)[1]
     except oracledb.DatabaseError as err:
         writers = f"Operations non lues ({oracle_error(err)})."
     except LookupError as err:
         writers = f"Operations non lues ({err})."
-    return report(obj, cols, pk, uniques, partition_kind, profile, writers)
+    docs = _documented(writers, base) if isinstance(writers, list) and writers else []
+    return report(obj, cols, pk, uniques, partition_kind, profile, writers, docs)

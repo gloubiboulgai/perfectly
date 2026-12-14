@@ -1,5 +1,5 @@
 """Documentation des chaines ELT : un JSON par chaine dans artifacts/documentation/. Cherchee
-par find_operations et find_tables, lue par describe_operation.
+par find_operations et find_tables, lue par describe_operation et describe_table.
 
 Un JSON : `chain_name`, `flows` (objet, un flux par nom : `purpose`, `operation_sequence`,
 `data_lineage`, `key_patterns`, `operation_docs`), `chain_doc`. Une operation de `operation_docs` :

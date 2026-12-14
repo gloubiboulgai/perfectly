@@ -225,7 +225,7 @@ class GraphTests(unittest.TestCase):
         assert isinstance(down, Display) and down.meta
         nodes = [n["id"] for n in down.meta["nodes"]]
         self.assertEqual(nodes, ["DMDTRG.T", "DMDINT.V_T$C", "DMDTRG.R"])  # la vue est un noeud
-        views = [n["id"] for n in down.meta["nodes"] if n["view"]]
+        views = [n["id"] for n in down.meta["nodes"] if n.get("view")]
         self.assertEqual(views, ["DMDINT.V_T$C"])
         title = "Tables alimentees par DMDTRG.T selon le code"
         self.assertTrue(down.meta["title"].startswith(title))

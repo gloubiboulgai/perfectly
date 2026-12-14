@@ -482,8 +482,9 @@
       // Les noeuds des zones choisies (toutes si aucune), sans les etapes de passage ni les vues
       // si elles sont masquees, et toujours le noeud de depart. Un chemin qui passe par des noeuds
       // masques devient un lien direct entre ses extremites visibles, marque `via` :
-      // [source, cible, via]. Les niveaux sont alors recomptes sur ces liens : un chemin raccourci
-      // va d'une colonne a la suivante, au lieu de n'etre dessine qu'au survol.
+      // [source, cible, via]. Vues ou passages masques (graphes du lignage du code seulement), les
+      // niveaux sont recomptes sur ces liens : un chemin raccourci va d'une colonne a la suivante,
+      // au lieu de n'etre dessine qu'au survol.
       function shown() {
         const zone = (n) => !graph.only.size || graph.only.has(zoneOf(n));
         const hidden = (n) =>
@@ -503,6 +504,7 @@
             else todo.push(...graph.downs.get(t).map((u) => [u, true]));
           }
         }
+        if (!graph.noViews && !graph.bare) return { nodes, edges };
         const next = new Map(nodes.map((n) => [n.id, []])); // vers le plus lointain
         for (const [s, t] of edges) graph.upstream ? next.get(t).push(s) : next.get(s).push(t);
         const order = [nodes.find((n) => n.level === 0).id];

@@ -122,8 +122,7 @@ class OperationToolsTests(unittest.TestCase):
         self.assertNotIn("D_OPE", result)
         self.assertEqual(result.meta["title"], "Sources de F_OPE selon V_M_TRAC_DATA")
         nodes = {n["id"]: n for n in result.meta["nodes"]}
-        # Le lignage declare ne distingue pas les vues : rien a masquer dans l'app.
-        self.assertEqual(nodes["F_OPE"], {"id": "F_OPE", "zone": "DMD", "level": 0, "view": False})
+        self.assertEqual(nodes["F_OPE"], {"id": "F_OPE", "zone": "DMD", "level": 0})
         links = result.meta["edges"]
         self.assertEqual(len(links), len({tuple(e) for e in links}))  # doublon retire
         self.assertIn(["W_AGG", "W_AGG"], links)  # se relit : garde pour l'app

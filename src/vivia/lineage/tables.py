@@ -42,7 +42,8 @@ def report(
     """Tables par niveau, les extremites d'abord, coupees au budget du modele ; tout le lignage
     va au graphe montre a l'utilisateur. `links` : (source, cible) ; `origin` : d'ou vient le
     lignage, dans le titre (« V_M_TRAC_DATA », « le code ») ; `views` : les tables qui sont des
-    vues, que l'app peut masquer (le lignage declare ne les distingue pas)."""
+    vues, marquees `view` pour que l'app puisse les masquer. Seul le lignage du code les donne :
+    sans elles (get_dependencies), les noeuds restent tels quels."""
     levels = walk(table, links, upstream)
     if len(levels) == 1:
         empty = "Aucune source" if upstream else "Aucune table alimentee"
@@ -71,5 +72,8 @@ def report(
         lines.append(line)
 
     order = sorted(levels, key=lambda n: (levels[n], n))
-    nodes = [{"id": n, "zone": zones.get(n), "level": levels[n], "view": n in views} for n in order]
+    nodes = [{"id": n, "zone": zones.get(n), "level": levels[n]} for n in order]
+    for node in nodes:
+        if node["id"] in views:
+            node["view"] = True
     return lineage("\n".join(lines), title, nodes, kept, upstream)

@@ -1979,9 +1979,6 @@ dev = [
     { name = "ruff" },
     { name = "vulture" },
 ]
-ops = [
-    { name = "httpx" },
-]
 
 [package.metadata]
 requires-dist = [
@@ -2004,7 +2001,6 @@ dev = [
     { name = "ruff", specifier = ">=0.14" },
     { name = "vulture", specifier = ">=2.16" },
 ]
-ops = [{ name = "httpx", specifier = ">=0.28" }]
 
 [[package]]
 name = "vulture"

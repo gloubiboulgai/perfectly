@@ -27,7 +27,6 @@ vivia-bench = "vivia.bench.cli:main"
 vivia-bench-compare = "vivia.bench.compare:main"
 
 [dependency-groups]
-ops = ["httpx>=0.28"]
 dev = [
     "arize-phoenix-otel>=0.9",
     "deptry>=0.25.1",

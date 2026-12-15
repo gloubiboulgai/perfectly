@@ -50,7 +50,7 @@ l'historique peut etre longue, et reprend ou elle s'est arretee si elle est inte
 - les anciens chats s'ouvrent, les longs compris ;
 - modeles, prompts, skills et knowledge du groupe `osiria` presents ;
 - la configuration passe : `url = "http://localhost:3001"` dans `[openwebui]` de `vivia.toml`,
-  `uv run --env-file .env --group ops vivia-configure`, puis remettre l'URL. Surveiller les membres retires des groupes (comptes non
+  `uv run --env-file .env vivia-configure`, puis remettre l'URL. Surveiller les membres retires des groupes (comptes non
   declares dans `vivia.users.toml`), les modeles du workspace desactives
   (`only_declared_models`) et les ecarts de droits signales.
 
@@ -77,7 +77,7 @@ docker compose stop open-webui
 docker cp vivia-open-webui-1:/app/backend/data ../owui-backup
 docker compose up --build -d
 docker compose logs -f open-webui
-uv run --env-file .env --group ops vivia-configure
+uv run --env-file .env vivia-configure
 ```
 
 `../owui-backup` est hors du depot (mots de passe chiffres, chats) et ne doit pas exister avant

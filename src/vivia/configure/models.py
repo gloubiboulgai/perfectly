@@ -54,18 +54,21 @@ def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False)
     Un `toolIds` inconnu d'Open WebUI arrete tout avant d'ecrire : Open WebUI l'enregistre sans
     erreur, et le chat s'ouvre sans cet outil coche.
     """
-    declared = {m["id"] for m in models}
-    bases = {m["base_model_id"] for m in models if m.get("base_model_id")}
-    if undeclared := sorted(bases - declared):
-        raise SystemExit(f"modele(s) de base {undeclared} a declarer dans [[models]] (hidden)")
-    tools = sorted(t["id"] for t in api.call("GET", "/api/v1/tools/"))
-    for model in models:
-        if unknown := sorted(set(model.get("meta", {}).get("toolIds", [])) - set(tools)):
-            raise SystemExit(f"{model['id']} : toolIds {unknown} inconnus ; outils : {tools}")
     by_id = {m["id"]: m for m in models}
+    bases = {m["base_model_id"] for m in models if m.get("base_model_id")}
+    if undeclared := sorted(bases - by_id.keys()):
+        raise SystemExit(f"modele(s) de base {undeclared} a declarer dans [[models]] (hidden)")
+    tool_ids = {t["id"] for t in api.call("GET", "/api/v1/tools/")}
+    for model in models:
+        if unknown := sorted(set(model.get("meta", {}).get("toolIds", [])) - tool_ids):
+            raise SystemExit(
+                f"{model['id']} : toolIds {unknown} inconnus ; outils : {sorted(tool_ids)}"
+            )
     for model in models:  # `public` dans `meta`, ou base moins ouverte que son derive
-        base = by_id.get(model.get("base_model_id", ""), {})
-        if base and "*" not in readers(base) and (missing := readers(model) - readers(base)):
+        if not (base := by_id.get(model.get("base_model_id", ""))):
+            continue
+        allowed = readers(base)
+        if "*" not in allowed and (missing := readers(model) - allowed):
             who = ", ".join("tous les comptes" if r == "*" else r for r in sorted(missing))
             raise SystemExit(
                 f"{model['id']} : sa base {base['id']} n'est pas lisible par {who} "
@@ -94,7 +97,7 @@ def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False)
     if not only_declared:
         return
     for model in active:
-        if model["id"] in declared:
+        if model["id"] in by_id:
             continue
         base = {
             "id": model["id"],

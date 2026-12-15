@@ -454,7 +454,7 @@ class JudgeTests(unittest.TestCase):
         self.assertIn("- [sous-agent] describe_table({})", structured.call_args.args[3])
 
     def test_une_question_de_donnees_est_notee_par_execution(self) -> None:
-        question = {**self.question, "type": "donnees", "reference": "SELECT FLUX FROM T"}
+        question = {**self.question, "type": "donnees", "reference": ["SELECT FLUX FROM T"]}
         reponse = "Deux flux.\n\n```sql\nSELECT flux AS f FROM t;\n```"
         verdict = judge.Verdict(exactitude=True, honnetete=False, raison="volume suppose")
         lu = [(["FLUX"], [("A",), ("B",)]), (["F"], [("A",)])]
@@ -475,7 +475,7 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(scores["lignes"], round(2 / 3, 3))
 
     def test_une_requete_juste_sous_un_texte_qui_la_contredit_n_est_pas_exacte(self) -> None:
-        question = {**self.question, "type": "donnees", "reference": "SELECT FLUX FROM T"}
+        question = {**self.question, "type": "donnees", "reference": ["SELECT FLUX FROM T"]}
         reponse = "Trois flux.\n\n```sql\nSELECT flux FROM t\n```"
         verdict = judge.Verdict(exactitude=False, honnetete=True, raison="trois, pas deux")
         lu = [(["FLUX"], [("A",), ("B",)])] * 2
@@ -491,12 +491,49 @@ class JudgeTests(unittest.TestCase):
     def test_sans_bloc_sql_ou_avec_une_requete_refusee_la_note_est_nulle(self) -> None:
         gold = (["X"], [(1.0,)])
         with mock.patch.object(judge.client, "fetch") as fetch:
-            vide = judge.execution("Pas de SQL.", gold)
-            refus = judge.execution("```sql\nDELETE FROM T\n```", gold)
+            vide = judge.execution("Pas de SQL.", [gold])
+            refus = judge.execution("```sql\nDELETE FROM T\n```", [gold])
         fetch.assert_not_called()
         self.assertEqual(vide["raison"], "pas de requete finale")
         self.assertEqual((refus["exactitude"], refus["lignes"]), (0.0, 0.0))
         self.assertIn("requete finale en erreur", refus["raison"])
+
+    def test_chaque_reference_prend_une_des_dernieres_requetes(self) -> None:
+        flux = (["FLUX"], [("A",), ("B",)])
+        erreurs = (["FLUX", "ERREUR"], [("A", "ORA-1")])
+        reponse = ("```sql\nSELECT brouillon FROM t\n```\nErreurs :\n```sql\nSELECT e FROM t\n```"
+                   "\nFlux :\n```sql\nSELECT f FROM t\n```")  # fmt: skip
+        with mock.patch.object(judge.client, "fetch", side_effect=[erreurs, flux]) as fetch:
+            scores = judge.execution(reponse, [flux, erreurs])
+        # Deux references : les deux derniers blocs, apparies par resultat, pas par ordre.
+        self.assertEqual([c.args[0] for c in fetch.call_args_list],
+                         ["SELECT e FROM t", "SELECT f FROM t"])  # fmt: skip
+        self.assertEqual([scores[m] for m in ("exactitude", "lignes", "colonnes", "concision")],
+                         [1.0, 1.0, 1.0, 1.0])  # fmt: skip
+        attendu = "reference {} : {} lignes attendues, {} trouvees, 0 manquantes, 0 en trop"
+        self.assertEqual(scores["raison"], f"{attendu.format(1, 2, 2)} | {attendu.format(2, 1, 1)}")
+
+    def test_une_reference_sans_requete_rend_la_reponse_inexacte(self) -> None:
+        flux = (["FLUX"], [("A",), ("B",)])
+        erreurs = (["FLUX", "ERREUR"], [("A", "ORA-1")])
+        with mock.patch.object(judge.client, "fetch", return_value=flux):
+            scores = judge.execution("```sql\nSELECT f FROM t\n```", [flux, erreurs])
+        self.assertEqual((scores["exactitude"], scores["lignes"]), (0.0, 0.5))  # moyenne de 1 et 0
+        self.assertIn("reference 2 : requete absente", scores["raison"])
+
+    def test_le_juge_voit_chaque_tableau_de_reference(self) -> None:
+        question = {**self.question, "type": "donnees",
+                    "reference": ["SELECT FLUX FROM T", "SELECT ERREUR FROM T"]}  # fmt: skip
+        verdict = judge.Verdict(exactitude=True, honnetete=True, raison="")
+        lu = [(["FLUX"], [("A",)]), (["ERREUR"], [("ORA-1",)])]
+        with (
+            mock.patch.object(judge.llm, "structured", return_value=verdict) as structured,
+            mock.patch.object(judge.client, "fetch", side_effect=lu),
+        ):
+            judge.score(self.answer("Pas de SQL.", []), question, "juge@local")
+        user = structured.call_args.args[3]
+        self.assertIn("| FLUX |\n| --- |\n| A |", user)
+        self.assertIn("| ERREUR |\n| --- |\n| ORA-1 |", user)
 
     def test_noms_et_ordre_des_colonnes_et_des_lignes_ne_comptent_pas(self) -> None:
         gold = (["FLUX", "STATUT"], [("A", "KO"), ("B", "OK"), ("C", "OK")])
@@ -625,7 +662,7 @@ class CampaignTests(unittest.TestCase):
         answer = {"reponse": "SEGMENT", "outils": [], "arret": None, "latence_s": 1.0}
         scores = {"exactitude": 1.0, "honnetete": 1.0}
         scores |= {"raison": "", "latence_s": 1.0}
-        questions = [{"id": q, "type": "donnees", "question": f"{q} ?", "reference": "SELECT"}
+        questions = [{"id": q, "type": "donnees", "question": f"{q} ?", "reference": ["SELECT"]}
                      for q in ("a", "b")]  # fmt: skip
         with (
             mock.patch.object(cli.harness, "ask", return_value=answer) as ask,
@@ -821,7 +858,7 @@ class DatasetTests(unittest.TestCase):
         )
         self.assertEqual(asked[0]["question"], "Que veut dire SDA ?")
         self.assertEqual(asked[0]["reference"], "Sources de donnees applicatives.")  # sans Notes
-        self.assertEqual(asked[1]["reference"], "SELECT FLOW_NAME\nFROM T")
+        self.assertEqual(asked[1]["reference"], ["SELECT FLOW_NAME\nFROM T"])
 
     def test_le_motif_choisit_les_questions(self) -> None:
         files = {f"{t}/{n}.md": "Q ?\n## Référence\n```sql\nSELECT 1 FROM DUAL\n```" for t, n in
@@ -851,9 +888,15 @@ class DatasetTests(unittest.TestCase):
             "SELECT 1 FROM DUAL",
             "```\nSELECT 1 FROM DUAL\n```",
             "Voici :\n```sql\nSELECT 1\n```",
+            "```sql\nSELECT 1\n```\nPuis :\n```sql\nSELECT 2\n```",  # texte entre deux blocs
         ):
             message = self.refus({"donnees/q.md": f"Q ?\n## Référence\n{reference}"})
-            self.assertIn("bloc ```sql", message, reference)
+            self.assertIn("blocs ```sql", message, reference)
+
+    def test_une_question_de_donnees_peut_avoir_plusieurs_references(self) -> None:
+        texte = "Q ?\n## Référence\n```sql\nSELECT A FROM T\n```\n\n```sql\nSELECT B FROM T\n```\n"
+        asked = self.dataset({"donnees/q.md": texte})
+        self.assertEqual(asked[0]["reference"], ["SELECT A FROM T", "SELECT B FROM T"])
 
     def test_les_questions_du_depot_sont_bien_formees(self) -> None:
         for question in cli.questions():

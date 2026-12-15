@@ -1,5 +1,16 @@
 # Journal des changements
 
+## 15/12/2026 — bench : plusieurs requetes de reference
+
+- Une question de donnees large (plusieurs resultats demandes) peut avoir plusieurs blocs `sql`
+  sous `## Référence`, complementaires : la reponse doit les couvrir tous. Rien d'autre que des
+  blocs `sql` : un texte autour arrete la campagne.
+- Avec N references, les N derniers blocs `sql` de la reponse sont executes ; chaque reference
+  prend celui au resultat le plus proche, un bloc ne sert qu'une fois. Exacte si chaque reference
+  est retrouvee ; `lignes`, `colonnes`, `concision` en moyenne ; une `raison` par reference.
+- Le juge voit tous les tableaux de reference. Une question a une seule reference est notee
+  comme avant : les runs anterieurs restent comparables.
+
 ## 15/12/2026 — make configure : un toolIds faux arrete tout
 
 - Un `toolIds` qui ne nomme aucun outil d'Open WebUI passait sans erreur : Open WebUI

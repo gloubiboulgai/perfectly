@@ -362,8 +362,8 @@ benchmark_questions/
 Le fichier commence par la question, posée telle quelle, puis `## Référence`, puis, au
 besoin, `## Notes` : pourquoi cette question, le piège visé, d'où vient la référence. Les notes
 ne sont lues ni par le candidat ni par le juge. Une question mal rangée ou mal formée (pas de
-référence, une autre section, une référence de données qui n'est pas un bloc `sql`) arrête la
-campagne avant la première question.
+référence, une autre section, une référence de données qui n'est pas faite de blocs `sql`)
+arrête la campagne avant la première question.
 
 ````md
 L'incident INC123 touche quels flux ? Pour chacun : le responsable, et l'action
@@ -401,11 +401,17 @@ Le premier dossier dit comment la question est notée :
 - `comprehension/` (que fait cette chaîne, d'où vient cette colonne) : la référence est une
   réponse rédigée, que le juge LLM compare à celle de l'agent.
 - `donnees/` (quels flux sont touchés par l'incident, à qui s'adresser) : la référence est un
-  seul bloc `sql`, la requête qui produit le bon résultat. `agent.md` demande à l'agent de finir
+  bloc `sql`, la requête qui produit le bon résultat. `agent.md` demande à l'agent de finir
   une telle réponse par un dernier bloc `sql` ; c'est cette requête qui est notée, par
   exécution : les deux tournent sur Oracle (`ensure_single_select`, 10 000 lignes et 120 s au
   plus, une lecture coupée est signalée), puis leurs résultats sont comparés. Pas de bloc
   `sql`, ou une requête en erreur : 0, avec la raison.
+- Une question large, qui demande plusieurs résultats (les flux touchés **et** leurs
+  exécutions en erreur), a un bloc `sql` par résultat, et la réponse doit les couvrir tous :
+  avec N références, les N derniers blocs `sql` de la réponse sont notés. Chaque référence
+  prend le bloc au résultat le plus proche (un bloc ne sert qu'une fois, l'ordre ne compte
+  pas). La réponse n'est exacte que si chaque référence est retrouvée ; `lignes`, `colonnes`
+  et `concision` sont des moyennes, et la `raison` est donnée par référence.
 
 La comparaison ignore les noms et l'ordre des colonnes : chaque colonne de la référence prend
 la colonne de l'agent aux valeurs les plus proches : au moins 50 % des valeurs de la plus

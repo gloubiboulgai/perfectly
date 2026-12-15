@@ -1,15 +1,16 @@
 """Noter une reponse : un juge LLM la compare a la reponse de reference.
 
 Le juge ne tranche que l'exactitude et l'honnetete, en binaire -- une echelle de notes derive
-entre deux campagnes, un booleen non. Pour une question de donnees (reference : une requete),
-le juge voit le resultat de la reference, pas son SQL, et l'exactitude demande en plus que la
-derniere requete de la reponse, executee, rende les memes lignes.
+entre deux campagnes, un booleen non. Pour une question de donnees (reference : une ou plusieurs
+requetes), le juge voit le resultat des references, pas leur SQL, et l'exactitude demande en
+plus que les dernieres requetes de la reponse, executees, rendent les memes lignes.
 """
 
 import json
 import logging
 import re
 from collections import Counter
+from statistics import mean
 
 import httpx
 import oracledb
@@ -52,9 +53,9 @@ def score(answer: dict, question: dict, model: str, deadline: float | None = Non
     """
     reference, measured = question["reference"], {}
     if question["type"] == "donnees":
-        gold = read(reference)
-        reference = markdown_table(*gold, SHOWN)
-        measured = execution(answer["reponse"], gold)
+        golds = [read(sql) for sql in reference]
+        reference = "\n\n".join(markdown_table(*gold, SHOWN) for gold in golds)
+        measured = execution(answer["reponse"], golds)
     outils = [{"nom": c["nom"], "arguments": json.dumps(c["arguments"], ensure_ascii=False),
                "sous_agent": c.get("sous_agent", False)} for c in answer["outils"]]  # fmt: skip
     user = llm.render(PROMPTS, "answer.j2", question=question["question"],
@@ -87,17 +88,38 @@ def score(answer: dict, question: dict, model: str, deadline: float | None = Non
     return scores | measured
 
 
-def execution(reponse: str, gold: tuple[list[str], list[tuple]]) -> dict:
-    """La derniere requete ```sql de la reponse contre le resultat de reference (`read`, dont
-    l'erreur arrete la campagne : c'est le dataset qui est faux, pas l'agent)."""
-    found = FINAL_SQL.findall(reponse)
+def execution(reponse: str, golds: list[tuple[list[str], list[tuple]]]) -> dict:
+    """Les N dernieres requetes ```sql de la reponse contre les N resultats de reference (`read`,
+    dont l'erreur arrete la campagne : c'est le dataset qui est faux, pas l'agent). Chaque
+    reference prend la requete au resultat le plus proche (des paires les plus proches aux plus
+    lointaines), une requete ne sert qu'une fois. Exacte si chaque reference est retrouvee ;
+    `lignes`, `colonnes` et `concision` en moyenne sur les references."""
+    found = FINAL_SQL.findall(reponse)[-len(golds) :]
     if not found:
         return {**ZERO, "raison": "pas de requete finale"}
-    try:
-        got = read(found[-1])
-    except (RejectedSQL, oracledb.DatabaseError) as err:
-        return {**ZERO, "raison": f"requete finale en erreur : {err}"}
-    return compare(gold, got)
+    gots: list[tuple[list[str], list[tuple]] | str] = []
+    for sql in found:
+        try:
+            gots.append(read(sql))
+        except (RejectedSQL, oracledb.DatabaseError) as err:
+            gots.append(f"requete finale en erreur : {err}")
+    scores = {(i, j): compare(gold, got) if isinstance(got, tuple) else {**ZERO, "raison": got}
+              for i, gold in enumerate(golds) for j, got in enumerate(gots)}  # fmt: skip
+    best: dict[int, dict] = {}
+    used: set[int] = set()
+    measures = ("exactitude", "lignes", "colonnes", "concision")
+    for i, j in sorted(scores, key=lambda p: [scores[p][m] for m in measures], reverse=True):
+        if i not in best and j not in used:
+            best[i] = scores[i, j]
+            used.add(j)
+    paired = [best.get(i, {**ZERO, "raison": "requete absente"}) for i in range(len(golds))]
+    if len(paired) == 1:
+        return paired[0]
+    return {
+        **{m: round(mean(p[m] for p in paired), 3) for m in measures[1:]},
+        "exactitude": float(all(p["exactitude"] == 1 for p in paired)),
+        "raison": " | ".join(f"reference {i} : {p['raison']}" for i, p in enumerate(paired, 1)),
+    }
 
 
 def read(sql: str) -> tuple[list[str], list[tuple]]:

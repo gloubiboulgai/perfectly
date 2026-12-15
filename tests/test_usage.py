@@ -1,9 +1,8 @@
-"""Usage de l'assistant, sans Open WebUI, Phoenix ni LLM : les trois sont remplaces par des faux."""
+"""Usage de l'assistant, sans Open WebUI ni LLM : les deux sont remplaces par des faux."""
 
 import csv
 import tempfile
 import unittest
-from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -62,21 +61,44 @@ USERS = [
 ]
 
 
-def turn(chat: str, message_id: str, question: str, start: str) -> dict:
-    attrs = {"session.id": chat, "user.id": "u2", "input.value": question,
-             "openwebui.message.id": message_id, "llm.model_name": "qwen3:8b"}  # fmt: skip
-    return {"name": usage.TURN, "context": {"trace_id": "t"}, "start_time": start,
-            "attributes": attrs}  # fmt: skip
+# Supprime depuis : il n'est plus que dans la copie prise par son vote.
+DELETED = {
+    "id": "c3",
+    "user_id": "u2",
+    "created_at": T0 + 200,
+    "chat": {
+        "history": {
+            "messages": {
+                "m4": message("user", "D'ou vient P_FLUX ?", T0 + 200, ("a4",)),
+                "a4": message("assistant", "...", T0 + 205, model="vivia-ai"),
+            }
+        }
+    },
+}
+# Le chat d'un sous-agent : interne, jamais une question d'utilisateur.
+SUBAGENT = {
+    "id": "s1",
+    "user_id": "u2",
+    "created_at": T0 + 300,
+    "meta": {"internal": True, "type": "subagent"},
+    "chat": {"history": {"messages": {"m5": message("user", "Trace MONTANT", T0 + 300, ("a5",))}}},
+}
 
 
-TURNS = [
-    turn("c1", "a1", "Combien de clients par segment ?", "2025-11-24T16:00:05+00:00"),  # connu
-    turn("temporary:9", "x1", "D'ou vient P_FLUX ?", "2025-11-25T09:00:00+00:00"),
-    turn("temporary:9", "x2", "D'ou vient P_FLUX ?", "2025-11-25T09:01:00+00:00"),  # regeneree
-    turn("s1", "y1", "Trace la colonne MONTANT", "2025-11-25T09:00:30+00:00"),  # sous-agent
-]
-DELEGATIONS = [
-    {"name": usage.DELEGATION, "attributes": {"output.value": "Subagent chat: s1\n\nok"}}
+def feedback(message_id: str, rating: object, updated: int, chat: dict, **data: object) -> dict:
+    return {"meta": {"chat_id": chat["id"], "message_id": message_id},
+            "data": {"rating": rating, **data}, "updated_at": updated,
+            "snapshot": {"chat": chat}}  # fmt: skip
+
+
+FEEDBACKS = [
+    feedback("a1", "1", T0 + 20, CHATS[0]),
+    # Sur la reponse regeneree, la derniere : c'est le vote de la question.
+    feedback("a1b", -1, T0 + 30, CHATS[0], comment="Il manque\n2025."),
+    feedback("a4", 1, T0 + 210, DELETED),  # change d'avis : le dernier vote compte
+    feedback("a4", -1, T0 + 206, DELETED),
+    feedback("a5", -1, T0 + 310, SUBAGENT),
+    {"meta": {"message_id": "a1"}, "data": {"reason": "brouillon"}, "updated_at": T0 + 40},
 ]
 
 
@@ -89,7 +111,7 @@ def fake_structured(schema: type, model: str, system: str, user: str) -> usage.C
 
 class SourcesTests(unittest.TestCase):
     def test_openwebui_keeps_what_users_wrote(self) -> None:
-        found = usage.openwebui_questions(CHATS)
+        found = usage.openwebui_questions(CHATS, {})
         self.assertEqual(
             [(q.user, q.chat, q.text, q.model) for q in found],
             [
@@ -100,37 +122,19 @@ class SourcesTests(unittest.TestCase):
         )
         self.assertEqual([q.date.timestamp() for q in found], [T0, T0 + 60, T0 + 100])
 
-    def test_phoenix_adds_only_what_openwebui_lacks(self) -> None:
-        known = {m for chat in CHATS for m in chat["chat"]["history"]["messages"]}
-        found = usage.phoenix_questions(TURNS, DELEGATIONS, known)
-        # c1 est dans Open WebUI ; s1 est le chat d'un sous-agent.
-        self.assertEqual({q.chat for q in found}, {"temporary:9"})
-        self.assertEqual({q.source for q in found}, {"phoenix"})
-
-    def test_merge_counts_a_regenerated_turn_once(self) -> None:
-        found = usage.merge(usage.phoenix_questions(TURNS, DELEGATIONS, set()))
+    def test_a_question_gets_the_vote_of_its_last_rated_answer(self) -> None:
+        voted = usage.votes(FEEDBACKS)
+        self.assertEqual({m: d["rating"] for m, d in voted.items()},
+                         {"a1": "1", "a1b": -1, "a4": 1, "a5": -1})  # fmt: skip
+        found = usage.openwebui_questions([*CHATS, DELETED, SUBAGENT], voted)
         self.assertEqual(
-            [(q.chat, q.date) for q in found],
-            [(t["attributes"]["session.id"], datetime.fromisoformat(t["start_time"]))
-             for t in TURNS[:2]],
-        )  # fmt: skip
+            [(q.chat, q.vote, q.comment) for q in found],
+            [("c1", -1, "Il manque 2025."), ("c1", 0, ""), ("c2", 0, ""), ("c3", 1, "")],
+        )
 
-    def test_spans_reads_every_page_and_keeps_the_named_spans(self) -> None:
-        pages = {
-            None: {"data": [TURNS[0], {"name": "llm.call.1"}], "next_cursor": "p2"},
-            "p2": {"data": [TURNS[1]], "next_cursor": None},
-        }
-        cursors = []
-
-        def get(url: str, params: dict, **_: object) -> mock.Mock:
-            cursors.append(params.get("cursor"))
-            self.assertEqual(url, "http://p/v1/projects/open-webui/spans")
-            return mock.Mock(json=lambda: pages[params.get("cursor")])
-
-        with mock.patch.object(usage.httpx, "get", get):
-            found = usage.spans("http://p/", "open-webui", usage.TURN)
-        self.assertEqual(found, TURNS[:2])  # un Phoenix ancien ignore `name`
-        self.assertEqual(cursors, [None, "p2"])
+    def test_merge_counts_a_question_in_a_chat_and_in_a_vote_copy_once(self) -> None:
+        found = usage.merge(usage.openwebui_questions([DELETED, *CHATS, CHATS[0]], {}))
+        self.assertEqual([q.date.timestamp() for q in found], [T0, T0 + 60, T0 + 100, T0 + 200])
 
 
 class ClassifyTests(unittest.TestCase):
@@ -140,7 +144,7 @@ class ClassifyTests(unittest.TestCase):
             self.assertIn(f"- {category} :", system)
 
     def test_a_follow_up_is_sent_with_the_previous_question(self) -> None:
-        questions = usage.merge(usage.openwebui_questions(CHATS))
+        questions = usage.merge(usage.openwebui_questions(CHATS, {}))
         cache: dict[str, str] = {}
         with mock.patch.object(llm, "structured", side_effect=fake_structured) as model:
             usage.classify(questions, cache)
@@ -152,8 +156,8 @@ class ClassifyTests(unittest.TestCase):
     def test_a_classified_question_is_not_sent_again(self) -> None:
         cache: dict[str, str] = {}
         with mock.patch.object(llm, "structured", side_effect=fake_structured) as model:
-            usage.classify(usage.merge(usage.openwebui_questions(CHATS)), cache)
-            usage.classify(usage.merge(usage.openwebui_questions(CHATS)), cache)
+            usage.classify(usage.merge(usage.openwebui_questions(CHATS, {})), cache)
+            usage.classify(usage.merge(usage.openwebui_questions(CHATS, {})), cache)
         self.assertEqual(model.call_count, 3)
         self.assertEqual(len(cache), 3)
 
@@ -163,20 +167,14 @@ class MainTests(unittest.TestCase):
         api = mock.Mock()
         api.call.side_effect = lambda method, path: {
             "/api/v1/chats/all/db": CHATS,
+            "/api/v1/evaluations/feedbacks/all/export": FEEDBACKS,
             "/api/v1/users/all": {"users": USERS, "total": 2},
         }[path]
-        cfg = {
-            "openwebui": {"url": "http://w"},
-            "admin": {},
-            "phoenix": {"url": "http://p"},
-            "functions": [{"id": "phoenix_tracing", "valves": {"project_name": "open-webui"}}],
-        }
-        spans = {usage.TURN: TURNS, usage.DELEGATION: DELEGATIONS}
+        cfg = {"openwebui": {"url": "http://w"}, "admin": {}}
         with (
             mock.patch.object(usage, "STORE", store),
             mock.patch.object(usage, "load_config", return_value=cfg),
             mock.patch.object(usage, "OpenWebUI", return_value=api),
-            mock.patch.object(usage, "spans", lambda endpoint, project, name: spans[name]),
             mock.patch.object(llm, "structured", model),
             mock.patch("sys.argv", ["vivia-usage"]),
             mock.patch("builtins.print"),
@@ -193,20 +191,23 @@ class MainTests(unittest.TestCase):
         first = {p.name: p.read_bytes() for p in store.iterdir()}
         self.run_main(store, model)
 
-        self.assertEqual(model.call_count, 4)  # 3 questions d'Open WebUI, 1 de Phoenix
+        self.assertEqual(model.call_count, 4)  # 3 dans les chats, 1 d'un chat supprime
         self.assertEqual({p.name: p.read_bytes() for p in store.iterdir()}, first)
         with (store / "questions.csv").open(encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
         self.assertEqual(
-            [(r["utilisateur"], r["groupes"], r["source"], r["categorie"]) for r in rows],
+            [(r["utilisateur"], r["groupes"], r["categorie"], r["vote"]) for r in rows],
             [
-                ("Alice", "osiria", "openwebui", "donnees"),
-                ("Alice", "osiria", "openwebui", "donnees"),
-                ("Bob", "", "openwebui", "documentation"),
-                ("Bob", "", "phoenix", "lignage"),
+                ("Alice", "osiria", "donnees", "-1"),
+                ("Alice", "osiria", "donnees", ""),
+                ("Bob", "", "documentation", ""),
+                ("Bob", "", "lignage", "1"),
             ],
         )
         rapport = (store / "rapport.md").read_text(encoding="utf-8")
         self.assertIn("4 questions de 2 utilisateurs", rapport)
+        self.assertIn("Reponses notees : 1 👍, 1 👎.", rapport)
         self.assertIn("| Alice | osiria | 2 | 1 | 1 |", rapport)
-        self.assertIn("| lignage | 1 | 25% | 1 |", rapport)
+        self.assertIn("| donnees | 2 | 50% | 1 |  | 1 |", rapport)
+        self.assertIn("| lignage | 1 | 25% | 1 | 1 |  |", rapport)
+        self.assertIn("· Alice 👎 : Combien de clients par segment ?", rapport)

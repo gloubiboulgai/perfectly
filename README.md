@@ -241,15 +241,16 @@ est absent plutot qu'estime.
 
 ### Usage par utilisateur
 
-`make usage` (`vivia-usage`, `src/vivia/usage/`) dit qui pose quelles questions : il relit les
-questions des utilisateurs dans Open WebUI et dans Phoenix, les classe par categorie avec un LLM,
-puis ecrit dans `artifacts/usage/` :
+`make usage` (`vivia-usage`, `src/vivia/usage/`) dit qui pose quelles questions, et ce qu'en
+pensent les utilisateurs : il relit les questions et les votes dans Open WebUI, classe chaque
+question par categorie avec un LLM, puis ecrit dans `artifacts/usage/` :
 
 - `rapport.md` : par utilisateur (groupes, questions, chats, jours actifs, premiere et derniere
-  question, modeles, nombre de questions par categorie), par categorie (part, utilisateurs), et
-  les dernieres questions de chaque categorie pour juger du classement ;
-- `questions.csv` : une ligne par question (date, utilisateur, email, groupes, chat, source,
-  modele, categorie, texte), a croiser dans un tableur ;
+  question, modeles, 👍 et 👎, nombre de questions par categorie), par categorie (part,
+  utilisateurs, 👍 et 👎), et les dernieres questions de chaque categorie, avec leur vote, pour
+  juger du classement ;
+- `questions.csv` : une ligne par question (date, utilisateur, email, groupes, chat, modele,
+  categorie, vote `1`/`-1`, commentaire du vote, texte), a croiser dans un tableur ;
 - `classements.json` : le classement de chaque question, sous l'empreinte du modele, du prompt
   et de la question (avec la precedente du chat).
 
@@ -257,13 +258,19 @@ Idempotent : relancer ne soumet au LLM que les nouvelles questions et reecrit le
 si rien n'a change ; un arret garde ce qui est deja classe. Changer de modele, de categories ou
 de prompt reclasse tout.
 
-Open WebUI est la source de reference (export admin `/api/v1/chats/all/db`, qui demande
-`ENABLE_ADMIN_EXPORT`, actif par defaut) : Phoenix n'ajoute que les tours qu'il n'a plus, chats
-temporaires et chats supprimes. Une question compte une fois par chat, meme regeneree. Ne sont
-pas des questions : les messages qu'Open WebUI ecrit lui-meme (`meta.internal` : rapport de
-sous-agent, minuteur) et les tours des sous-agents, dont la question est la consigne de l'agent
-principal ; leur chat est reconnu au `Subagent chat: <id>` que `delegate_task` rend au chat
-principal (sous-agents au premier plan, comme dans `vivia.toml`). Une relance (« et pour
+Tout vient de l'API admin d'Open WebUI, sans Phoenix :
+
+- les chats : l'export `/api/v1/chats/all/db` (il demande `ENABLE_ADMIN_EXPORT`, actif par
+  defaut), sans les chats internes, dont ceux des sous-agents ;
+- les votes : `/api/v1/evaluations/feedbacks/all/export` (Admin, Evaluations). Chaque vote garde
+  une copie du chat au moment du vote, et Open WebUI ne supprime pas les votes avec le chat : les
+  questions d'un chat supprime depuis comptent donc, s'il a recu un vote.
+
+Une question porte le dernier vote de sa derniere reponse notee (la regeneree, s'il y en a une),
+avec son commentaire. Elle compte une fois par chat, meme renvoyee telle quelle ou lue aussi dans
+la copie d'un vote. Ne sont pas des questions : les messages qu'Open WebUI ecrit lui-meme
+(`meta.internal` : rapport de sous-agent, minuteur). Les chats temporaires ne sont jamais
+enregistres, ni donc comptes ; un chat supprime sans vote est perdu. Une relance (« et pour
 2025 ? ») est classee avec la question precedente du meme chat.
 
 Categories (`Categorie`, decrites dans `prompts/system.j2`) : `donnees`, `structure`,

@@ -1,5 +1,15 @@
 # Journal des changements
 
+## 15/12/2026 — vivia-usage : Open WebUI seul, votes compris
+
+- Phoenix n'est plus lu : il n'a pas toutes les questions. Les chats viennent de l'export admin
+  d'Open WebUI, et ses votes (Evaluations) ajoutent les chats supprimes depuis, dont chaque vote
+  garde une copie.
+- Chaque question porte le vote 👍/👎 de sa reponse et son commentaire : colonnes `vote` et
+  `commentaire` de `questions.csv`, 👍 et 👎 par utilisateur et par categorie dans `rapport.md`.
+  La colonne `source` disparait.
+- Les classements deja faits restent valables : le prompt n'a pas change.
+
 ## 15/12/2026 — bench : un budget de temps par reponse
 
 - Une question pouvait tenir une nuit : chaque appel au modele attend jusqu'a 1 h, a chacun de

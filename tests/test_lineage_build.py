@@ -179,6 +179,15 @@ class MainTests(unittest.TestCase):
         self.assertEqual(analyze.call_count, 1)  # seule l'operation en erreur est refaite
         self.assertEqual(sorted(r["op"] for r in self.report()), ["CH.F1.1", "CH.F2.1"])
 
+    def test_a_partial_run_redoes_its_operations_and_keeps_the_others(self) -> None:
+        sql = "SELECT t.* FROM SDEINT.V_P_TIERS t"
+        ops = [("CH1", "F1", 1, None, "T", sql), ("CH2", "F2", 1, None, "T", sql)]
+        run_build(self.out, ops)
+        with mock.patch.object(build, "analyze", wraps=build.analyze) as analyze:
+            run_build(self.out, ops[1:], "CH2")  # `load` simule : seules les operations de CH2
+        self.assertEqual(analyze.call_count, 1)  # CH2 refaite, meme reussie
+        self.assertEqual([r["op"] for r in self.report()], ["CH1.F1.1", "CH2.F2.1"])
+
     def test_resume_redoes_the_rows_of_an_older_format(self) -> None:
         good = ("CH", "F2", 1, None, "T", "SELECT t.* FROM SDEINT.V_P_TIERS t")
         run_build(self.out, [good])
@@ -312,6 +321,27 @@ class LoadTests(unittest.TestCase):
         self.assertIn("validity_end_date", build.framework.OPERATION_COLUMNS)
         self.assertTrue(any("all_views" in q for q in seen))
 
+    def test_a_partial_run_reads_the_operations_of_its_chains_and_the_views_if_asked(self) -> None:
+        asked: list[dict] = []
+
+        def fetch(sql: str, params: dict | None = None, **_: object) -> tuple[list, list]:
+            if "all_views" in sql:
+                return [], VIEWS
+            if "chain_name IN" in sql:
+                asked.append(params or {})
+            return [], []
+
+        with (
+            mock.patch.object(build.framework, "select", lambda view, columns: f"<{view}>"),
+            mock.patch.object(build.client, "fetch", fetch),
+        ):
+            ops, _ = build.load(["ch1", " CH2"], None)
+            self.assertEqual(ops, [])  # pas de VUE : aucune vue
+            ops, _ = build.load(["CH1", build.VIEW], None)
+        self.assertEqual(asked, [{"chaine_0": "CH1", "chaine_1": "CH2"},
+                                 {"chaine_0": "CH1", "chaine_1": build.VIEW}])  # fmt: skip
+        self.assertEqual([o[1] for o in ops], ["SDEINT.V_T$C", "SDEINT.V_T"])
+
 
 # Compte sans droit sur SDETRG.T : le dictionnaire n'a que ses vues d'interface, et une table
 # de meme nom, visible, dans un autre schema.
@@ -394,5 +424,5 @@ class HiddenTableTests(unittest.TestCase):
             mock.patch.object(build.client, "fetch", fetch),
         ):
             ops, columns = build.load(["X"], None)
-        self.assertEqual(ops, [])  # aucune vue nommee X
+        self.assertEqual(ops, [])  # la chaine X, sans VUE : aucune vue
         self.assertEqual(columns["SDETRG"], {"T": HIDDEN["SDEINT"]["V_T"]})

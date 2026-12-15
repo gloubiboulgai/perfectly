@@ -1,5 +1,17 @@
 # Journal des changements
 
+## 15/12/2026 — vivia-lineage-build : un run partiel par chaine
+
+- Les arguments de `vivia-lineage-build` sont des chaines, plus des tables cibles :
+  `vivia-lineage-build SDE_LOAD DMD_LOAD`. `VUE` analyse les vues ; sans `VUE`, un run partiel
+  n'en analyse aucune (le dictionnaire est toujours complete par toutes).
+- Un run partiel (chaines ou `-n`) n'ecrase plus `report.jsonl` : il refait ses operations,
+  meme reussies, et garde les lignes des autres. `vivia-lineage-coverage` lit donc toujours un
+  rapport entier. Avec `--resume`, il ne refait que ses erreurs. `edges.csv` reste celui du
+  dernier run complet.
+- Une table de travail lue par un `*` et remplie par une autre operation de la meme chaine est
+  developpee comme dans un run complet ; une table cible seule ne l'etait pas.
+
 ## 15/12/2026 — graphe de lignage : vues d'interface et variantes `$` normalisees par le build
 
 - `vivia-lineage-build` replie chaque vue d'interface (`SDEINT.V_T`, `V_T$C`, `$V`, `$CV`, dont

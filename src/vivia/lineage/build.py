@@ -4,7 +4,9 @@ Chaque operation de V_M_OPERATION_ALL, et chaque vue des schemas zone + type lue
 `CREATE VIEW <vue> AS <texte>`, est analysee avec le dictionnaire ALL_TAB_COLUMNS (qui
 developpe les `*`). Une ligne JSON par operation dans `REPORT`, ecrite au fil de l'eau
 (`--resume` reprend) ; un run complet ecrit le graphe `GRAPH`, lu par trace_column et
-find_impacts. La couverture se lit ensuite avec `vivia-lineage-coverage`.
+find_impacts. Un run partiel (des chaines, `VUE` pour les vues, ou `-n`) refait ses operations
+dans `REPORT` sans toucher aux autres, et laisse `GRAPH`. La couverture se lit ensuite avec
+`vivia-lineage-coverage`.
 """
 
 import argparse
@@ -425,12 +427,13 @@ def expand_stars(rows: list[dict], ops: list[tuple], columns: dict, workers: int
     return rows
 
 
-def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict]:
-    """Operations (vues comprises) et dictionnaire {schema: {table: {colonne: type}}}, lus en
-    base. Toutes les vues completent le dictionnaire (`add_hidden_tables`), meme pour un run
-    partiel : une operation donne le meme lignage dans les deux."""
-    params = {f"cible_{i}": c.strip().upper() for i, c in enumerate(cibles)}
-    where = f"target_table IN ({', '.join(':' + n for n in params)})" if cibles else "1 = 1"
+def load(chaines: list[str], limit: int | None) -> tuple[list[tuple], dict]:
+    """Operations des `chaines` (toutes si vide), les vues comprises si `VUE` en est, et
+    dictionnaire {schema: {table: {colonne: type}}}, lus en base. Toutes les vues completent le
+    dictionnaire (`add_hidden_tables`), meme pour un run partiel : une operation donne le meme
+    lignage dans les deux."""
+    params = {f"chaine_{i}": c.strip().upper() for i, c in enumerate(chaines)}
+    where = f"chain_name IN ({', '.join(':' + n for n in params)})" if chaines else "1 = 1"
     sql = OPERATIONS.format(source=framework.operations(), where=where)
     _, ops = client.fetch(sql, params, max_rows=limit or ALL, max_seconds=LOAD_SECONDS)
     columns: dict = {}
@@ -440,7 +443,7 @@ def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict]:
     _, views = client.fetch(VIEWS, max_rows=ALL, max_seconds=LOAD_SECONDS)
     hidden = add_hidden_tables(columns, views)
     print(f"{len(hidden)} table(s) sans droit, colonnes lues sur leur vue d'interface")
-    views = [v for v in views if not cibles or v[1] in params.values()][: limit or ALL]
+    views = [v for v in views if not chaines or VIEW in params.values()][: limit or ALL]
     ops += [(VIEW, f"{o}.{v}", 0, None, f"{o}.{v}", text) for o, v, text in views]
     return ops, columns
 
@@ -448,7 +451,7 @@ def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict]:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="vivia-lineage-build", description=__doc__)
     parser.add_argument(
-        "cibles", nargs="*", help="seulement les operations qui ecrivent ces tables"
+        "chaines", nargs="*", help=f"seulement les operations de ces chaines ({VIEW} : les vues)"
     )
     parser.add_argument("-n", type=int, help="nombre maximal d'operations")
     parser.add_argument("-j", type=int, default=4, help="processus en parallele")
@@ -457,15 +460,24 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    ops, columns = load([c.upper() for c in args.cibles], args.n)
+    ops, columns = load(args.chaines, args.n)
     print(f"{len(ops)} operations, {sum(map(len, columns.values()))} tables au dictionnaire")
+    partial = bool(args.chaines or args.n)
     kept = (
         [json.loads(x) for x in REPORT.read_text(encoding="utf-8").splitlines()]
-        if args.resume and REPORT.exists()
+        if (args.resume or partial) and REPORT.exists()
         else []
     )
-    # Les erreurs sont refaites (le code change), et les lignes d'un format plus ancien.
-    rows = [r for r in kept if r["statut"] != "erreur" and "suppositions" in r]
+    # Un run partiel refait ses operations et garde les autres lignes : le rapport reste entier
+    # pour vivia-lineage-coverage. --resume garde aussi les siennes, sauf les erreurs (le code
+    # change) et les lignes d'un format plus ancien.
+    ids = {op_id(op) for op in ops}
+    rows = [
+        r
+        for r in kept
+        if (partial and r["op"] not in ids)
+        or (args.resume and r["statut"] != "erreur" and "suppositions" in r)
+    ]
     done = {r["op"] for r in rows}
     jobs = [op for op in ops if op_id(op) not in done]
     print(f"{len(jobs)} a analyser, {len(done)} deja faites", file=sys.stderr)
@@ -486,5 +498,5 @@ def main() -> None:
     )
     status = Counter(r["statut"].split(":")[0] for r in rows)
     print(", ".join(f"{k} {v}" for k, v in status.most_common()) + f" ; rapport : {REPORT}")
-    if not args.cibles and not args.n:  # un run partiel n'ecrase pas le graphe complet
+    if not partial:  # un run partiel n'ecrase pas le graphe complet
         print(f"Graphe : {write_graph(rows, ops)} liens dans {GRAPH}.")

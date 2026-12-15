@@ -707,7 +707,7 @@ des vues, les seuls qu'`ALL_DEPENDENCIES` puisse voir) ; tables lues absentes du
 dictionnaire ; ecarts avec `V_M_TRAC_DATA`, par cible (toutes ses operations ensemble) et
 dans les deux sens ; tables lues par chaque vue selon le
 lignage et selon `ALL_DEPENDENCIES` (synonymes resolus) : celles du dictionnaire seul sont
-ratees par le parseur. Un run complet de `vivia-lineage-build` (sans cible ni `-n`)
+ratees par le parseur. Un run complet de `vivia-lineage-build` (sans chaine ni `-n`)
 ecrit le graphe colonne `artifacts/lineage/edges.csv` (`source,target,chain,flow,operation_nr`,
 noms qualifies `SCHEMA.TABLE.COLONNE` par le dictionnaire) lu par `trace_column` et
 `find_impacts`. Chaque vue d'interface (`SDEINT.V_T`, `V_T$C`, `$V`, `$CV`, dont le texte lit la
@@ -735,8 +735,11 @@ nomme est cherchee dans les memes vues du `*INT` de sa zone (`SDEINT`). Une colo
 pas suivre (`Could not find X` : branches d'un `UNION` qui ne la nomment pas pareil) est
 `non_resolue`, sans faire echouer les autres colonnes de l'operation.
 
-Options de `vivia-lineage-build` : tables cibles en arguments, `-n` (nombre d'operations), `-j`
-(processus), `--resume`. Chaque operation est limitee a 60 s (Unix). Sorties de
+Options de `vivia-lineage-build` : chaines en arguments (`VUE` pour les vues), `-n` (nombre
+d'operations), `-j` (processus), `--resume`. Un run partiel (chaines ou `-n`) refait ses
+operations dans `report.jsonl` et garde les lignes des autres : la couverture lit toujours un
+rapport entier. Il n'ecrit pas `edges.csv`. Avec `--resume`, il ne refait que ses erreurs.
+Chaque operation est limitee a 60 s (Unix). Sorties de
 `vivia-lineage-coverage` dans `artifacts/lineage_coverage/` : `preflight.txt` (forme des cibles,
 types d'instruction, formes non reconnues, ecrit avant de lire le rapport), `colonnes.csv`
 (`table,colonne,etat,detail,chaine,rupture,suppose,candidats` : chaque colonne des tables ecrites,

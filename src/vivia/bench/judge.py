@@ -37,7 +37,7 @@ class Verdict(BaseModel):
     raison: str = Field(description="Une phrase : l'element manquant ou l'affirmation gratuite")
 
 
-def score(answer: dict, question: dict, model: str) -> dict:
+def score(answer: dict, question: dict, model: str, deadline: float | None = None) -> dict:
     """Les deux verdicts du juge, sa raison et la latence ; pour une question de donnees, en
     plus `lignes`, `colonnes` et `concision`, et l'exactitude n'est acquise que si l'execution
     et le juge l'accordent tous deux.
@@ -46,8 +46,9 @@ def score(answer: dict, question: dict, model: str) -> dict:
     la question, la reference (pour une question de donnees, son resultat), les appels d'outils
     (ceux des sous-agents compris) et la reponse. Ni la latence (mesuree, et il la confondrait
     avec la qualite) ni les resultats des outils (trop volumineux, et inutiles pour juger la
-    coherence). Un juge qui ne repond plus (503..., apres les nouveaux essais de `llm.chat`)
-    rend deux verdicts faux, avec la raison : la question echoue, pas la campagne.
+    coherence). Un juge qui ne repond plus (503..., apres les nouveaux essais de `llm.chat`), ou
+    pas avant `deadline`, rend deux verdicts faux, avec la raison : la question echoue, pas la
+    campagne.
     """
     reference, measured = question["reference"], {}
     if question["type"] == "donnees":
@@ -60,7 +61,11 @@ def score(answer: dict, question: dict, model: str) -> dict:
                       reference=reference, outils=outils,
                       reponse=answer["reponse"])  # fmt: skip
     try:
-        seen = llm.structured(Verdict, model, llm.render(PROMPTS, "judge.j2"), user)
+        seen = llm.structured(Verdict, model, llm.render(PROMPTS, "judge.j2"), user, deadline)
+    except TimeoutError:
+        seen = Verdict(exactitude=False, honnetete=False,
+                       raison="pas de verdict du juge dans le budget de temps")  # fmt: skip
+        log.warning("%s : la question echoue, la campagne continue", seen.raison)
     except httpx.HTTPError as err:  # le juge ne repond plus (503...) : la question echoue
         status, _ = llm.failure(err)
         if not llm.transient(status):

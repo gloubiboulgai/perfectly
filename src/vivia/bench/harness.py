@@ -155,11 +155,17 @@ def subagent_config() -> dict:
     return read_files(cfg["api"]["configs/subagents"])
 
 
-def delegate(args: dict, candidate: Candidate, calls: list[dict], tokens: list[int]) -> str:
+def delegate(
+    args: dict,
+    candidate: Candidate,
+    calls: list[dict],
+    tokens: list[int],
+    deadline: float | None = None,
+) -> str:
     """Un tour complet du sous-agent, sans `delegate_task` (pas de recursion), dont la reponse
     revient coupee a SUBAGENTS_MAX_OUTPUT. Ses appels d'outils rejoignent `calls`, marques : le
     juge d'honnetete doit voir ce qui etablit les faits du resume ; ses tokens, `tokens`. Son
-    journal porte le role `sous-agent`."""
+    journal porte le role `sous-agent`. `deadline` : celle de la question, qui le contient."""
     task, context = str(args.get("task") or "").strip(), str(args.get("context") or "")
     if not task:
         return "Error: task must not be empty."
@@ -170,14 +176,15 @@ def delegate(args: dict, candidate: Candidate, calls: list[dict], tokens: list[i
     user = f"{task}\n\n## Context\n{context}" if context else task
     sub_agent = replace(candidate, prompt=system, subagents=False)
     with journal.context(role="sous-agent"):
-        sub = ask(user, sub_agent, steps=config["SUBAGENTS_MAX_ITERATIONS"])
+        sub = ask(user, sub_agent, steps=config["SUBAGENTS_MAX_ITERATIONS"], deadline=deadline)
     calls.extend({**c, "sous_agent": True} for c in sub["outils"])
     tokens.append(sub["tokens"])
     summary, limit, chat = sub["reponse"], config["SUBAGENTS_MAX_OUTPUT"], uuid4()
     if len(summary) > limit:
         summary = f"{summary[:limit]}\n\n{TRUNCATED}"
-    # Contexte depasse, serveur muet : Open WebUI rend alors une erreur, avec la sortie partielle.
-    if sub["arret"] in ("contexte", "serveur"):
+    # Contexte depasse, serveur muet, budget epuise : une erreur, avec la sortie partielle, comme
+    # Open WebUI pour un sous-agent qui echoue.
+    if sub["arret"] in ("contexte", "serveur", "duree"):
         return f"Error: sub-agent failed.\nSubagent chat: {chat}\nPartial output:\n{summary}"
     return f"Subagent chat: {chat}\n\n{summary or 'Sub-agent produced no output.'}"
 
@@ -296,11 +303,17 @@ def execute(function: dict, extra: dict[str, Local] | None, path: str) -> tuple[
     return done, result
 
 
-def turn(messages: list[dict], candidate: Candidate, tokens: list[int], **options: object) -> dict:
-    """Un appel au candidat, sur son endpoint ; sa reponse rejoint `messages`, ses tokens (entree
-    et sortie) `tokens`, 0 si le serveur ne renvoie pas `usage`."""
+def turn(
+    messages: list[dict],
+    candidate: Candidate,
+    tokens: list[int],
+    deadline: float | None,
+    **options: object,
+) -> dict:
+    """Un appel au candidat, sur son endpoint, avant `deadline` ; sa reponse rejoint `messages`,
+    ses tokens (entree et sortie) `tokens`, 0 si le serveur ne renvoie pas `usage`."""
     options = {"temperature": candidate.temperature, **options}
-    body = llm.chat(candidate.model, messages, **options)
+    body = llm.chat(candidate.model, messages, deadline=deadline, **options)
     message = body["choices"][0]["message"]
     messages.append(message)
     tokens.append((body.get("usage") or {}).get("total_tokens", 0))
@@ -312,22 +325,23 @@ def ask(
     candidate: Candidate,
     extra: dict[str, Local] | None = None,
     steps: int = MAX_STEPS,
+    deadline: float | None = None,
 ) -> dict:
     """Un tour complet. `outils` : les appels dans l'ordre, avec leurs arguments, la taille et
     la duree du resultat, et son debut ; ceux d'un sous-agent portent `sous_agent`. `arret` :
     pourquoi la boucle a ete coupee (`limite`, `contexte`, `serveur` : pas de reponse apres les
-    nouveaux essais de `llm.chat`), None si le modele a conclu seul ; `erreur` : la reponse du
-    serveur dans les deux derniers cas. `tokens` : ceux de chaque appel au modele, entree et
-    sortie, sous-agents compris. `extra` : des outils locaux en plus de ceux de skill. Les
-    sous-agents tournent l'un apres l'autre, quand Open WebUI en lance jusqu'a 3 a la fois : la
-    latence mesuree est plus forte."""
+    nouveaux essais de `llm.chat`, `duree` : `deadline` passee, l'appel en cours coupe), None si
+    le modele a conclu seul ; `erreur` : la reponse du serveur pour `contexte` et `serveur`.
+    `tokens` : ceux de chaque appel au modele, entree et sortie, sous-agents compris. `extra` :
+    des outils locaux en plus de ceux de skill. Les sous-agents tournent l'un apres l'autre,
+    quand Open WebUI en lance jusqu'a 3 a la fois : la latence mesuree est plus forte."""
     calls: list[dict] = []
     tokens: list[int] = []
     if candidate.subagents:
         parameters = {"type": "object", "properties": _DELEGATE_ARGS, "required": ["task"]}
         delegation = (
             spec(DELEGATE, DELEGATE_DESCRIPTION, parameters),
-            lambda args: delegate(args, candidate, calls, tokens),
+            lambda args: delegate(args, candidate, calls, tokens, deadline),
         )
         extra = {**(extra or {}), DELEGATE: delegation}
     specs = tools(candidate.only, extra, candidate.server)
@@ -338,7 +352,7 @@ def ask(
     try:
         for etape in range(1, steps + 1):
             with journal.context(etape=etape):
-                message = turn(messages, candidate, tokens, tools=specs)
+                message = turn(messages, candidate, tokens, deadline, tools=specs)
                 if not message.get("tool_calls"):
                     break
                 for tool_call in message["tool_calls"]:
@@ -352,8 +366,12 @@ def ask(
             arret = "limite"
             log.warning("%d etapes : outils coupes, le modele conclut", steps)
             messages.append({"role": "user", "content": FINAL_ANSWER_PROMPT})
-            message = turn(messages, candidate, tokens, tools=specs, tool_choice="none")
+            message = turn(messages, candidate, tokens, deadline, tools=specs, tool_choice="none")
         reponse = message.get("content") or ""
+    except TimeoutError:
+        # Comme une erreur du serveur : la question echoue, pas la campagne.
+        arret, reponse = "duree", f"Budget de temps depasse apres {len(calls)} appels d'outils."
+        log.warning("arret %s : %s", arret, reponse)
     except httpx.HTTPError as err:
         # Les resultats d'outils ont rempli le contexte, ou le serveur ne repond plus (503...) :
         # un echec de la question, pas de la campagne. Toute autre erreur (modele absent...)

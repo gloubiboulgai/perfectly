@@ -1,5 +1,15 @@
 # Journal des changements
 
+## 15/12/2026 — bench : un budget de temps par reponse
+
+- Une question pouvait tenir une nuit : chaque appel au modele attend jusqu'a 1 h, a chacun de
+  ses quatre essais, et rien ne bornait la question entiere.
+- Nouvelle cle de campagne `max_seconds` (1800 par defaut) : le candidat, sous-agents compris,
+  puis le juge ont chacun ce budget. Un appel n'attend que le temps qui reste ; aucun nouvel
+  essai ne part s'il depasserait l'echeance.
+- Budget epuise, la question echoue (`arret = "duree"`), pas la campagne ; un juge hors budget
+  rend deux verdicts faux.
+
 ## 14/12/2026 — vivia-usage : les questions des utilisateurs, classees par categorie
 
 - `make usage` relit les questions posees dans Open WebUI (export admin) et dans Phoenix (chats

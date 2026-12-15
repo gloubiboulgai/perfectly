@@ -311,6 +311,7 @@ repeat = 3
 | `questions` | `"*"` | motif sur l'id des questions (`"donnees/incident/*"`) |
 | `repeat` | `1` | essais par question |
 | `temperature` | `0.0` | du candidat |
+| `max_seconds` | `1800` | budget de chaque réponse : le candidat (sous-agents compris), puis le juge |
 
 Un modèle se désigne `modele@endpoint` : l'endpoint est un label de `src/vivia/settings.py`
 (`LLM_<LABEL>_URL`, vue depuis l'hôte, et `LLM_<LABEL>_API_KEY` dans `.env`). Le dernier `@`
@@ -438,9 +439,19 @@ campagne. Une coupure réseau, une 429 ou une 5xx (une 503) se retente après 5,
 (`llm.WAITS`). Au quatrième échec, la question échoue, pas la campagne : la réponse du candidat
 dit `Pas de reponse du modele (503)`, et le juge la note fausse. Un juge qui ne répond plus
 rend deux verdicts faux, de raison `pas de reponse du juge (503)`. Un sous-agent qui ne répond
-plus rend une erreur au candidat, comme Open WebUI, et le candidat continue. `arret` (`limite`,
-`contexte`, `serveur`) note ces cas dans le JSON, et le rapport compte les arrêts. Toute autre
-erreur (modèle absent, une autre 4xx) arrête la campagne. Un endpoint injoignable dès le départ
+plus rend une erreur au candidat, comme Open WebUI, et le candidat continue.
+
+Chaque réponse a un budget de temps, `max_seconds` (30 min par défaut) : sans lui, un appel au
+modèle peut attendre 1 h (`llm.TIMEOUT`) à chacun de ses quatre essais, et une question tenir une
+nuit. Le candidat et ses sous-agents partagent le budget ; le juge a ensuite le sien. Un appel
+n'attend que le temps qui reste, et aucun nouvel essai ne part s'il dépasserait l'échéance.
+Budget épuisé, la question échoue, pas la campagne : la réponse dit `Budget de temps depasse`, un
+sous-agent rend une erreur au candidat, et un juge rend deux verdicts faux. Un appel d'outil
+n'est pas coupé (30 s au plus pour une requête Oracle) : c'est l'appel au modèle suivant qui
+s'arrête.
+
+`arret` (`limite`, `contexte`, `serveur`, `duree`) note ces cas dans le JSON, et le rapport
+compte les arrêts. Toute autre erreur (modèle absent, une autre 4xx) arrête la campagne. Un endpoint injoignable dès le départ
 fait donc échouer chaque question, après 2 min 35 d'attente chacune : la console le montre
 dès la première, Ctrl-C l'arrête.
 

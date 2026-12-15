@@ -24,3 +24,7 @@ repeat = 1
 # Temperature du candidat : 0, les essais sont presque identiques ; celle de la prod mesure la
 # stabilite des reponses.
 temperature = 0.0
+# Budget de chaque reponse, en secondes : pour le candidat (sous-agents compris), puis pour le
+# juge. Depasse, l'appel en cours est coupe et la question echoue (`arret = "duree"`) ; la
+# campagne continue.
+max_seconds = 1800

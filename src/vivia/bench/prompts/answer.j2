@@ -3,6 +3,13 @@ Question posée :
 
 Réponse de référence :
 {{ reference }}
+{% if execution %}
+
+Requêtes de l'agent exécutées par le bench, rapprochées de chaque référence :
+{% for ligne in execution %}
+- {{ ligne }}
+{% endfor %}
+{% endif %}
 
 Outils appelés par l'agent :
 {% if outils %}

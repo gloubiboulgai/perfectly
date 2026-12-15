@@ -513,27 +513,34 @@ class JudgeTests(unittest.TestCase):
         attendu = "reference {} : {} lignes attendues, {} trouvees, 0 manquantes, 0 en trop"
         self.assertEqual(scores["raison"], f"{attendu.format(1, 2, 2)} | {attendu.format(2, 1, 1)}")
 
-    def test_une_reference_sans_requete_rend_la_reponse_inexacte(self) -> None:
+    def test_une_question_large_est_repondue_sans_toutes_ses_references(self) -> None:
         flux = (["FLUX"], [("A",), ("B",)])
         erreurs = (["FLUX", "ERREUR"], [("A", "ORA-1")])
-        with mock.patch.object(judge.client, "fetch", return_value=flux):
-            scores = judge.execution("```sql\nSELECT f FROM t\n```", [flux, erreurs])
-        self.assertEqual((scores["exactitude"], scores["lignes"]), (0.0, 0.5))  # moyenne de 1 et 0
-        self.assertIn("reference 2 : requete absente", scores["raison"])
+        autre = (["X"], [(9.0,)])
+        with mock.patch.object(judge.client, "fetch", side_effect=[flux, autre]):
+            une = judge.execution("```sql\nSELECT f FROM t\n```", [flux, erreurs])
+            aucune = judge.execution("```sql\nSELECT x FROM t\n```", [flux, erreurs])
+        # Une reference sur deux suffit (le juge dit si c'est la principale) ; aucune, non.
+        self.assertEqual((une["exactitude"], une["lignes"]), (1.0, 0.5))  # moyenne de 1 et 0
+        self.assertIn("reference 2 : requete absente", une["raison"])
+        self.assertEqual(aucune["exactitude"], 0.0)
 
-    def test_le_juge_voit_chaque_tableau_de_reference(self) -> None:
+    def test_le_juge_voit_chaque_tableau_et_ce_qui_en_est_retrouve(self) -> None:
         question = {**self.question, "type": "donnees",
                     "reference": ["SELECT FLUX FROM T", "SELECT ERREUR FROM T"]}  # fmt: skip
         verdict = judge.Verdict(exactitude=True, honnetete=True, raison="")
-        lu = [(["FLUX"], [("A",)]), (["ERREUR"], [("ORA-1",)])]
+        lu = [(["FLUX"], [("A",)]), (["ERREUR"], [("ORA-1",)]), (["F"], [("A",)])]
         with (
             mock.patch.object(judge.llm, "structured", return_value=verdict) as structured,
             mock.patch.object(judge.client, "fetch", side_effect=lu),
         ):
-            judge.score(self.answer("Pas de SQL.", []), question, "juge@local")
+            scores = judge.score(self.answer("```sql\nSELECT f FROM t\n```", []), question, "j@l")
         user = structured.call_args.args[3]
-        self.assertIn("| FLUX |\n| --- |\n| A |", user)
-        self.assertIn("| ERREUR |\n| --- |\n| ORA-1 |", user)
+        self.assertIn("Référence 1 :\n| FLUX |\n| --- |\n| A |", user)
+        self.assertIn("Référence 2 :\n| ERREUR |\n| --- |\n| ORA-1 |", user)
+        self.assertIn("- reference 1 : 1 lignes attendues, 1 trouvees", user)
+        self.assertIn("- reference 2 : requete absente", user)
+        self.assertEqual(scores["exactitude"], 1.0)  # retrouvee, et le juge l'accorde
 
     def test_noms_et_ordre_des_colonnes_et_des_lignes_ne_comptent_pas(self) -> None:
         gold = (["FLUX", "STATUT"], [("A", "KO"), ("B", "OK"), ("C", "OK")])
@@ -917,6 +924,7 @@ class PromptTests(unittest.TestCase):
             question="Q ?",
             reference="SEGMENT",
             outils=[{"nom": "describe_table", "arguments": "{}", "sous_agent": False}],
+            execution=None,  # une seule reference : rien de plus a montrer
             reponse="R",
         )
         self.assertIn("describe_table({})", rendu)

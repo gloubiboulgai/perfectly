@@ -45,21 +45,26 @@ def score(answer: dict, question: dict, model: str, deadline: float | None = Non
 
     `model` : le juge, `modele@endpoint`, le sien quel que soit celui du candidat. Le juge voit
     la question, la reference (pour une question de donnees, son resultat), les appels d'outils
-    (ceux des sous-agents compris) et la reponse. Ni la latence (mesuree, et il la confondrait
-    avec la qualite) ni les resultats des outils (trop volumineux, et inutiles pour juger la
-    coherence). Un juge qui ne repond plus (503..., apres les nouveaux essais de `llm.chat`), ou
-    pas avant `deadline`, rend deux verdicts faux, avec la raison : la question echoue, pas la
-    campagne.
+    (ceux des sous-agents compris) et la reponse ; avec plusieurs references, ce que l'execution
+    des requetes de la reponse a retrouve de chacune. Ni la latence (mesuree, et il la
+    confondrait avec la qualite) ni les resultats des outils (trop volumineux, et inutiles pour
+    juger la coherence). Un juge qui ne repond plus (503..., apres les nouveaux essais de
+    `llm.chat`), ou pas avant `deadline`, rend deux verdicts faux, avec la raison : la question
+    echoue, pas la campagne.
     """
-    reference, measured = question["reference"], {}
+    reference, measured, executed = question["reference"], {}, None
     if question["type"] == "donnees":
         golds = [read(sql) for sql in reference]
-        reference = "\n\n".join(markdown_table(*gold, SHOWN) for gold in golds)
         measured = execution(answer["reponse"], golds)
+        tables = [markdown_table(*gold, SHOWN) for gold in golds]
+        reference = tables[0]
+        if len(tables) > 1:
+            reference = "\n\n".join(f"Référence {i} :\n{t}" for i, t in enumerate(tables, 1))
+            executed = measured["raison"].split(" | ")
     outils = [{"nom": c["nom"], "arguments": json.dumps(c["arguments"], ensure_ascii=False),
                "sous_agent": c.get("sous_agent", False)} for c in answer["outils"]]  # fmt: skip
     user = llm.render(PROMPTS, "answer.j2", question=question["question"],
-                      reference=reference, outils=outils,
+                      reference=reference, outils=outils, execution=executed,
                       reponse=answer["reponse"])  # fmt: skip
     try:
         seen = llm.structured(Verdict, model, llm.render(PROMPTS, "judge.j2"), user, deadline)
@@ -92,8 +97,9 @@ def execution(reponse: str, golds: list[tuple[list[str], list[tuple]]]) -> dict:
     """Les N dernieres requetes ```sql de la reponse contre les N resultats de reference (`read`,
     dont l'erreur arrete la campagne : c'est le dataset qui est faux, pas l'agent). Chaque
     reference prend la requete au resultat le plus proche (des paires les plus proches aux plus
-    lointaines), une requete ne sert qu'une fois. Exacte si chaque reference est retrouvee ;
-    `lignes`, `colonnes` et `concision` en moyenne sur les references."""
+    lointaines), une requete ne sert qu'une fois. Une question large est repondue sans toutes
+    ses references : exacte si l'une est retrouvee, le juge disant si c'est celle de la question
+    principale ; `lignes`, `colonnes` et `concision` en moyenne sur les references."""
     found = FINAL_SQL.findall(reponse)[-len(golds) :]
     if not found:
         return {**ZERO, "raison": "pas de requete finale"}
@@ -117,7 +123,7 @@ def execution(reponse: str, golds: list[tuple[list[str], list[tuple]]]) -> dict:
         return paired[0]
     return {
         **{m: round(mean(p[m] for p in paired), 3) for m in measures[1:]},
-        "exactitude": float(all(p["exactitude"] == 1 for p in paired)),
+        "exactitude": float(any(p["exactitude"] == 1 for p in paired)),
         "raison": " | ".join(f"reference {i} : {p['raison']}" for i, p in enumerate(paired, 1)),
     }
 

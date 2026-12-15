@@ -407,11 +407,15 @@ Le premier dossier dit comment la question est notée :
   plus, une lecture coupée est signalée), puis leurs résultats sont comparés. Pas de bloc
   `sql`, ou une requête en erreur : 0, avec la raison.
 - Une question large, qui demande plusieurs résultats (les flux touchés **et** leurs
-  exécutions en erreur), a un bloc `sql` par résultat, et la réponse doit les couvrir tous :
-  avec N références, les N derniers blocs `sql` de la réponse sont notés. Chaque référence
-  prend le bloc au résultat le plus proche (un bloc ne sert qu'une fois, l'ordre ne compte
-  pas). La réponse n'est exacte que si chaque référence est retrouvée ; `lignes`, `colonnes`
-  et `concision` sont des moyennes, et la `raison` est donnée par référence.
+  exécutions en erreur), a un bloc `sql` par résultat : avec N références, les N derniers
+  blocs `sql` de la réponse sont notés. Chaque référence prend le bloc au résultat le plus
+  proche (un bloc ne sert qu'une fois, l'ordre ne compte pas). La réponse n'a pas à les couvrir
+  toutes : elle est exacte si au moins une est retrouvée et que le juge, qui voit ce qui l'a été
+  pour chacune, dit que la question principale est répondue. `lignes`, `colonnes` et
+  `concision` sont des moyennes, et la `raison` est donnée par référence.
+- Le juge LLM n'exécute rien : c'est le bench qui exécute les requêtes et compare les
+  résultats ; le juge lit la question, les tableaux de référence, les appels d'outils (sans
+  leurs résultats) et la réponse.
 
 La comparaison ignore les noms et l'ordre des colonnes : chaque colonne de la référence prend
 la colonne de l'agent aux valeurs les plus proches : au moins 50 % des valeurs de la plus

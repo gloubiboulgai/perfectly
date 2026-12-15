@@ -3,13 +3,16 @@
 ## 15/12/2026 — bench : plusieurs requetes de reference
 
 - Une question de donnees large (plusieurs resultats demandes) peut avoir plusieurs blocs `sql`
-  sous `## Référence`, complementaires : la reponse doit les couvrir tous. Rien d'autre que des
-  blocs `sql` : un texte autour arrete la campagne.
+  sous `## Référence`, un par partie de la question. Rien d'autre que des blocs `sql` : un
+  texte autour arrete la campagne.
 - Avec N references, les N derniers blocs `sql` de la reponse sont executes ; chaque reference
-  prend celui au resultat le plus proche, un bloc ne sert qu'une fois. Exacte si chaque reference
-  est retrouvee ; `lignes`, `colonnes`, `concision` en moyenne ; une `raison` par reference.
-- Le juge voit tous les tableaux de reference. Une question a une seule reference est notee
-  comme avant : les runs anterieurs restent comparables.
+  prend celui au resultat le plus proche, un bloc ne sert qu'une fois. `lignes`, `colonnes`,
+  `concision` en moyenne ; une `raison` par reference.
+- La reponse n'a pas a couvrir toutes les references : exacte si l'une est retrouvee et que le
+  juge dit que la question principale est repondue. Le juge voit chaque tableau de reference et
+  ce que l'execution en a retrouve.
+- Une question a une seule reference est notee comme avant : les runs anterieurs restent
+  comparables.
 
 ## 15/12/2026 — make configure : un toolIds faux arrete tout
 

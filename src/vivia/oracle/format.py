@@ -6,9 +6,7 @@ import oracledb
 MAX_CHARS = 8000  # ~2000 tokens
 
 
-def markdown_table(
-    columns: list[str], rows: list[tuple], limit: int, total: int | None = None
-) -> str:
+def markdown_table(columns: list[str], rows: list[tuple], limit: int) -> str:
     """Tableau Markdown borne a `limit` lignes, avec une note explicite si tronque. Un `|` ou
     un retour a la ligne dans une valeur (SQL `||`, commentaire) couperait la ligne : echappes."""
     shown = rows[:limit]
@@ -17,7 +15,7 @@ def markdown_table(
     lines = [head, sep]
     lines += ["| " + " | ".join(_cell(v) for v in row) + " |" for row in shown]
     text = "\n".join(lines)
-    remaining = (total if total is not None else len(rows)) - len(shown)
+    remaining = len(rows) - len(shown)
     if remaining > 0:
         text += f"\n\n… {remaining} ligne(s) de plus, preciser le filtre."
     return text
@@ -27,10 +25,10 @@ def _cell(value: object) -> str:
     return "" if value is None else " ".join(str(value).split()).replace("|", "\\|")
 
 
-def truncate(text: str, limit: int = MAX_CHARS) -> str:
-    if len(text) <= limit:
+def truncate(text: str) -> str:
+    if len(text) <= MAX_CHARS:
         return text
-    return text[:limit] + f"\n\n… tronque a {limit} caracteres, preciser la demande."
+    return text[:MAX_CHARS] + f"\n\n… tronque a {MAX_CHARS} caracteres, preciser la demande."
 
 
 _TIMEOUT = "Delai depasse : restreindre la requete (filtre, moins de colonnes ou de lignes)."

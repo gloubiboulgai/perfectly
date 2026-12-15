@@ -8,14 +8,6 @@ from vivia.tools import tool
 
 MAX_SQL_CHARS = 200_000
 
-# --- queries ---
-
-OPERATIONS = (
-    "SELECT chain_name, flow_name, operation_nr, operation_description, target_table, operation "
-    "FROM ({source}) WHERE validity_end_date > SYSDATE AND {where} "
-    "ORDER BY chain_name, flow_name, operation_nr"
-)
-
 # --- format ---
 
 
@@ -74,5 +66,5 @@ def get_operation(
     if chain:
         where.append("chain_name = :chain")
         params["chain"] = chain.strip().upper()
-    sql = OPERATIONS.format(source=framework.operations(), where=" AND ".join(where))
+    sql = framework.current_operations(" AND ".join(where))
     return _report(flow, client.fetch(sql, params, max_rows=1000)[1])

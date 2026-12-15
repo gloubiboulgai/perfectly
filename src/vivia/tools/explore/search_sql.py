@@ -10,11 +10,7 @@ LIMIT = 25
 
 # --- queries ---
 
-SEARCH = (
-    "SELECT chain_name, flow_name, operation_nr, operation_description, target_table, operation "
-    "FROM ({source}) WHERE validity_end_date > SYSDATE AND UPPER(operation) LIKE :needle "
-    "ORDER BY chain_name, flow_name, operation_nr"
-)
+SEARCH = "UPPER(operation) LIKE :needle"
 
 # --- format ---
 
@@ -60,6 +56,6 @@ def search_sql(
 
     Example: search_sql("SDETRG.P_TIERS")
     """
-    sql = SEARCH.format(source=framework.operations())
+    sql = framework.current_operations(SEARCH)
     rows = client.fetch(sql, {"needle": f"%{text.strip().upper()}%"}, max_rows=LIMIT + 1)[1]
     return _report(text, rows)

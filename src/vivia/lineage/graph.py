@@ -83,8 +83,9 @@ def _read(path: Path, mtime: float) -> Graph:
         text = data.decode("utf-8")
     except UnicodeDecodeError:  # graphe ecrit sous Windows avant le 03/12/2026 : cp1252
         text = data.decode("cp1252")
-    for row in list(csv.reader(io.StringIO(text, newline="")))[1:]:
-        source, target, chain, flow, nr, *kind = row  # sans nature : graphe d'avant les filtres
+    rows = csv.reader(io.StringIO(text, newline=""))
+    next(rows, None)  # en-tete
+    for source, target, chain, flow, nr, *kind in rows:  # sans nature avant les filtres
         edge = Edge(source, target, chain, flow, int(nr), *kind)
         up[edge.target].append(edge)
         down[edge.source].append(edge)
@@ -122,17 +123,16 @@ def resolve(column: str, graph: Graph) -> str:
     name = column.strip().replace('"', "").upper()
     if name.count(".") not in (1, 2):
         raise ValueError(f"`{column}` : attendu TABLE.COLONNE ou SCHEMA.TABLE.COLONNE.")
-    nodes = graph.up.keys() | graph.down.keys()
     table, col = name.rsplit(".", 1)
     tables = _named(table, graph)
-    found = [n for t in tables if (n := f"{t}.{col}") in nodes]
+    found = [n for t in tables if (n := f"{t}.{col}") in graph.tables[t]]
     if not found:  # pas de lien a la colonne, mais peut-etre a toute sa table
-        found = [f"{t}.{col}" for t in tables if f"{t}.*" in nodes]
+        found = [f"{t}.{col}" for t in tables if f"{t}.*" in graph.tables[t]]
     if len(found) == 1:
         return found[0]
     if found:
         raise LookupError(f"`{column}` ambigu, preciser le schema : {', '.join(sorted(found))}.")
-    near = sorted(n for n in nodes if _table(n) in tables)[:15]
+    near = sorted(n for t in tables for n in graph.tables[t])[:15]
     if near:
         raise LookupError(
             f"`{column}` absente du graphe. Colonnes de la table : {', '.join(near)}."
@@ -193,8 +193,7 @@ def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
     levels = walk([node], graph, upstream)
     distance, pairs = _drawn(node, levels, upstream)
     index = _index(graph, upstream)
-    path = [node, *(_end(e, upstream) for level in levels for e in level)]
-    filters = list(dict.fromkeys(e for n in path for e in _next(n, index, graph, FILTERS)))
+    filters = list(dict.fromkeys(e for n in distance for e in _next(n, index, graph, FILTERS)))
     zoom = (zoom or "").strip().upper()
     kind, scope = "Sources" if upstream else "Impacts", f", zoom {zoom}" if zoom else ""
     title = f"{kind} de {node}{scope} (graphe du {built()})"

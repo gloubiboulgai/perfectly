@@ -247,41 +247,39 @@ def column_states(rows: list[dict], columns: dict) -> States:
     Une colonne dont la seule source est elle-meme est `auto_alimentee`, avec pour detail les
     operations non analysees (PL/SQL...) de sa table, ou se cache peut-etre son premier
     chargement. Etat `build.init` requis."""
-    fed: dict[str, set[str]] = {}  # table ecrite -> colonnes qui ont une source
-    sources: dict[str, set[str]] = {}  # `T.COL` -> ses sources de valeur
+    sources: dict[str, dict[str, set[str]]] = {}  # table ecrite -> colonne -> sources de valeur
     star: dict[str, set[str]] = {}  # `T.COL`, ou `T.*` pour toute la table -> tables du `*`
     unsourced: dict[str, dict[str, set[str]]] = {}  # `T.COL` -> {etat: expressions}
     failed: dict[str, set[str]] = {}  # table -> operations non analysees qui l'ecrivent
     for r in rows:
         if r["statut"].startswith(FAILED):
             if "." in (table := same_table(target_of(r["cible"]))):
-                fed.setdefault(table, set())
+                sources.setdefault(table, {})
                 failed.setdefault(table, set()).add(f"{r['op']} ({r['statut']})")
             continue
         for source, target, kind in r.get("aretes", ()):
             table, column = target.rsplit(".", 1)
-            known = fed.setdefault(table, set())
+            known = sources.setdefault(table, {})
             if kind == TABLE or source.endswith(".*"):
                 star.setdefault(target, set()).add(source.rsplit(".", 1)[0])
             elif kind == VALUE:
-                known.add(column)
-                sources.setdefault(target, set()).add(source)
+                known.setdefault(column, set()).add(source)
         for target, kind, expr in r.get("ecrites_sans_source", ()):
-            fed.setdefault(target.rsplit(".", 1)[0], set())
+            sources.setdefault(target.rsplit(".", 1)[0], {})
             text = expr if kind == CONSTANT else f"{expr} ({r['op']})"
             unsourced.setdefault(target, {}).setdefault(kind, set()).add(text)
     states: States = {}
-    for table, known in fed.items():
+    for table, known in sources.items():
         owner, _, name = table.partition(".")
         for column in columns.get(owner, {}).get(name, ()):
             node = f"{table}.{column}"
             behind = star.get(node, set()) | star.get(f"{table}.*", set())
             found = unsourced.get(node, {})
-            alone = sources.get(node) == {node}  # T.A <- T.A seulement : historisation, MERGE
+            inputs = known.get(column)
             state = (
-                ("auto_alimentee", _detail(failed.get(table, set()))) if alone
-                else ("source", "") if column in known and table not in failed
-                else ("source_partielle", _detail(failed[table])) if column in known
+                ("auto_alimentee", _detail(failed.get(table, set()))) if inputs == {node}
+                else ("source", "") if inputs and table not in failed
+                else ("source_partielle", _detail(failed[table])) if inputs
                 else ("derriere_etoile", _detail(behind)) if behind
                 else (CONSTANT, _detail(found[CONSTANT])) if CONSTANT in found
                 else (UNRESOLVED, _detail(found[UNRESOLVED])) if UNRESOLVED in found

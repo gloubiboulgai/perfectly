@@ -232,6 +232,7 @@ class GraphTests(unittest.TestCase):
         title = "Tables alimentees par DMDTRG.T selon le code"
         self.assertTrue(down.meta["title"].startswith(title))
         self.assertIn("- Niveau 1 (1) : `DMDTRG.R` (DMD)", down)
+        self.assertEqual(down.meta["detail"]["rows"], [[1, "DMDTRG.T", "DMD", "DMDTRG.R", "DMD"]])
         self.assertIn("`X.HORS` (?)", get_code_dependencies("R"))  # hors des zones de donnees
 
     def test_code_dependencies_keep_each_schema_apart(self) -> None:

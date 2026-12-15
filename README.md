@@ -575,7 +575,8 @@ d'une cible par `target_application_code` (une table finale n'est jamais source)
 garde que les tables traversees, chacune sous son nom `SCHEMA.TABLE` (SDESTG.T, SDETRG.T et la
 vue SDEINT.V_T sont trois noeuds) et la zone de son schema ; un nom sans schema ambigu est refuse. Une table alimentant seulement une autre colonne d'une table
 intermediaire n'y entre pas, la ou le lignage declare la compte. Les deux partagent leur texte
-et leur graphe (`vivia/lineage/tables.py`) ; le titre dit d'ou vient le lignage.
+et leur graphe (`vivia/lineage/tables.py`), dont le bouton « Tableau » montre les liens
+(niveau, source, cible et leurs zones ; tri, filtre, CSV) ; le titre dit d'ou vient le lignage.
 
 ```sh
 docker compose -f docker/oracle-test/docker-compose.yml up -d   # Oracle Free, schemas zone+type

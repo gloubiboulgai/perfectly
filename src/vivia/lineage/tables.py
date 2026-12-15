@@ -1,14 +1,17 @@
 """Lignage au niveau table, commun a get_dependencies (declare : V_M_TRAC_DATA) et a
 get_code_dependencies (le lignage colonne du code, ramene aux tables) : niveaux depuis une
-table, texte coupe au budget du modele, graphe complet pour l'utilisateur. Le titre nomme
-l'origine du lignage : les deux outils se comparent sur la meme forme."""
+table, texte coupe au budget du modele, graphe complet pour l'utilisateur et ses liens en
+tableau a cote. Le titre nomme l'origine du lignage : les deux outils se comparent sur la meme
+forme."""
 
 from collections import defaultdict
 
+from vivia import display
 from vivia.display import Display, lineage
 from vivia.oracle.format import MAX_CHARS
 
 SHOWN = 30  # noms au plus par ligne du texte
+LINK_COLUMNS = ["niveau", "source", "zone source", "cible", "zone cible"]
 
 
 def walk(table: str, links: list[tuple[str, str]], upstream: bool) -> dict[str, int]:
@@ -34,8 +37,9 @@ def report(
     table: str, links: list[tuple[str, str]], zones: dict[str, str], upstream: bool, origin: str
 ) -> Display:
     """Tables par niveau, les extremites d'abord, coupees au budget du modele ; tout le lignage
-    va au graphe montre a l'utilisateur. `links` : (source, cible) ; `origin` : d'ou vient le
-    lignage, dans le titre (« V_M_TRAC_DATA », « le code »)."""
+    va au graphe montre a l'utilisateur, et au tableau de ses liens (niveau d'un lien : celui de
+    sa table la plus lointaine). `links` : (source, cible) ; `origin` : d'ou vient le lignage,
+    dans le titre (« V_M_TRAC_DATA », « le code »)."""
     levels = walk(table, links, upstream)
     if len(levels) == 1:
         empty = "Aucune source" if upstream else "Aucune table alimentee"
@@ -65,4 +69,7 @@ def report(
 
     order = sorted(levels, key=lambda n: (levels[n], n))
     nodes = [{"id": n, "zone": zones.get(n), "level": levels[n]} for n in order]
-    return lineage("\n".join(lines), title, nodes, kept, upstream)
+    rows = [(max(levels[s], levels[t]), s, zones.get(s), t, zones.get(t)) for s, t in kept]
+    text = "\n".join(lines)
+    detail = display.table(text, title, LINK_COLUMNS, sorted(rows, key=lambda row: row[0]))
+    return lineage(text, title, nodes, kept, upstream, detail)

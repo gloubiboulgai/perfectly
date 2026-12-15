@@ -128,6 +128,14 @@ class OperationToolsTests(unittest.TestCase):
         self.assertIn(["W_AGG", "W_AGG"], links)  # se relit : garde pour l'app
         self.assertIn(["REF", "TIERS"], links)
         self.assertIn(["TIERS", "REF"], links)
+        detail = result.meta["detail"]  # les memes liens, en tableau
+        self.assertEqual(detail["title"], result.meta["title"])
+        columns = ["niveau", "source", "zone source", "cible", "zone cible"]
+        self.assertEqual(detail["columns"], columns)
+        self.assertEqual(len(detail["rows"]), len(links))
+        self.assertEqual(detail["rows"][0], [1, "COMPTE", "SDA", "F_OPE", "DMD"])
+        self.assertIn([1, "W_AGG", "SDE", "W_AGG", "SDE"], detail["rows"])  # niveau de W_AGG
+        self.assertIn([3, "TIERS", "SDA", "REF", "SDA"], detail["rows"])  # le plus lointain : REF
 
     def test_dependencies_down_reach_the_last_tables(self) -> None:
         result = get_dependencies("TIERS", direction="down")

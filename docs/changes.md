@@ -1,5 +1,14 @@
 # Journal des changements
 
+## 15/12/2026 — get_dependencies et get_code_dependencies : bouton « Tableau »
+
+- Le graphe des deux outils a le bouton « Tableau » de `trace_column` et `find_impacts` : ses
+  liens en tableau (`niveau`, `source`, `zone source`, `cible`, `zone cible`), a trier, filtrer
+  et exporter en CSV, puis « Graphe » pour revenir. Le niveau d'un lien est celui de sa table
+  la plus lointaine.
+- Le CSV du graphe exporte ce tableau, coupe comme lui a 1000 lignes ; il exportait avant tous
+  les liens, sans niveau ni zone.
+
 ## 15/12/2026 — vivia-lineage-build : un run partiel par chaine
 
 - Les arguments de `vivia-lineage-build` sont des chaines, plus des tables cibles :

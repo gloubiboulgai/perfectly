@@ -679,7 +679,13 @@
                 : ""
             }
             <button id="fit">${graph.fit ? "Taille réelle" : "Ajuster"}</button>
-            ${graph.detail ? `<button id="detail" title="Tous les liens, filtres et opérations compris">Tableau</button>` : ""}
+            ${
+              graph.detail
+                ? `<button id="detail" title="${
+                    graph.unit === "colonne" ? "Tous les liens, filtres et opérations compris" : "Les liens, avec leur niveau et leurs zones"
+                  }">Tableau</button>`
+                : ""
+            }
             <button id="csv">CSV</button>
           </div>
           <div class="legend"></div>
@@ -714,7 +720,8 @@
           span.textContent = `${folded} groupe(s) : clic pour déplier`;
           app.querySelector(".legend").append(span);
         }
-        if (graph.detail) {
+        // Le graphe de colonnes ne dessine que les liens de valeur ; celui de tables, tous.
+        if (graph.detail && graph.unit === "colonne") {
           const span = document.createElement("span");
           span.textContent = "Liens de valeur ; filtres et opérations : Tableau";
           app.querySelector(".legend").append(span);

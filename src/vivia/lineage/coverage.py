@@ -359,23 +359,27 @@ def walker(
     """Remonte la chaine d'une colonne : ses liens de valeur et, avec `filters`, les colonnes qui
     choisissent les lignes de chaque table du chemin. Complete (rupture vide) si chaque branche
     arrive a `stop` (par defaut SDATRG/SDAINT) ou a une constante ; sinon, la premiere colonne
-    qui la casse et pourquoi."""
+    qui la casse et pourquoi. Chaque colonne n'est remontee qu'une fois, boucles comprises."""
     memo: dict[str, Chain] = {}
-    active: set[str] = set()  # noeuds en cours : un cycle s'y arrete
+    pending: list[str] = []  # noeuds entres, pas encore memorises : leur boucle est en cours
+    index: dict[str, int] = {}  # leur position dans `pending`
 
-    def walk(node: str) -> tuple[str, frozenset[Guess], bool]:
-        """(rupture, suppositions, vu un noeud en cours) : un resultat pris dans un cycle n'est
-        pas memorise, il serait incomplet."""
+    def walk(node: str) -> tuple[str, frozenset[Guess], int]:
+        """(rupture, suppositions, plus petite position atteinte dans `pending`). Une boucle (T
+        lit T, un filtre sur sa propre table) n'est finie qu'avec son premier noeud entre : il a
+        vu tout ce que voient les autres, son resultat vaut pour tous (Tarjan). Sans cela, rien
+        en aval d'une boucle n'etait memorise, et la remontee doublait a chaque table."""
         if stop(node):
-            return "", frozenset(), False
+            return "", frozenset(), len(pending)
         if node in memo:
-            return *memo[node], False
-        if node in active:
-            return "", frozenset(), True
-        active.add(node)
+            return *memo[node], len(pending)
+        if node in index:
+            return "", frozenset(), index[node]
+        here = index[node] = len(pending)
+        pending.append(node)
         table, column = node.rsplit(".", 1)
         state, detail = states.get(table, {}).get(column, ("", ""))
-        rupture, found, cyclic = "", frozenset[Guess](), False
+        rupture, found, low = "", frozenset[Guess](), here
         links = [v for v in graph.values.get(node, []) if v[0] != node]  # T.A <- T.A : rien
         if state in ("", "source", CONSTANT) and links:
             if filters:
@@ -385,8 +389,8 @@ def walker(
             for source, guesses in links:
                 found |= guesses
                 if source:
-                    broken, more, loop = walk(source)
-                    rupture, found, cyclic = rupture or broken, found | more, cyclic or loop
+                    broken, more, reached = walk(source)
+                    rupture, found, low = rupture or broken, found | more, min(low, reached)
         elif state in ("", "source") and node in graph.values:
             rupture = f"{node} (ne lit qu'elle-meme)"
         elif state:
@@ -395,10 +399,12 @@ def walker(
             rupture = f"{node} (sans source connue)"
         else:
             rupture = f"{node} (lue, jamais ecrite : ecrivain hors corpus)"
-        active.discard(node)
-        if not cyclic:
-            memo[node] = (rupture, found)
-        return rupture, found, cyclic
+        if low == here:  # premier noeud entre de sa boucle, ou hors boucle
+            for done in pending[here:]:
+                memo[done] = (rupture, found)
+                del index[done]
+            del pending[here:]
+        return rupture, found, low
 
     return lambda node: walk(node)[:2]
 

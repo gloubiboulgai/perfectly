@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -263,6 +264,27 @@ class ChainTests(unittest.TestCase):
         }
         chain = cov.chains(cov.upstream(rows), states)
         self.assertEqual(chain["SDETRG.B.X"][0], "SDETRG.C.X (echec : C.F.9 (erreur))")
+
+    def test_each_column_is_climbed_once_even_through_loops(self) -> None:
+        # Chargements incrementaux : T_i lit T_i-1 et filtre sur sa propre cle (NOT EXISTS), une
+        # boucle par table. Sans memoire des boucles, la remontee doublait a chaque table.
+        rows, states = [], {}
+        for i in range(1, 21):
+            source, table = "SDATRG.T0" if i == 1 else f"SDETRG.T{i - 1}", f"SDETRG.T{i}"
+            rows.append(edge_row(f"C.F.{i}", [f"{source}.X", f"{table}.X", "valeur"],
+                                 [f"{source}.K", f"{table}.K", "valeur"],
+                                 [f"{source}.K", f"{table}.*", "jointure"],
+                                 [f"{table}.K", f"{table}.*", "filtre"]))  # fmt: skip
+            states[table] = {"X": ("source", ""), "K": ("source", "")}
+        visits: Counter[str] = Counter()
+
+        def stop(node: str) -> bool:
+            visits[node] += 1
+            return cov.is_end(node)
+
+        walk = cov.walker(cov.upstream(rows), states, filters=True, stop=stop)
+        self.assertEqual(walk("SDETRG.T20.X")[0], "")
+        self.assertLessEqual(max(visits.values()), 6)  # une fois par lien qui y mene
 
     def test_a_column_that_only_reads_itself_breaks_the_chain(self) -> None:
         rows = [

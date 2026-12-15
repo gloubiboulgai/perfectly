@@ -29,6 +29,15 @@ log = logging.getLogger(__name__)
 _SPAN_IDS: ContextVar[tuple[int, int] | None] = ContextVar("phoenix_span_ids", default=None)
 _STARTED = "vivia_phoenix_started_ns"
 _CALLS = "vivia_phoenix_llm_calls"
+_MAX_ATTRIBUTES = 4096
+_CONTENT_TYPES = {
+    "input_text": "text",
+    "output_text": "text",
+    "text": "text",
+    "reasoning": "reasoning",
+    "reasoning_text": "reasoning",
+    "summary_text": "reasoning",
+}
 _PARAMETERS = (
     "temperature",
     "top_p",
@@ -106,19 +115,8 @@ def _message_attributes(messages: list[dict], prefix: str) -> dict:
                 continue
             part_key = f"{key}.contents.{j}.message_content"
             kind = part.get("type", "text")
-            if kind in {
-                "input_text",
-                "output_text",
-                "summary_text",
-                "reasoning_text",
-                "text",
-                "reasoning",
-            }:
-                attrs[f"{part_key}.type"] = (
-                    "reasoning"
-                    if kind in {"reasoning", "reasoning_text", "summary_text"}
-                    else "text"
-                )
+            if kind in _CONTENT_TYPES:
+                attrs[f"{part_key}.type"] = _CONTENT_TYPES[kind]
                 attrs[f"{part_key}.text"] = part.get("text", "")
             elif kind in {"image_url", "input_image"}:
                 url = part.get("image_url", "")
@@ -254,13 +252,51 @@ def _usage_attributes(usage: dict) -> dict:
     return attrs
 
 
+def _llm_attributes(
+    call: dict, output: list[dict], usage: dict, reasons: list[str], details: dict
+) -> dict:
+    error = call.get("error")
+    attributes = {
+        **_message_attributes(call["input"].get("messages", []), SA.LLM_INPUT_MESSAGES),
+        **_message_attributes(output, SA.LLM_OUTPUT_MESSAGES),
+        **_usage_attributes(usage),
+    }
+    for i, tool in enumerate(call["input"].get("tools") or []):
+        attributes[f"llm.tools.{i}.tool.json_schema"] = _dump(tool)
+    # Keep the full JSON and identity even if a long chat exceeds the
+    # SDK's limit for indexed attributes. They are inserted last.
+    attributes.update(
+        {
+            SA.OPENINFERENCE_SPAN_KIND: Kind.LLM.value,
+            SA.LLM_MODEL_NAME: str(call.get("response_model") or call["model"]),
+            SA.LLM_REQUEST_MODEL_NAME: str(call["model"]),
+            SA.LLM_INVOCATION_PARAMETERS: _dump(call["parameters"]),
+            SA.INPUT_VALUE: _dump(call["input"]),
+            SA.INPUT_MIME_TYPE: "application/json",
+            SA.OUTPUT_VALUE: _dump({"messages": output, **({"error": error} if error else {})}),
+            SA.OUTPUT_MIME_TYPE: "application/json",
+            **details,
+            "openwebui.llm.structured_attributes_truncated": len(attributes) + 20 > _MAX_ATTRIBUTES,
+        }
+    )
+    if reasons:
+        attributes[SA.LLM_FINISH_REASON] = ",".join(reasons)
+    # OpenInference n'a pas de convention de TTFT : attribut maison.
+    # Seul le streaming en fournit un ; sans lui, ne rien inventer.
+    if call.get("first_token"):
+        attributes["openwebui.llm.time_to_first_token_ms"] = (
+            call["first_token"] - call["started"]
+        ) / 1_000_000
+    return attributes
+
+
 def _dump(value: object) -> str:
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
 
 
 def _text(value: object) -> str:
     if isinstance(value, list) and all(
-        isinstance(part, dict) and part.get("type") in {"input_text", "output_text", "text"}
+        isinstance(part, dict) and _CONTENT_TYPES.get(part.get("type", "")) == "text"
         for part in value
     ):
         return "\n".join(str(part.get("text", "")) for part in value)
@@ -319,7 +355,7 @@ class Filter:
                     batch=True,
                     set_global_tracer_provider=False,
                     id_generator=ConversationIds(),
-                    span_limits=SpanLimits(max_attributes=4096),
+                    span_limits=SpanLimits(max_attributes=_MAX_ATTRIBUTES),
                 ).get_tracer(__name__),
             )
         return self._tracer
@@ -560,52 +596,20 @@ class Filter:
                 reasons = [message["finish_reason"]] if message.get("finish_reason") else []
             error = call.get("error")
             failed |= bool(error)
-            attributes = {
-                **_message_attributes(call["input"].get("messages", []), SA.LLM_INPUT_MESSAGES),
-                **_message_attributes(output, SA.LLM_OUTPUT_MESSAGES),
-                **_usage_attributes(usage),
+            details = {
+                **common,
+                "openwebui.llm.sequence": count,
+                "openwebui.llm.completed": completed,
+                "openwebui.llm.output_source": "stream_filter" if observed else "outlet",
+                "openwebui.message.id": str(message.get("id") or metadata.get("message_id") or ""),
             }
-            for i, tool in enumerate(call["input"].get("tools") or []):
-                attributes[f"llm.tools.{i}.tool.json_schema"] = _dump(tool)
-            # Keep the full JSON and identity even if a long chat exceeds the
-            # SDK's limit for indexed attributes. They are inserted last.
-            attributes.update(
-                {
-                    **common,
-                    SA.OPENINFERENCE_SPAN_KIND: Kind.LLM.value,
-                    SA.LLM_MODEL_NAME: str(call.get("response_model") or call["model"]),
-                    SA.LLM_REQUEST_MODEL_NAME: str(call["model"]),
-                    SA.LLM_INVOCATION_PARAMETERS: _dump(call["parameters"]),
-                    SA.INPUT_VALUE: _dump(call["input"]),
-                    SA.INPUT_MIME_TYPE: "application/json",
-                    SA.OUTPUT_VALUE: _dump(
-                        {"messages": output, **({"error": error} if error else {})}
-                    ),
-                    SA.OUTPUT_MIME_TYPE: "application/json",
-                    "openwebui.llm.sequence": count,
-                    "openwebui.llm.completed": completed,
-                    "openwebui.llm.output_source": "stream_filter" if observed else "outlet",
-                    "openwebui.llm.structured_attributes_truncated": len(attributes) + 20 > 4096,
-                    "openwebui.message.id": str(
-                        message.get("id") or metadata.get("message_id") or ""
-                    ),
-                }
-            )
-            if reasons:
-                attributes[SA.LLM_FINISH_REASON] = ",".join(reasons)
-            # OpenInference n'a pas de convention de TTFT : attribut maison.
-            # Seul le streaming en fournit un ; sans lui, ne rien inventer.
-            if call.get("first_token"):
-                attributes["openwebui.llm.time_to_first_token_ms"] = (
-                    call["first_token"] - call["started"]
-                ) / 1_000_000
             span = self._span(
                 f"llm.call.{count}",
                 scope,
                 ("llm", parent.get_span_context().span_id, call["id"]),
                 context=trace.set_span_in_context(parent, Context()),
                 start_time=call["started"],
-                attributes=attributes,
+                attributes=_llm_attributes(call, output, usage, reasons, details),
             )
             if error:
                 span.set_status(trace.Status(trace.StatusCode.ERROR, _dump(error)))

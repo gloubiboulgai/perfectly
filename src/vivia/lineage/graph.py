@@ -23,7 +23,7 @@ from typing import NamedTuple
 from vivia.display import Display, lineage, table
 from vivia.lineage import FILTER, JOIN, TABLE, VALUE
 from vivia.oracle.format import MAX_CHARS, markdown_table
-from vivia.oracle.framework import DATA_SCHEMAS, base_name
+from vivia.oracle.framework import DATA_SCHEMAS, VARIANT_SUFFIX, base_name
 
 GRAPH = Path("artifacts/lineage/edges.csv")
 VIEW = "VUE"  # `chain` d'une arete issue du texte d'une vue (`flow` = SCHEMA.VUE)
@@ -98,14 +98,20 @@ def _table(node: str) -> str:
 
 
 def _named(table: str, graph: Graph) -> list[str]:
-    """Les tables du graphe que designe `table`, avec ou sans schema. Le build replie une vue
-    d'interface sur sa table : absente du graphe, elle designe les tables de son nom commun dans
-    sa zone (SDEINT.V_T$C -> SDETRG.T). Un schema ecrit n'est jamais remplace par un autre."""
+    """Les tables du graphe que designe `table`, avec ou sans schema. Le build ramene une
+    variante (SDATRG.T$V) a sa table et replie une vue d'interface (SDEINT.V_T$C) sur la sienne :
+    absente du graphe, une variante designe la table de son schema, une vue celles de son nom
+    commun dans sa zone. Un schema ecrit n'est jamais remplace par un autre hors de ces cas."""
     found = [t for t in graph.tables if t == table or t.endswith("." + table)]
     schema, _, bare = table.rpartition(".")
-    base = base_name(table)
-    if found or base == bare or (schema and not schema.endswith("INT")):
+    if found:
         return found
+    if schema and not schema.endswith("INT"):
+        same = f"{schema}.{re.sub(VARIANT_SUFFIX, '', bare)}"  # NOSONAR
+        return [same] if same in graph.tables else []
+    base = base_name(table)
+    if base == bare:
+        return []
     return [t for t in graph.tables if t.startswith(schema[:3]) and t.endswith("." + base)]
 
 

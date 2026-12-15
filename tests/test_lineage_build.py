@@ -133,12 +133,12 @@ class Inline:
         return map(fn, items)
 
 
-def run_build(folder: Path, ops: list[tuple], *flags: str) -> None:
+def run_build(folder: Path, ops: list[tuple], *flags: str, columns: dict = COLUMNS) -> None:
     """`vivia-lineage-build` sans base ni processus, sorties dans `folder`."""
     with (
         mock.patch.object(build, "REPORT", folder / "report.jsonl"),
         mock.patch.object(build, "GRAPH", folder / "edges.csv"),
-        mock.patch.object(build, "load", lambda cibles, limit: (ops, COLUMNS)),
+        mock.patch.object(build, "load", lambda cibles, limit: (ops, columns)),
         mock.patch.object(build, "ProcessPoolExecutor", Inline),
         mock.patch.object(sys, "argv", ["vivia-lineage-build", *flags]),
     ):
@@ -210,6 +210,21 @@ class MainTests(unittest.TestCase):
         )
         self.assertNotIn("TMP_X", COLUMNS["SDEINT"])  # le dictionnaire d'origine est intact
 
+    def test_the_report_and_the_graph_name_a_variant_by_its_table(self) -> None:
+        columns = COLUMNS | {"SDATRG": {"T": {"A": "NUMBER"}, "T$V": {"A": "NUMBER"}}}
+        fill = "INSERT INTO SDATRG.T$V (A) SELECT A FROM SDATRG.T"
+        ops = [
+            ("CH", "F1", 1, None, "SDATRG.T$V", fill),
+            ("CH", "F2", 1, None, "T", "INSERT INTO T (A) SELECT A FROM SDATRG.T$V"),
+        ]
+        run_build(self.out, ops, columns=columns)
+        self.assertEqual([r["aretes"] for r in self.report()], [
+            [],  # SDATRG.T -> SDATRG.T$V : la table dans elle-meme
+            [["SDATRG.T.A", "SDETRG.T.A", "valeur"]],
+        ])  # fmt: skip
+        edges = (self.out / "edges.csv").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(edges[1:], ["SDATRG.T.A,SDETRG.T.A,CH,F2,1,valeur"])
+
     def test_a_full_run_writes_the_graph_a_partial_one_does_not(self) -> None:
         sql = "INSERT INTO T (A) SELECT ID_TIERS FROM V_P_TIERS"
         run_build(self.out, [("CH", "F1", 2, None, "T", sql)], "T")
@@ -246,6 +261,37 @@ class FoldViewsTests(unittest.TestCase):
             read("SDETRG.T.A", "DMDTRG.R.*", "jointure"),
             read("SDEINT.V_MID.X", "DMDTRG.R.N"),
         ])  # fmt: skip
+
+
+class SameTablesTests(unittest.TestCase):
+    def test_a_variant_of_a_table_takes_the_name_of_the_table(self) -> None:
+        build.init({
+            "SDATRG": {"T": {"A": "NUMBER"}, "T$V": {"A": "NUMBER"}, "U$V": {"A": "NUMBER"}},
+            "SDEINT": {"V_T": {"A": "NUMBER"}, "V_T$C": {"A": "NUMBER"}},
+        })  # fmt: skip
+        row = {
+            "aretes": [
+                ["SDATRG.T$V.A", "SDETRG.R.A", "valeur"],
+                ["SDATRG.T$CV.A", "SDETRG.R.*", "filtre"],
+                ["SDATRG.T.A", "SDATRG.T$V.A", "valeur"],  # la variante chargee depuis sa table
+                ["SDATRG.T.A", "SDATRG.T.A", "valeur"],  # une vraie boucle : T lit T
+                ["SDATRG.U$V.A", "SDETRG.R.B", "valeur"],  # pas de table U : reste
+                ["SDEINT.V_T$C.A", "SDETRG.R.C", "valeur"],  # vue d'interface : fold_views
+            ],
+            "ecrites_sans_source": [["SDATRG.T$V.B", "constante", "1"]],
+            "statut": "ok",
+        }
+        same = build.same_tables(row)
+        self.assertEqual(same["aretes"], [
+            ["SDATRG.T.A", "SDETRG.R.A", "valeur"],
+            ["SDATRG.T.A", "SDETRG.R.*", "filtre"],
+            ["SDATRG.T.A", "SDATRG.T.A", "valeur"],
+            ["SDATRG.U$V.A", "SDETRG.R.B", "valeur"],
+            ["SDEINT.V_T$C.A", "SDETRG.R.C", "valeur"],
+        ])  # fmt: skip
+        self.assertEqual(same["ecrites_sans_source"], [["SDATRG.T.B", "constante", "1"]])
+        self.assertNotIn("par_position", same)  # une cle absente le reste
+        self.assertEqual(build.same_tables(same), same)  # deja traitee : inchangee
 
 
 class LoadTests(unittest.TestCase):

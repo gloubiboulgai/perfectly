@@ -131,6 +131,10 @@ flowchart LR
   filtre de la vue (`$C` : lignes courantes) devient un filtre de chaque opération qui la lit. Une
   vue que rien ne lit disparaît : sa table la représente. Les outils acceptent son nom et le
   lisent comme celui de la table, dans sa zone. Les autres vues restent des nœuds.
+- Une **variante de table** (`SDATRG.T$V`, `T$C`, `T$CV`, quand `SDATRG.T` existe aussi) porte le
+  nom de sa table, dans le rapport comme dans le graphe : un seul nœud pour les deux. L'analyse lit
+  la variante avec ses propres colonnes ; le nom change après. Un lien de la table vers sa variante
+  (la variante chargée depuis sa table) disparaît, ce n'est pas une boucle « T lit T ».
 - Chaque nom est mis sous la forme `SCHEMA.TABLE.COLONNE`. Une même colonne doit avoir le même
   nom dans toutes les opérations, sinon les sauts ne se relient pas.
 - `trace_column` et `find_impacts` parcourent le graphe niveau par niveau. Les boucles des

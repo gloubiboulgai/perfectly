@@ -15,8 +15,10 @@ ZONES = ("SDA", "SDE", "DMD", "SIN", "SIG")
 DATA_SCHEMAS = f"^({'|'.join(ZONES)})(STG|TRG|INT)$"  # pour REGEXP_LIKE(owner, ...)  # NOSONAR
 
 # Dans un *INT, la vue d'interface V_X et ses variantes V_X$C, $V, $CV exposent la table X.
+# Hors d'un *INT aussi, X$C, X$V, X$CV sont des variantes de X (SDATRG.T et SDATRG.T$V).
 VIEW_VARIANTS = ("$C", "$V", "$CV")
-VIEW_AFFIXES = r"^V_|\$(C|V|CV)$"  # regex Python et Oracle (REGEXP_REPLACE)  # NOSONAR
+VARIANT_SUFFIX = r"\$(C|V|CV)$"  # NOSONAR
+VIEW_AFFIXES = rf"^V_|{VARIANT_SUFFIX}"  # regex Python et Oracle (REGEXP_REPLACE)  # NOSONAR
 _WORK_PREFIX = r"^C[0X]\$"  # C0$X, CX$X : tables de travail de X  # NOSONAR
 
 # `$` est un caractere d'identifiant Oracle valide : il apparait dans des noms reels (T$, P_X$1).

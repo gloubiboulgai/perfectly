@@ -19,7 +19,7 @@ from typing import NamedTuple
 from sqlglot import exp
 
 from vivia.lineage import CONSTANT, FILTER, JOIN, TABLE, UNRESOLVED, VALUE, build, prepare
-from vivia.lineage.build import ALL, LOAD_SECONDS, REPORT, op_id, state, target_of
+from vivia.lineage.build import ALL, LOAD_SECONDS, REPORT, op_id, same_table, state, target_of
 from vivia.lineage.graph import GRAPH, VIEW
 from vivia.oracle import client, framework
 from vivia.oracle.framework import base_name
@@ -254,7 +254,7 @@ def column_states(rows: list[dict], columns: dict) -> States:
     failed: dict[str, set[str]] = {}  # table -> operations non analysees qui l'ecrivent
     for r in rows:
         if r["statut"].startswith(FAILED):
-            if "." in (table := target_of(r["cible"])):
+            if "." in (table := same_table(target_of(r["cible"]))):
                 fed.setdefault(table, set())
                 failed.setdefault(table, set()).add(f"{r['op']} ({r['statut']})")
             continue
@@ -498,7 +498,7 @@ def writes(row: dict) -> set[str]:
     """Tables qu'ecrit une ligne du rapport : celles de ses liens, ou sa cible si elle n'est pas
     analysee. Etat `build.init` requis."""
     if row["statut"].startswith(FAILED):
-        table = target_of(row["cible"])
+        table = same_table(target_of(row["cible"]))
         return {table} if "." in table else set()
     targets = [t for _, t, _ in row.get("aretes", ())]
     targets += [t for t, _, _ in row.get("ecrites_sans_source", ())]

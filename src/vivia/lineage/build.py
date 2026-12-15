@@ -29,7 +29,7 @@ from sqlglot.schema import ensure_schema
 from vivia.lineage import TABLE, default_table, lineage
 from vivia.lineage.graph import ANY, FILTERS, GRAPH, VIEW, Edge
 from vivia.oracle import client, framework
-from vivia.oracle.framework import base_name, mask_templates, strip_noise
+from vivia.oracle.framework import VARIANT_SUFFIX, base_name, mask_templates, strip_noise
 
 REPORT = Path("artifacts/lineage/report.jsonl")
 ALL = 10_000_000
@@ -148,6 +148,42 @@ def qualify_node(node: str) -> str:
         return node
     table = target_of(path[-1]) if path else ""
     return f"{table}.{column}" if "." in table else node
+
+
+def same_table(table: str) -> str:
+    """SCHEMA.T$C, T$V ou T$CV -> SCHEMA.T quand le dictionnaire porte aussi SCHEMA.T : une
+    variante d'une table est cette table (SDATRG.T et SDATRG.T$V, un seul noeud). Pas dans un
+    *INT, dont les vues d'interface sont repliees par `fold_views`. Etat `init` requis."""
+    schema, _, name = table.rpartition(".")
+    base = re.sub(VARIANT_SUFFIX, "", name)  # NOSONAR
+    if base == name or schema.endswith("INT") or schema not in state["owners"].get(base, ()):
+        return table
+    return f"{schema}.{base}"
+
+
+def same_tables(row: dict) -> dict:
+    """La ligne du rapport, chaque variante de table sous le nom de sa table (`same_table`). Un
+    lien que cela ramene dans sa propre table (T -> T$V, la variante chargee depuis sa table)
+    disparait : ce n'est pas une boucle T lit T. Sur une ligne deja traitee, ne change rien."""
+
+    def same(node: str) -> str:
+        table, _, column = node.rpartition(".")
+        return f"{same_table(table)}.{column}"
+
+    edges = {
+        (same(s), same(t), kind): None
+        for s, t, kind in row.get("aretes", ())
+        if _table(s) == _table(t) or _table(same(s)) != _table(same(t))
+    }
+    unsourced = {
+        (same(t), kind, expr): None for t, kind, expr in row.get("ecrites_sans_source", ())
+    }
+    names = {
+        "aretes": [list(a) for a in edges],
+        "ecrites_sans_source": [list(u) for u in unsourced],
+        "par_position": sorted({same(n) for n in row.get("par_position", ())}),
+    }
+    return row | {k: v for k, v in names.items() if k in row}
 
 
 def short_error(err: Exception) -> str:
@@ -444,7 +480,7 @@ def main() -> None:
             out.flush()  # rien n'est perdu si le script s'arrete : --resume reprend
             if i % 100 == 0:
                 print(f"  {i}/{len(jobs)}", file=sys.stderr)
-    rows = expand_stars(rows, ops, columns, args.j)
+    rows = [same_tables(r) for r in expand_stars(rows, ops, columns, args.j)]
     REPORT.write_text(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8"
     )

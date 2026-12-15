@@ -713,7 +713,11 @@ noms qualifies `SCHEMA.TABLE.COLONNE` par le dictionnaire) lu par `trace_column`
 `find_impacts`. Chaque vue d'interface (`SDEINT.V_T`, `V_T$C`, `$V`, `$CV`, dont le texte lit la
 table de meme nom commun) y est repliee sur sa table (`fold_views`) : ce qui la lit lit
 `SDETRG.T`, ses filtres passent a ses lecteurs, et une vue que rien ne lit disparait. Les autres
-vues restent des noeuds ; `report.jsonl` garde toutes les vues, pour la couverture.
+vues restent des noeuds ; `report.jsonl` garde toutes les vues, pour la couverture. Hors d'un
+`*INT`, une variante `T$C`, `T$V` ou `T$CV` d'une table qui existe aussi sans suffixe dans le meme
+schema (`SDATRG.T` et `SDATRG.T$V`) porte le nom de la table dans `report.jsonl` comme dans
+`edges.csv` (`same_tables`, apres l'analyse, qui lit la variante avec ses propres colonnes) ; un
+lien de la table vers sa variante disparait.
 Le rapport est ecrit au fil de l'eau : `vivia-lineage-build --resume` reprend apres un arret : il saute les operations reussies et refait celles en erreur
 (utile apres une correction du parseur) ou ecrites dans un format plus ancien. Une operation
 sans table cible est analysee si c'est un `INSERT`/`MERGE`, sinon marquee `sans_cible`. Les blocs

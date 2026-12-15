@@ -80,6 +80,7 @@ class GraphTests(unittest.TestCase):
     def test_an_interface_view_names_the_table_the_build_folded_it_into(self) -> None:
         self.assertIn("Sources de `SDETRG.T.A`", trace_column("SDEINT.V_T$C.A"))
         self.assertIn("Sources de `SDETRG.T.A`", trace_column("V_T$C.A"))
+        self.assertIn("Sources de `SDETRG.T.A`", trace_column("SDETRG.T$V.A"))  # variante
         self.assertIn("absente du graphe", trace_column("DMDINT.V_T$C.A"))  # pas dans sa zone
         self.assertIn("absente du graphe", trace_column("SDESTG.T.A"))  # schema ecrit garde
 

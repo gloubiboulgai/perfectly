@@ -256,21 +256,25 @@ def _analyze(op: tuple) -> dict:
             "secondes": _since(start),
         }
     # Le graphe ; a part, les colonnes ecrites sans source (constante, expression non suivie).
-    aretes = {
-        (qualify_node(e["source"]), qualify_node(e["target"]), e["kind"]): None
-        for e in edges
-        if e["kind"] in ANY
-    }
-    unsourced = {(qualify_node(e["target"]), e["kind"], e["source"]): None for e in edges}
+    aretes: dict[tuple[str, str, str], None] = {}
+    unsourced: dict[tuple[str, str, str], None] = {}
+    positional: set[str] = set()
     # Tables supposees (cible comprise) -> candidats, la retenue en premier.
     guesses = {target: candidates} if candidates else {}
     for e in edges:
+        source, dest, kind = e["source"], qualify_node(e["target"]), e["kind"]
+        if kind in ANY:
+            aretes[qualify_node(source), dest, kind] = None
+        else:
+            unsourced[dest, kind, source] = None
+        if e.get("par_position"):
+            positional.add(dest)
         guesses |= e.get("suppose", {})
     return out | {
         "aretes": [list(a) for a in aretes],
-        "ecrites_sans_source": [list(u) for u in unsourced if u[1] not in ANY],
+        "ecrites_sans_source": [list(u) for u in unsourced],
         "suppositions": guesses,
-        "par_position": sorted({qualify_node(e["target"]) for e in edges if e.get("par_position")}),
+        "par_position": sorted(positional),
         "statut": "ok" if edges else ("vide" if target else "sans_cible"),
         "secondes": _since(start),
     }

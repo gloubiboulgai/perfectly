@@ -100,3 +100,14 @@ def strip_noise(sql: str) -> str:
 def operations() -> str:
     """Toutes les operations (`OPERATIONS`), avec `OPERATION_COLUMNS`."""
     return select(OPERATIONS, OPERATION_COLUMNS)
+
+
+def current_operations(where: str, *, count_lines: bool = False) -> str:
+    """Operations en vigueur avec leur SQL ou son nombre de lignes. `where` est un predicat
+    fixe de l'outil, les valeurs passent par des binds."""
+    detail = "REGEXP_COUNT(operation, CHR(10)) + 1" if count_lines else "operation"
+    return (
+        "SELECT chain_name, flow_name, operation_nr, operation_description, target_table, "
+        f"{detail} FROM ({operations()}) WHERE validity_end_date > SYSDATE AND {where} "
+        "ORDER BY chain_name, flow_name, operation_nr"
+    )

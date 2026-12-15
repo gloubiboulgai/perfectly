@@ -104,12 +104,9 @@ def chat(
         except httpx.HTTPError as err:
             status, detail = failure(err)
             # Plus le temps d'un nouvel essai, ou l'echeance a coupe celui-ci.
-            over = (
-                transient(status)
-                and deadline is not None
-                and time.monotonic() + (wait or 0) >= deadline
-            )
-            delay = wait if transient(status) and not over else None
+            retryable = transient(status)
+            over = retryable and deadline is not None and time.monotonic() + (wait or 0) >= deadline
+            delay = wait if retryable and not over else None
             duree = round(time.monotonic() - start, 2)
             log.warning(
                 "%s : %s en %.1f s, %s (tentative %d/%d) : %s",

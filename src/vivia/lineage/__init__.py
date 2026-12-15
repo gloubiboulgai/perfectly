@@ -174,9 +174,9 @@ def lineage(
                 table.set("this", exp.to_identifier(found[1]))
                 if candidates:
                     guesses[_unmask(".".join(found))] = [_unmask(c) for c in candidates]
-        out = _name(stmt.this.find(exp.Table))
+        out = _name(written)
         if not columns:
-            skip = {out} | {c.alias_or_name.upper() for c in stmt.find_all(exp.CTE)}
+            skip = {out} | ctes
             edges |= {
                 (s, out): VALUE for s in map(_name, stmt.find_all(exp.Table)) if s not in skip
             }
@@ -197,8 +197,7 @@ def lineage(
         # INSERT : Oracle range le i-eme SELECT dans la i-eme colonne (de la liste, sinon de la
         # table), quels que soient les alias. SELECT seul ecrit par l'outil ETL, ou vue
         # (`Create`) : `_by_name`.
-        into = stmt.this.find(exp.Table)
-        names = mapping.column_names(into) if into else []
+        names = mapping.column_names(written) if written else []
         by_name = isinstance(stmt, exp.Create) and not cols and bool(names)
         if by_name:
             selected = [sel.alias_or_name.upper() for sel in query.selects]
@@ -215,7 +214,7 @@ def lineage(
         if "*" in keys and not by_name:  # un `*` non developpe couvre un nombre inconnu de
             keys = keys[: keys.index("*") + 1]  # colonnes : la suite ne se range plus
         nodes = _nodes(query, mapping, keys)
-        written = {}  # expression du SELECT -> colonne cible
+        targets: dict[int, str] = {}  # expression du SELECT -> colonne cible
         for key, col, sel in zip(keys, cols, query.selects, strict=False):
             # Un `*` non developpe alimente des colonnes inconnues de la cible : lien de table.
             if key == "*":
@@ -224,14 +223,14 @@ def lineage(
                 dst, kind = f"{out}.{_unmask(col)}", VALUE
             else:
                 continue
-            written[id(sel)] = dst
+            targets[id(sel)] = dst
             sources = list(_leaves(nodes[key], root=True)) if key in nodes else []
             for src in sources:
                 edges.setdefault((src, dst), kind)
             if not sources and kind == VALUE:
                 text, kind = _unsourced(sel.unalias())
                 edges.setdefault((text, dst), kind)
-        found, missed = _filter_sources(query, mapping, written)
+        found, missed = _filter_sources(query, mapping, targets)
         for src, dst, kind in found:
             if src.rsplit(".", 1)[0] != out:  # MERGE ON / UPDATE WHERE sur la cible elle-meme
                 edges.setdefault((src, dst or f"{out}.*"), kind)
@@ -272,12 +271,12 @@ def _leaves(node: Node, column: str = "", root: bool = False) -> Iterator[str]:
 
 
 def _filter_sources(
-    query: exp.Query, schema: Schema, written: dict[int, str]
+    query: exp.Query, schema: Schema, targets: dict[int, str]
 ) -> tuple[set[tuple[str, str, str]], set[str]]:
     """Colonnes lues pour choisir les lignes (WHERE, ON, GROUP BY, HAVING, QUALIFY, sous-requete
     d'un EXISTS ou d'un IN), suivies jusqu'aux tables : (source, cible, nature `filtre` ou
     `jointure`) ; a part, le texte de celles qu'on ne sait pas suivre. La cible est la colonne
-    de `written` ({id d'une expression du SELECT: colonne}) dont une sous-requete lit la source,
+    de `targets` ({id d'une expression du SELECT: colonne}) dont une sous-requete lit la source,
     sinon "" (toute la table). Un echec ne coute que les filtres, et il est signale."""
     found: set[tuple[str, str, str]] = set()
     missed: set[str] = set()
@@ -292,7 +291,7 @@ def _filter_sources(
                 table = col.table or (next(iter(scope.sources)) if len(scope.sources) == 1 else "")
                 named = exp.column(col.name, table=table)
                 sources = list(_column_sources(named, scope, schema)) if table else []
-                dst = next((written[id(a)] for a in _ancestors(col) if id(a) in written), "")
+                dst = next((targets[id(a)] for a in _ancestors(col) if id(a) in targets), "")
                 found.update((src, dst, kind) for src in sources)
                 if not sources:
                     missed.add(" ".join(MASKED.sub(r"#\1#", col.sql(dialect="oracle")).split()))

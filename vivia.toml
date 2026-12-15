@@ -118,6 +118,9 @@ SUBAGENTS_SYSTEM_PROMPT_FILE = "src/openwebui/prompts/subagent.md"
 path = "src/openwebui/skills/oracle-elt"
 public = true
 
+[model_defaults]
+is_active = true
+
 # Outils integres d'Open WebUI, communs a tous les [[models]] (fusionne sous chacun, le modele
 # l'emporte sur une meme clef). Chaque categorie est ecrite : une categorie absente reste active,
 # et retirer une ligne ne change pas la valeur deja en base. `skills` donne view_skill et
@@ -164,7 +167,6 @@ notifications = false
 [[models]]
 id = "qwen3:8b"
 name = "qwen3:8b"
-is_active = true
 meta = { description = "Qwen3 8B + tools MCP vivia (HA)", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt"] }
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/agent.md"
@@ -174,7 +176,6 @@ system_prompt = "src/openwebui/prompts/agent.md"
 [[models]]
 id = "qwen/qwen3.8-27b"
 name = "qwen/qwen3.8-27b"
-is_active = true
 meta = { description = "Qwen3.8 27B (OpenRouter) + tools MCP vivia (HA)", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt"] }
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/agent.md"
@@ -186,7 +187,6 @@ system_prompt = "src/openwebui/prompts/agent.md"
 [[models]]
 id = "qwen/qwen3.6-35b-a3b"  # OpenRouter ; le base_model_id de vivia-dwh, vivia-ai et osiria
 name = "qwen/qwen3.6-35b-a3b"
-is_active = true
 public = true
 meta = { hidden = true }
 
@@ -198,7 +198,6 @@ meta = { hidden = true }
 id = "vivia-dwh"
 base_model_id = "qwen/qwen3.6-35b-a3b"
 name = "Vivia HA"
-is_active = true
 public = true
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/agent.md"
@@ -213,7 +212,6 @@ skillIds = ["oracle-elt"]
 id = "vivia-ai"
 base_model_id = "qwen/qwen3.6-35b-a3b"
 name = "Vivia AI"
-is_active = true
 public = true
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/agent.md"
@@ -231,7 +229,6 @@ skillIds = ["oracle-elt"]
 id = "osiria"
 base_model_id = "qwen/qwen3.6-35b-a3b"  # comme vivia-dwh et vivia-ai
 name = "Osiria"
-is_active = true
 editors = ["osiria"]
 
 [[functions]]

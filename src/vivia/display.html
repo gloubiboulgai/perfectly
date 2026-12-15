@@ -234,22 +234,19 @@
     <script>
       // --- pont MCP Apps ---
 
-      let lastId = 0;
-      const pending = new Map();
+      const INIT_ID = 1; // seule requete sortante
+      let initialized = false;
       const send = (msg) => window.parent.postMessage({ jsonrpc: "2.0", ...msg }, "*");
-      const request = (method, params) =>
-        new Promise((resolve) => {
-          pending.set(++lastId, resolve);
-          send({ id: lastId, method, params });
-        });
 
       window.addEventListener("message", (event) => {
         const msg = event.data;
         if (event.source !== window.parent || !msg || msg.jsonrpc !== "2.0") return;
         if (msg.method === undefined) {
-          // reponse a une de nos requetes
-          pending.get(msg.id)?.(msg.result || {});
-          pending.delete(msg.id);
+          if (msg.id !== INIT_ID || initialized) return;
+          initialized = true;
+          context(msg.result?.hostContext || {});
+          send({ method: "ui/notifications/initialized", params: {} });
+          sizes.observe(document.documentElement);
           return;
         }
         if (msg.method === "ui/notifications/tool-result") show(msg.params || {});
@@ -330,13 +327,6 @@
       // --- tableau ---
 
       const PAGE = 25;
-      let table = null; // {title, columns, rows, cut, view, sort, page, back}
-
-      // `back` : retour au graphe, pour le tableau de detail d'un lignage.
-      function showTable({ title, columns, rows, cut }, back = null) {
-        table = { title, columns, rows, cut, view: rows, sort: null, page: 0, back };
-        filterTable("");
-      }
 
       const isNum = (v) => typeof v === "number" || (typeof v === "string" && v.trim() !== "" && !isNaN(v));
 
@@ -347,79 +337,75 @@
         return String(a).localeCompare(String(b), "fr", { numeric: true });
       }
 
-      function filterTable(text) {
-        const needle = text.toLowerCase();
-        const { rows, sort } = table;
-        table.view = needle
-          ? rows.filter((r) => r.some((v) => v !== null && String(v).toLowerCase().includes(needle)))
-          : rows.slice();
-        if (sort) table.view.sort((a, b) => sort.dir * compare(a[sort.col], b[sort.col]));
-        table.page = 0;
-        renderTable(text);
-      }
-
-      function renderTable(text) {
-        const { columns, rows, cut, view, sort, page } = table;
-        const pages = Math.max(1, Math.ceil(view.length / PAGE));
-        const total = view.length === rows.length ? `${rows.length}` : `${view.length} / ${rows.length}`;
+      // `back` : retour au graphe, pour le tableau de detail d'un lignage.
+      function showTable({ title, columns, rows, cut }, back = null) {
         app.className = "";
         app.innerHTML = `
           <div class="bar">
             <input id="q" placeholder="Filtrer…" aria-label="Filtrer les lignes">
-            <span class="count">${total} ligne(s)${cut ? " — résultat coupé" : ""}</span>
-            ${table.back ? `<button id="back">Graphe</button>` : ""}
+            <span class="count"></span>
+            ${back ? `<button id="back">Graphe</button>` : ""}
             <button id="csv">CSV</button>
           </div>
           <div class="wrap"><table><thead><tr></tr></thead><tbody></tbody></table></div>
           <div class="pages">
             <button id="prev" aria-label="Page précédente">‹</button>
-            <span class="count">${page + 1} / ${pages}</span>
+            <span class="count"></span>
             <button id="next" aria-label="Page suivante">›</button>
           </div>`;
-        app.prepend(...header(table.title));
+        app.prepend(...header(title));
         const q = app.querySelector("#q");
-        q.value = text;
-        q.oninput = () => {
-          filterTable(q.value);
-          app.querySelector("#q").focus();
-        };
-        app.querySelector("#csv").onclick = () => csv([columns, ...table.view]);
-        app.querySelector("#back")?.addEventListener("click", table.back);
-        const prev = app.querySelector("#prev"),
-          next = app.querySelector("#next");
-        prev.disabled = page === 0;
-        next.disabled = page >= pages - 1;
-        prev.onclick = () => {
-          table.page--;
-          renderTable(q.value);
-        };
-        next.onclick = () => {
-          table.page++;
-          renderTable(q.value);
-        };
+        const prev = app.querySelector("#prev"), next = app.querySelector("#next");
+        const head = app.querySelector("thead tr"), body = app.querySelector("tbody");
+        let view = rows, page = 0, sort = null;
 
-        const head = app.querySelector("thead tr");
+        app.querySelector("#csv").onclick = () => csv([columns, ...view]);
+        app.querySelector("#back")?.addEventListener("click", back);
+        prev.onclick = () => renderPage(page - 1);
+        next.onclick = () => renderPage(page + 1);
+        q.oninput = filter;
         columns.forEach((col, i) => {
           const th = document.createElement("th");
-          th.textContent = col + (sort?.col === i ? (sort.dir > 0 ? " ▲" : " ▼") : "");
+          th.textContent = col;
           th.onclick = () => {
-            table.sort = sort?.col === i ? { col: i, dir: -sort.dir } : { col: i, dir: 1 };
-            filterTable(q.value);
+            if (sort) head.cells[sort.col].textContent = columns[sort.col];
+            sort = { col: i, dir: sort?.col === i ? -sort.dir : 1 };
+            th.textContent = col + (sort.dir > 0 ? " ▲" : " ▼");
+            filter();
           };
           head.append(th);
         });
-        const body = app.querySelector("tbody");
-        for (const row of view.slice(page * PAGE, (page + 1) * PAGE)) {
-          const tr = document.createElement("tr");
-          for (const v of row) {
-            const td = document.createElement("td");
-            td.textContent = v === null ? "NULL" : String(v);
-            td.title = td.textContent;
-            if (v === null) td.className = "null";
-            else if (isNum(v)) td.className = "num";
-            tr.append(td);
+        filter();
+
+        function filter() {
+          const needle = q.value.toLowerCase();
+          view = needle
+            ? rows.filter((r) => r.some((v) => v !== null && String(v).toLowerCase().includes(needle)))
+            : rows.slice();
+          if (sort) view.sort((a, b) => sort.dir * compare(a[sort.col], b[sort.col]));
+          const total = view.length === rows.length ? rows.length : `${view.length} / ${rows.length}`;
+          app.querySelector(".bar .count").textContent = `${total} ligne(s)${cut ? " — résultat coupé" : ""}`;
+          renderPage(0);
+        }
+
+        function renderPage(index) {
+          page = index;
+          const pages = Math.max(1, Math.ceil(view.length / PAGE));
+          prev.disabled = page === 0;
+          next.disabled = page >= pages - 1;
+          app.querySelector(".pages .count").textContent = `${page + 1} / ${pages}`;
+          body.replaceChildren();
+          for (const row of view.slice(page * PAGE, (page + 1) * PAGE)) {
+            const tr = body.insertRow();
+            for (const v of row) {
+              const td = tr.insertCell();
+              td.textContent = v === null ? "NULL" : String(v);
+              td.title = td.textContent;
+              if (v === null) td.className = "null";
+              else if (isNum(v)) td.className = "num";
+            }
           }
-          body.append(tr);
+          app.querySelector(".wrap").scrollTo(0, 0);
         }
       }
 
@@ -863,14 +849,14 @@
 
       // --- demarrage ---
 
-      request("ui/initialize", {
-        appInfo: { name: "vivia-display", version: "1.0.0" },
-        appCapabilities: {},
-        protocolVersion: "2026-01-26",
-      }).then((result) => {
-        context(result.hostContext || {});
-        send({ method: "ui/notifications/initialized", params: {} });
-        sizes.observe(document.documentElement);
+      send({
+        id: INIT_ID,
+        method: "ui/initialize",
+        params: {
+          appInfo: { name: "vivia-display", version: "1.0.0" },
+          appCapabilities: {},
+          protocolVersion: "2026-01-26",
+        },
       });
     </script>
   </body>

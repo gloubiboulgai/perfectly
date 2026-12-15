@@ -65,11 +65,11 @@ Un `[[models]]` avec `base_model_id` cree un modele derive : son propre id et no
 Un `toolIds` absent de `/api/v1/tools/` arrete `make configure` avant toute ecriture, avec les ids
 valides : Open WebUI l'enregistrerait sans erreur, et le chat s'ouvrirait sans l'outil coche.
 
-`[model_defaults]` est fusionne sous chaque `[[models]]` (le modele l'emporte sur une meme
-clef). Il porte `meta.builtinTools`, les outils integres d'Open WebUI : seuls `time`,
-`knowledge`, `user_input` (`ask_user`) et `skills` (`view_skill`, `read_skill_file`) sont
-actifs ; `tasks` et `subagents` sont les prochains candidats. Chaque categorie est ecrite : une
-categorie absente reste active, et retirer une ligne ne change pas la valeur deja en base.
+`[model_defaults]` active les modeles (`is_active = true`) et fixe leurs outils integres
+(`meta.builtinTools`). Chaque `[[models]]` peut remplacer ces valeurs. Les outils actifs sont
+`time`, `knowledge`, `user_input` (`ask_user`), `skills` (`view_skill`, `read_skill_file`) et
+`subagents`. Chaque categorie est declaree car une categorie absente reste active et retirer
+une ligne ne change pas la valeur deja en base.
 
 ### Acces par groupe
 
@@ -578,9 +578,9 @@ intermediaire n'y entre pas, la ou le lignage declare la compte. Les deux partag
 et leur graphe (`vivia/lineage/tables.py`) ; le titre dit d'ou vient le lignage.
 
 ```sh
-docker compose -f docker/oracle-test/docker-compose.yml up -d   # Oracle Free, schemas zone+type
+docker compose -f docker/oracle-test/compose.yml up -d   # Oracle Free, schemas zone+type
 ORACLE_DSN=localhost:1521/FREEPDB1 ORACLE_USER=AGENT ORACLE_PASSWORD=Welcome_1 \
-  uv run --group dev --group ops pytest tests/test_oracle_explore.py
+  uv run --group dev pytest tests/test_oracle_explore.py
 ```
 
 `init.sql` n'est joue qu'a la **premiere** initialisation, et le conteneur ne monte aucun volume

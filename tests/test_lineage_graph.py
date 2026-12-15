@@ -90,6 +90,11 @@ class GraphTests(unittest.TestCase):
         self.assertIn("search_objects", trace_column("NULLE.PART"))
         self.assertIn("TABLE.COLONNE", trace_column("COLONNE"))
 
+    def test_an_exact_column_wins_over_a_wildcard_in_another_schema(self) -> None:
+        self.use([*EDGES, ("SDESTG.T.*", "DMDTRG.R.*", "CH", "F", 1, "table")])
+        self.assertEqual(graph.resolve("T.A", graph.load()), "SDETRG.T.A")
+        self.assertEqual(graph.resolve("T.B", graph.load()), "SDESTG.T.B")
+
     def test_missing_graph_says_how_to_build_it(self) -> None:
         self.use(None)
         self.assertIn("vivia-lineage-build", trace_column("SDETRG.T.A"))

@@ -36,9 +36,6 @@ SECTION = re.compile(r"^## +(.+?)\s*$", re.M)  # NOSONAR
 SQL = re.compile(r"```sql\s*\n([^`]*?)\s*```")  # references d'une question de donnees  # NOSONAR
 RUNS = Path("artifacts/bench/runs")
 LOGS = Path("artifacts/bench/logs")  # hors de RUNS : `runs/<horodatage>-*.json` reste des runs
-MESURES = ("exactitude", "honnetete", "latence_s")
-# Une question de donnees (dossier `donnees/`) est aussi notee sur ses lignes et ses colonnes.
-MESURES_DONNEES = ("lignes", "colonnes", "concision")
 
 log = logging.getLogger(__name__)
 
@@ -88,8 +85,7 @@ def questions(pattern: str = "*") -> list[dict]:
 def read(path: Path, id_: str) -> dict:
     """La question, puis `## Référence`, puis `## Notes` (pour les humains : ni le candidat ni le
     juge ne les lisent). `comprehension` : une reponse, que le juge compare ; `donnees` : un ou
-    plusieurs blocs `sql`, la liste des requetes, notees par execution (plusieurs : la reponse
-    doit les couvrir toutes). Une question mal formee arrete la campagne."""
+    plusieurs blocs `sql`. Une question mal formee arrete la campagne."""
     kind, _, slug = id_.partition("/")
     if kind not in TYPES or not slug:
         raise SystemExit(f"{path} : a ranger dans {QUESTIONS}/comprehension/ ou donnees/")
@@ -165,12 +161,12 @@ def report(results: list[dict]) -> str:
     un essai, pas a un autre), et combien d'essais chaque question a rates."""
     if not results:
         return "aucune question"
-    by_id = compare.by_question({"resultats": results})
+    by_id = compare.by_question(results)
     essais = max(len(done) for done in by_id.values())
     lines = [f"{len(by_id)} questions" + (f", {essais} essais" if essais > 1 else "")]
     for kind in sorted({r["type"] for r in results}):
         done = [r for r in results if r["type"] == kind]
-        mesures = MESURES + (MESURES_DONNEES if kind == "donnees" else ())
+        mesures = compare.MESURES + (judge.MESURES_DONNEES if kind == "donnees" else ())
         lines.append(f"  {kind} ({len({r['id'] for r in done})})")
         lines += [f"    {m:12} {mean(r[m] for r in done):.2f}" for m in mesures]
     if arrets := Counter(r["arret"] for r in results if r["arret"]):

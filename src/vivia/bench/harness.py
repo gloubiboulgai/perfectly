@@ -19,6 +19,7 @@ import re
 import time
 import tomllib
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
@@ -27,7 +28,6 @@ from uuid import uuid4
 import httpx
 from fastmcp import FastMCP
 from fastmcp.exceptions import FastMCPError, NotFoundError
-from mcp.types import TextContent
 
 from vivia import llm
 from vivia.bench import journal
@@ -142,11 +142,6 @@ def skill_tools() -> dict[str, Local]:
     }
 
 
-def local_tools(extra: dict[str, Local] | None) -> dict[str, Local]:
-    """Les outils de skill, plus ceux de l'appelant."""
-    return {**skill_tools(), **(extra or {})}
-
-
 @cache
 def subagent_config() -> dict:
     """`[api."configs/subagents"]` de vivia.toml, prompt compris, tel que `make configure`
@@ -235,7 +230,7 @@ def server(path: str) -> FastMCP:
 
 
 def tools(
-    only: list[str] | None = None, extra: dict[str, Local] | None = None, path: str = SERVER
+    only: list[str] | None = None, local: dict[str, Local] | None = None, path: str = SERVER
 ) -> list[dict]:
     """Les outils offerts au modele.
 
@@ -253,47 +248,41 @@ def tools(
 
     chosen = [t for t in catalogue if only is None or t.name in only]
     specs = [spec(t.name, t.description or "", t.parameters) for t in chosen]
-    return [*specs, *(local_spec for local_spec, _ in local_tools(extra).values())]
+    if local is None:
+        local = skill_tools()
+    return [*specs, *(local_spec for local_spec, _ in local.values())]
 
 
-def parse(text: str) -> object:
-    """`text` en JSON, ou tel quel s'il n'en est pas : le JSON de campagne n'enchasse pas de
-    JSON dans des chaines."""
-    try:
-        return json.loads(text or "{}")
-    except json.JSONDecodeError:
-        return text
-
-
-def call(
-    name: str, arguments: str, extra: dict[str, Local] | None = None, path: str = SERVER
-) -> str:
+def call(name: str, args: dict, local: dict[str, Local], path: str = SERVER) -> str:
     """Execute un appel d'outil, local ou du serveur `path` ; une erreur devient du texte, pour
     que le modele la lise."""
-    try:
-        args = json.loads(arguments or "{}")
-    except json.JSONDecodeError as err:
-        return f"Erreur : arguments JSON invalides pour {name} ({err})."
-    if local := local_tools(extra).get(name):
-        return local[1](args)
+    if name in local:
+        return local[name][1](args)
     try:
         result = asyncio.run(server(path).call_tool(name, args))
     except (FastMCPError, NotFoundError) as err:  # outil inconnu, arguments invalides
         return f"Erreur : {err}"
-    return "\n".join(c.text for c in result.content if isinstance(c, TextContent))
+    return "\n".join(c.text for c in result.content if c.type == "text")
 
 
-def execute(function: dict, extra: dict[str, Local] | None, path: str) -> tuple[dict, str]:
+def execute(function: dict, local: dict[str, Local], path: str) -> tuple[dict, str]:
     """Un appel d'outil du modele (`function` : son nom et ses arguments), journalise : sa trace
     pour le JSON de campagne (arguments, taille et duree du resultat, son debut), et le
     resultat."""
     name, arguments = function["name"], function.get("arguments") or ""
     log.debug("%s %s", name, arguments)
     debut = time.monotonic()
-    result = call(name, arguments, extra, path)
+    try:
+        args = json.loads(arguments or "{}")
+    except json.JSONDecodeError as err:
+        args = arguments
+        result = f"Erreur : arguments JSON invalides pour {name} ({err})."
+    else:
+        # La trace garde les arguments d'origine meme si l'outil les modifie.
+        result = call(name, deepcopy(args), local, path)
     done = {
         "nom": name,
-        "arguments": parse(arguments),
+        "arguments": args,
         "caracteres": len(result),
         "duree_s": round(time.monotonic() - debut, 2),
         "extrait": result[:EXTRAIT],
@@ -337,14 +326,14 @@ def ask(
     quand Open WebUI en lance jusqu'a 3 a la fois : la latence mesuree est plus forte."""
     calls: list[dict] = []
     tokens: list[int] = []
+    local = skill_tools() | (extra or {})
     if candidate.subagents:
         parameters = {"type": "object", "properties": _DELEGATE_ARGS, "required": ["task"]}
-        delegation = (
+        local[DELEGATE] = (
             spec(DELEGATE, DELEGATE_DESCRIPTION, parameters),
             lambda args: delegate(args, candidate, calls, tokens, deadline),
         )
-        extra = {**(extra or {}), DELEGATE: delegation}
-    specs = tools(candidate.only, extra, candidate.server)
+    specs = tools(candidate.only, local, candidate.server)
     system = {"role": "system", "content": candidate.prompt}
     messages = [system, {"role": "user", "content": question}]
     arret, erreur, coupes = None, None, 0
@@ -356,7 +345,7 @@ def ask(
                 if not message.get("tool_calls"):
                     break
                 for tool_call in message["tool_calls"]:
-                    done, result = execute(tool_call["function"], extra, candidate.server)
+                    done, result = execute(tool_call["function"], local, candidate.server)
                     coupes += done["nom"] == DELEGATE and result.endswith(TRUNCATED)
                     calls.append(done)
                     messages.append(
@@ -387,7 +376,10 @@ def ask(
             )
         else:
             raise
-        erreur = parse(detail)
+        try:
+            erreur = json.loads(detail or "{}")
+        except json.JSONDecodeError:
+            erreur = detail
         log.warning("arret %s : %s", arret, reponse)
     return {
         "reponse": reponse,

@@ -14,6 +14,7 @@ import argparse
 import json
 import logging
 import re
+import time
 import tomllib
 from collections import Counter
 from collections.abc import Iterator
@@ -60,6 +61,9 @@ class Campaign(BaseModel):
     questions: str = "*"  # motif sur l'id des questions (ex. 'donnees/incident/*')
     repeat: int = Field(default=1, ge=1)  # essais par question
     temperature: float = 0.0  # du candidat ; celle de la prod mesure la stabilite
+    # Secondes par reponse, pour le candidat (sous-agents compris), puis pour le juge : depasse,
+    # la question echoue (`arret = "duree"`), pas la campagne.
+    max_seconds: int = Field(default=1800, gt=0)
 
 
 def load(path: Path) -> Campaign:
@@ -105,21 +109,30 @@ def read(path: Path, id_: str) -> dict:
 
 
 def campaign(
-    asked: list[dict], candidate: harness.Candidate, judge_model: str, repeat: int = 1
+    asked: list[dict],
+    candidate: harness.Candidate,
+    judge_model: str,
+    repeat: int = 1,
+    max_seconds: float | None = None,
 ) -> Iterator[dict]:
     """Chaque question, `repeat` fois : une reponse du candidat, puis sa note par `judge_model`,
     rendue des qu'elle est notee. Tout le dataset par essai : un run interrompu a deja vu chaque
-    question. Chaque ligne du journal porte la question, l'essai et le role (candidat, juge) ;
-    une erreur y est ecrite avec sa trace, puis arrete la campagne."""
+    question. Le candidat, puis le juge, ont chacun `max_seconds` (sans limite : None). Chaque
+    ligne du journal porte la question, l'essai et le role (candidat, juge) ; une erreur y est
+    ecrite avec sa trace, puis arrete la campagne."""
+
+    def deadline() -> float | None:
+        return None if max_seconds is None else time.monotonic() + max_seconds
+
     total = len(asked) * repeat
     for index, (essai, question) in enumerate(product(range(1, repeat + 1), asked), 1):
         with journal.context(question=question["id"], essai=essai):
             log.info("[%d/%d] %s, essai %d", index, total, question["id"], essai)
             try:
                 with journal.context(role="candidat"):
-                    answer = harness.ask(question["question"], candidate)
+                    answer = harness.ask(question["question"], candidate, deadline=deadline())
                 with journal.context(role="juge"):
-                    scores = judge.score(answer, question, judge_model)
+                    scores = judge.score(answer, question, judge_model, deadline())
             except Exception:
                 log.exception("campagne arretee : %s, essai %d", question["id"], essai)
                 raise
@@ -245,7 +258,9 @@ def main() -> None:
         results: list[dict] = []
         run = {"meta": meta, "resultats": results}
         with journal.context(run=k):
-            for result in campaign(asked, candidate, config.judge, config.repeat):
+            for result in campaign(
+                asked, candidate, config.judge, config.repeat, config.max_seconds
+            ):
                 results.append(result)
                 run["meta"] = {"synthese": summary(results), **meta}
                 out.write_text(json.dumps(run, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     LLM_OPENROUTER_API_KEY: str = ""
 
     RETRODOC_MODEL: str = "qwen3.6:35b@local"
+    USAGE_MODEL: str = "qwen3:8b@local"  # classe les questions des utilisateurs (vivia.usage)
 
     def endpoint(self, label: str) -> tuple[str, str]:
         """URL et cle (vide si aucune) de l'endpoint `label`. Une URL vide ou un label inconnu

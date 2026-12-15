@@ -72,30 +72,44 @@ def transient(status: int) -> bool:
     return not 400 <= status < 500 or status == 429
 
 
-def chat(model: str, messages: list[dict], **options: object) -> dict:
+def chat(
+    model: str, messages: list[dict], deadline: float | None = None, **options: object
+) -> dict:
     """La reponse de l'API pour `model` (`modele@endpoint`) : le message en
     `choices[0].message`, les tokens en `usage`. `options` : `tools`, `response_format`.
 
     Une erreur `transient` se retente apres chaque attente de `WAITS` ; le dernier echec leve,
-    comme toute autre erreur (modele absent, contexte depasse : une 4xx)."""
+    comme toute autre erreur (modele absent, contexte depasse : une 4xx).
+
+    `deadline` (horloge de `time.monotonic`) : un essai n'attend pas au-dela, et aucun nouvel
+    essai ne la depasserait ; passee, `TimeoutError`."""
     url, api_key, name = target(model)
     payload = {"model": name, "messages": messages, "temperature": 0, **options}
     request = {"modele": model, "url": url, "messages": len(messages),
                "taille": len(json.dumps(payload, ensure_ascii=False))}  # fmt: skip
     log.debug("%s : %s messages, %s car.", model, len(messages), request["taille"], extra=request)
     for tentative, wait in enumerate((*WAITS, None), 1):
+        left = TIMEOUT if deadline is None else min(TIMEOUT, deadline - time.monotonic())
+        if left <= 0:
+            raise TimeoutError(f"{model} : budget de temps depasse")
         start = time.monotonic()
         try:
             res = httpx.post(
                 f"{url}/chat/completions",
                 json=payload,
                 headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
-                timeout=TIMEOUT,
+                timeout=left,
             )
             res.raise_for_status()
         except httpx.HTTPError as err:
             status, detail = failure(err)
-            delay = wait if transient(status) else None
+            # Plus le temps d'un nouvel essai, ou l'echeance a coupe celui-ci.
+            over = (
+                transient(status)
+                and deadline is not None
+                and time.monotonic() + (wait or 0) >= deadline
+            )
+            delay = wait if transient(status) and not over else None
             duree = round(time.monotonic() - start, 2)
             log.warning(
                 "%s : %s en %.1f s, %s (tentative %d/%d) : %s",
@@ -105,6 +119,8 @@ def chat(model: str, messages: list[dict], **options: object) -> dict:
                 extra={**request, "statut": status, "duree_s": duree, "tentative": tentative,
                        "attente_s": delay, "reponse": detail[:EXTRAIT]},
             )  # fmt: skip
+            if over:
+                raise TimeoutError(f"{model} : budget de temps depasse") from err
             if delay is None:
                 raise
             time.sleep(delay)
@@ -120,16 +136,18 @@ def chat(model: str, messages: list[dict], **options: object) -> dict:
     raise AssertionError("unreachable")
 
 
-def structured[T: BaseModel](schema: type[T], model: str, system: str, user: str) -> T:
+def structured[T: BaseModel](
+    schema: type[T], model: str, system: str, user: str, deadline: float | None = None
+) -> T:
     """Reponse JSON validee par `schema`. Si elle est invalide, l'erreur repart au modele ;
-    au dernier essai (`RETRIES`), la `ValidationError` est levee."""
+    au dernier essai (`RETRIES`), la `ValidationError` est levee. `deadline` : voir `chat`."""
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     fmt = {
         "type": "json_schema",
         "json_schema": {"name": schema.__name__, "schema": schema.model_json_schema()},
     }
     for attempt in range(RETRIES):
-        body = chat(model, messages, response_format=fmt)
+        body = chat(model, messages, deadline, response_format=fmt)
         answer = body["choices"][0]["message"].get("content") or ""
         try:
             return schema.model_validate_json(answer)

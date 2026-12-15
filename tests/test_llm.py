@@ -55,6 +55,30 @@ class LlmTests(unittest.TestCase):
                 llm.chat("m@cluster", [])
             self.assertEqual(sleep.call_count, attentes)
 
+    def test_a_deadline_bounds_each_attempt_and_stops_retrying_in_time(self) -> None:
+        requete = httpx.Request("POST", "https://gw/v1/chat/completions")
+        horloge, delais = [100.0], []
+
+        def lent(*_: object, timeout: float, **__: object) -> httpx.Response:
+            delais.append(timeout)
+            horloge[0] += 20
+            return httpx.Response(503, request=requete)
+
+        with (
+            mock.patch.object(llm.httpx, "post", side_effect=lent) as post,
+            mock.patch.object(llm.time, "monotonic", side_effect=lambda: horloge[0]),
+            mock.patch.object(llm.time, "sleep", side_effect=lambda s: horloge.append(s)),
+        ):
+            with self.assertRaises(TimeoutError):
+                llm.chat("m@cluster", [], deadline=50.0)  # deja passee : aucun appel
+            self.assertEqual(post.call_count, 0)
+            # Chaque essai n'attend que le temps qui reste (35 s, puis 15 s) ; apres le second,
+            # l'attente de 30 s depasserait l'echeance : TimeoutError, sans attendre.
+            with self.assertRaises(TimeoutError):
+                llm.chat("m@cluster", [], deadline=135.0)
+        self.assertEqual(delais, [35.0, 15.0])
+        self.assertEqual(horloge[1:], [5])
+
     def test_each_attempt_is_logged_with_the_server_response(self) -> None:
         requete = httpx.Request("POST", "https://gw/v1/chat/completions")
         reponses = [httpx.Response(503, text="no healthy upstream", request=requete),

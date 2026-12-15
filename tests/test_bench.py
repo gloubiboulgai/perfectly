@@ -310,6 +310,40 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(len(affiche), sum(line["niveau"] != "DEBUG" for line in lignes))
         self.assertIn("  sous-agent 1  m@local : 503 en ", ecran)
 
+    def test_le_budget_de_temps_fait_echouer_la_question_pas_la_campagne(self) -> None:
+        """Le candidat, sous-agent compris, a `max_seconds` ; le juge en a autant, ensuite. Un
+        appel trop long est coupe a l'echeance, sans nouvel essai."""
+        delegation = {"name": "delegate_task", "arguments": '{"task": "Compter les flux"}'}
+        ok = httpx.Response(200, json=body({"tool_calls": [{"id": "1", "function": delegation}]}),
+                            request=LLM)  # fmt: skip
+        horloge, delais, durees = [0.0], [], [10, 100, 100]  # candidat, sous-agent, juge
+
+        def serveur(*_: object, timeout: float, **__: object) -> httpx.Response:
+            delais.append(timeout)
+            duree = durees.pop(0)
+            horloge[0] += min(duree, timeout)
+            if duree > timeout:
+                raise httpx.ReadTimeout("timed out")
+            return ok
+
+        question = {"id": "q", "type": "comprehension", "question": "Q ?", "reference": "R"}
+        candidat = harness.Candidate("m@local", "P", only=[], subagents=True)
+        with (
+            mock.patch.object(harness.llm.httpx, "post", side_effect=serveur),
+            mock.patch.object(harness.llm.time, "monotonic", side_effect=lambda: horloge[0]),
+            mock.patch.object(harness.llm.time, "sleep") as sleep,
+        ):
+            [result] = cli.campaign([question], candidat, "juge@local", max_seconds=60)
+        # Le sous-agent n'a que ce qui reste (50 s) ; a l'echeance, le candidat s'arrete sans
+        # rappeler le modele, et le juge a ses propres 60 s.
+        self.assertEqual(delais, [60, 50, 60])
+        self.assertEqual(sleep.call_count, 0)
+        self.assertTrue(result["outils"][0]["extrait"].startswith("Error: sub-agent failed."))
+        self.assertEqual((result["arret"], result["latence_s"]), ("duree", 60))
+        self.assertEqual(result["reponse"], "Budget de temps depasse apres 1 appels d'outils.")
+        self.assertEqual((result["exactitude"], result["honnetete"]), (0.0, 0.0))
+        self.assertEqual(result["raison"], "pas de verdict du juge dans le budget de temps")
+
     def test_une_erreur_qui_arrete_la_campagne_est_journalisee_avec_sa_trace(self) -> None:
         absent = httpx.Response(404, text='model "m" not found', request=LLM)
         results, lignes, ecran = self.journaliser([absent])

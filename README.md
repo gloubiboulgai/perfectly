@@ -239,6 +239,37 @@ Les evenements de role, d'usage ou d'ouverture d'item n'en sont pas un. OpenInfe
 pas de convention de TTFT, l'attribut reste dans le namespace `openwebui`. Sans streaming, il
 est absent plutot qu'estime.
 
+### Usage par utilisateur
+
+`make usage` (`vivia-usage`, `src/vivia/usage/`) dit qui pose quelles questions : il relit les
+questions des utilisateurs dans Open WebUI et dans Phoenix, les classe par categorie avec un LLM,
+puis ecrit dans `artifacts/usage/` :
+
+- `rapport.md` : par utilisateur (groupes, questions, chats, jours actifs, premiere et derniere
+  question, modeles, nombre de questions par categorie), par categorie (part, utilisateurs), et
+  les dernieres questions de chaque categorie pour juger du classement ;
+- `questions.csv` : une ligne par question (date, utilisateur, email, groupes, chat, source,
+  modele, categorie, texte), a croiser dans un tableur ;
+- `classements.json` : le classement de chaque question, sous l'empreinte du modele, du prompt
+  et de la question (avec la precedente du chat).
+
+Idempotent : relancer ne soumet au LLM que les nouvelles questions et reecrit les memes fichiers
+si rien n'a change ; un arret garde ce qui est deja classe. Changer de modele, de categories ou
+de prompt reclasse tout.
+
+Open WebUI est la source de reference (export admin `/api/v1/chats/all/db`, qui demande
+`ENABLE_ADMIN_EXPORT`, actif par defaut) : Phoenix n'ajoute que les tours qu'il n'a plus, chats
+temporaires et chats supprimes. Une question compte une fois par chat, meme regeneree. Ne sont
+pas des questions : les messages qu'Open WebUI ecrit lui-meme (`meta.internal` : rapport de
+sous-agent, minuteur) et les tours des sous-agents, dont la question est la consigne de l'agent
+principal ; leur chat est reconnu au `Subagent chat: <id>` que `delegate_task` rend au chat
+principal (sous-agents au premier plan, comme dans `vivia.toml`). Une relance (« et pour
+2025 ? ») est classee avec la question precedente du meme chat.
+
+Categories (`Categorie`, decrites dans `prompts/system.j2`) : `donnees`, `structure`,
+`documentation`, `flux`, `lignage`, `impact`, `incident`, `sql`, `autre`. Modele :
+`USAGE_MODEL` (`qwen3:8b@local` par defaut, voir `.env.example`).
+
 ## Bench
 
 `vivia-bench` mesure l'effet d'un modèle, d'un prompt système et d'un jeu d'outils : le
@@ -280,6 +311,7 @@ repeat = 3
 | `questions` | `"*"` | motif sur l'id des questions (`"donnees/incident/*"`) |
 | `repeat` | `1` | essais par question |
 | `temperature` | `0.0` | du candidat |
+| `max_seconds` | `1800` | budget de chaque réponse : le candidat (sous-agents compris), puis le juge |
 
 Un modèle se désigne `modele@endpoint` : l'endpoint est un label de `src/vivia/settings.py`
 (`LLM_<LABEL>_URL`, vue depuis l'hôte, et `LLM_<LABEL>_API_KEY` dans `.env`). Le dernier `@`
@@ -407,9 +439,19 @@ campagne. Une coupure réseau, une 429 ou une 5xx (une 503) se retente après 5,
 (`llm.WAITS`). Au quatrième échec, la question échoue, pas la campagne : la réponse du candidat
 dit `Pas de reponse du modele (503)`, et le juge la note fausse. Un juge qui ne répond plus
 rend deux verdicts faux, de raison `pas de reponse du juge (503)`. Un sous-agent qui ne répond
-plus rend une erreur au candidat, comme Open WebUI, et le candidat continue. `arret` (`limite`,
-`contexte`, `serveur`) note ces cas dans le JSON, et le rapport compte les arrêts. Toute autre
-erreur (modèle absent, une autre 4xx) arrête la campagne. Un endpoint injoignable dès le départ
+plus rend une erreur au candidat, comme Open WebUI, et le candidat continue.
+
+Chaque réponse a un budget de temps, `max_seconds` (30 min par défaut) : sans lui, un appel au
+modèle peut attendre 1 h (`llm.TIMEOUT`) à chacun de ses quatre essais, et une question tenir une
+nuit. Le candidat et ses sous-agents partagent le budget ; le juge a ensuite le sien. Un appel
+n'attend que le temps qui reste, et aucun nouvel essai ne part s'il dépasserait l'échéance.
+Budget épuisé, la question échoue, pas la campagne : la réponse dit `Budget de temps depasse`, un
+sous-agent rend une erreur au candidat, et un juge rend deux verdicts faux. Un appel d'outil
+n'est pas coupé (30 s au plus pour une requête Oracle) : c'est l'appel au modèle suivant qui
+s'arrête.
+
+`arret` (`limite`, `contexte`, `serveur`, `duree`) note ces cas dans le JSON, et le rapport
+compte les arrêts. Toute autre erreur (modèle absent, une autre 4xx) arrête la campagne. Un endpoint injoignable dès le départ
 fait donc échouer chaque question, après 2 min 35 d'attente chacune : la console le montre
 dès la première, Ctrl-C l'arrête.
 

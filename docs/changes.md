@@ -1,5 +1,14 @@
 # Journal des changements
 
+## 15/12/2026 — vivia-lineage-coverage ne bloque plus sur les boucles
+
+- `vivia-lineage-coverage` semblait bloque apres le pre-vol : la remontee des chaines ne
+  memorisait rien en aval d'une boucle (T lit T, filtre `NOT EXISTS` sur sa propre table), et
+  doublait a chaque table. Filtres compris, presque toute table incrementale en a une.
+- Chaque colonne n'est plus remontee qu'une fois (Tarjan) : 2000 tables en boucle en 15 ms, au
+  lieu de 4 s pour 18. Chaines completes ou coupees et suppositions inchangees ; dans une boucle,
+  la rupture citee peut etre une autre de la meme boucle.
+
 ## 15/12/2026 — bench : un budget de temps par reponse
 
 - Une question pouvait tenir une nuit : chaque appel au modele attend jusqu'a 1 h, a chacun de

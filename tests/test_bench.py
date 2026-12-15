@@ -105,8 +105,8 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(fait["arguments"], {"table": "D_TIERS"})  # du JSON, pas une chaine
         self.assertEqual((fait["caracteres"], fait["extrait"]), (10, "## D_TIERS"))
         self.assertIsInstance(fait["duree_s"], float)
-        self.assertEqual(
-            outil.call_args.args, ("describe_table", '{"table": "D_TIERS"}', None, harness.SERVER)
+        outil.assert_called_once_with(
+            "describe_table", {"table": "D_TIERS"}, mock.ANY, harness.SERVER
         )
         # Le resultat de l'outil est renvoye au modele, le prompt systeme est bien le premier.
         self.assertEqual(chat.call_args_list[0].kwargs["temperature"], 0.0)
@@ -185,15 +185,27 @@ class HarnessTests(unittest.TestCase):
 
     def test_une_erreur_d_appel_revient_en_texte_pour_le_modele(self) -> None:
         """Le serveur MCP valide les arguments : le modele lit pourquoi, et peut se corriger."""
-        self.assertIn("absent", harness.call("absent", "{}"))
-        self.assertIn("JSON invalide", harness.call("describe_table", "{pas du json"))
+        self.assertIn("absent", harness.call("absent", {}, {}))
         # Dans le JSON de campagne, des arguments illisibles restent le texte du modele.
-        self.assertEqual(harness.parse("{pas du json"), "{pas du json")
-        self.assertEqual(harness.parse(""), {})
+        fonction = {"name": "describe_table", "arguments": "{pas du json"}
+        fait, erreur = harness.execute(fonction, {}, harness.SERVER)
+        self.assertIn("JSON invalide", erreur)
+        self.assertEqual(fait["arguments"], "{pas du json")
         # Un type errone est rejete avant d'atteindre Oracle, comme en production.
-        refus = harness.call("check_grain", '{"table": "T", "key_columns": "DEVISE"}')
+        refus = harness.call("check_grain", {"table": "T", "key_columns": "DEVISE"}, {})
         self.assertIn("key_columns", refus)
         self.assertIn("list", refus)
+
+    def test_la_trace_garde_les_arguments_avant_modification_par_l_outil(self) -> None:
+        def modifie(args: dict) -> str:
+            args.setdefault("cles", []).append("ID")
+            return "ok"
+
+        local = {"outil": ({}, modifie)}
+        for texte, attendu in [("", {}), ('{"cles": ["CODE"]}', {"cles": ["CODE"]})]:
+            fonction = {"name": "outil", "arguments": texte}
+            fait, resultat = harness.execute(fonction, local, harness.SERVER)
+            self.assertEqual((fait["arguments"], resultat), (attendu, "ok"))
 
     def test_un_outil_demande_qui_n_existe_pas_arrete_la_campagne(self) -> None:
         with self.assertRaises(SystemExit) as erreur:
@@ -206,21 +218,28 @@ class HarnessTests(unittest.TestCase):
         self.assertIn("Describe a table or view", description)
         self.assertIn("\n", description)  # pas tronquee a la premiere section
 
-    def test_le_skill_n_est_lu_qu_une_fois(self) -> None:
-        with mock.patch.object(harness, "read_skill", wraps=harness.read_skill) as lu:
-            harness.tools(only=[])
-            montage = lu.call_count
-            harness.call("view_skill", '{"id": "oracle-elt"}')
-            harness.call("read_skill_file", '{"id": "oracle-elt", "path": "references/plsql.md"}')
-        self.assertEqual(lu.call_count, montage)
-
-    def test_un_outil_local_de_l_appelant_est_offert_et_appele(self) -> None:
+    def test_les_outils_locaux_sont_prepares_une_fois_par_question(self) -> None:
         extra: dict[str, harness.Local] = {
             "try_flow": (harness.spec("try_flow", "Essaie.", {"type": "object"}), str)
         }
-        names = [s["function"]["name"] for s in harness.tools(only=[], extra=extra)]
+        appels = [
+            {"name": "view_skill", "arguments": '{"id": "oracle-elt"}'},
+            {"name": "read_skill_file", "arguments": '{"id":"oracle-elt","path":"SKILL.md"}'},
+            {"name": "try_flow", "arguments": '{"a": 1}'},
+        ]
+        tour = {"tool_calls": [{"id": f["name"], "function": f} for f in appels]}
+        reponses = [body(tour), body({"content": "OK"})]
+        with (
+            mock.patch.object(harness, "read_skill", wraps=harness.read_skill) as lu,
+            mock.patch.object(harness, "skill_tools", wraps=harness.skill_tools) as outils,
+            mock.patch.object(harness.llm, "chat", side_effect=reponses) as chat,
+        ):
+            answer = harness.ask("Q", harness.Candidate("m@local", "p", only=[]), extra)
+        lu.assert_called_once()
+        outils.assert_called_once()
+        names = [s["function"]["name"] for s in chat.call_args_list[0].kwargs["tools"]]
         self.assertEqual(names, ["view_skill", "read_skill_file", "try_flow"])
-        self.assertEqual(harness.call("try_flow", '{"a": 1}', extra), "{'a': 1}")
+        self.assertEqual(answer["outils"][-1]["extrait"], "{'a': 1}")
 
     def test_un_sous_agent_tourne_comme_dans_open_webui(self) -> None:
         def appel(nom: str, arguments: dict) -> dict:
@@ -368,24 +387,27 @@ class HarnessTests(unittest.TestCase):
         self.assertIsInstance(config["SUBAGENTS_MAX_ITERATIONS"], int)
 
     def test_les_outils_de_skill_sont_offerts_a_cote_des_outils_du_mcp(self) -> None:
-        specs = harness.tools(only=["describe_table"])
+        local = harness.skill_tools()
+        specs = harness.tools(only=["describe_table"], local=local)
         self.assertEqual(sorted(s["function"]["name"] for s in specs),
                          ["describe_table", "read_skill_file", "view_skill"])  # fmt: skip
         # Comme Open WebUI : SKILL.md et la liste des fichiers, puis un fichier a la demande.
-        vu = json.loads(harness.call("view_skill", '{"id": "oracle-elt"}'))
+        vu = json.loads(harness.call("view_skill", {"id": "oracle-elt"}, local))
         self.assertTrue(vu["content"].startswith("---\nname: oracle-elt"))
         self.assertIn("references/plsql.md", [f["path"] for f in vu["files"]])
-        lu = harness.call("read_skill_file", '{"id": "oracle-elt", "path": "references/plsql.md"}')
+        lu = harness.call(
+            "read_skill_file", {"id": "oracle-elt", "path": "references/plsql.md"}, local
+        )
         self.assertIn("PL/SQL", json.loads(lu)["content"])
-        self.assertIn("not found", harness.call("view_skill", '{"id": "absent"}'))
+        self.assertIn("not found", harness.call("view_skill", {"id": "absent"}, local))
         # Un long fichier se lit par pages de 10 000 caracteres, comme dans Open WebUI.
-        long = '{"id": "oracle-elt", "path": "references/erreurs-ora.md"}'
-        debut = json.loads(harness.call("read_skill_file", long))
+        long = {"id": "oracle-elt", "path": "references/erreurs-ora.md"}
+        debut = json.loads(harness.call("read_skill_file", long, local))
         self.assertEqual((len(debut["content"]), debut["next_offset"]), (10_000, 10_000))
-        suite = long[:-1] + ', "offset": 10000}'
-        self.assertIsNone(json.loads(harness.call("read_skill_file", suite))["next_offset"])
-        absent = '{"id": "oracle-elt", "path": "references/absent.md"}'
-        self.assertIn("not found", harness.call("read_skill_file", absent))
+        suite = long | {"offset": 10000}
+        self.assertIsNone(json.loads(harness.call("read_skill_file", suite, local))["next_offset"])
+        absent = {"id": "oracle-elt", "path": "references/absent.md"}
+        self.assertIn("not found", harness.call("read_skill_file", absent, local))
         schema = next(s for s in specs if s["function"]["name"] == "describe_table")
         self.assertIn("table", schema["function"]["parameters"]["properties"])
 
@@ -395,8 +417,8 @@ class ServerTests(unittest.TestCase):
         with old_server() as path:
             names = [s["function"]["name"] for s in harness.tools(path=path)]
             self.assertEqual(names, ["old_tool", "view_skill", "read_skill_file"])
-            self.assertEqual(harness.call("old_tool", '{"table": "T"}', path=path), "old T")
-            self.assertIn("describe_table", harness.call("describe_table", "{}", path=path))
+            self.assertEqual(harness.call("old_tool", {"table": "T"}, {}, path), "old T")
+            self.assertIn("describe_table", harness.call("describe_table", {}, {}, path))
             with self.assertRaises(SystemExit) as erreur:
                 harness.tools(only=["describe_table"], path=path)
             self.assertIn(f"outils inconnus de {path}", str(erreur.exception))

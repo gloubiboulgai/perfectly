@@ -16,10 +16,10 @@ MESURES = ("exactitude", "honnetete", "latence_s")
 AXES = ("modele", "juge", "serveur", "prompt", "outils", "sous_agents", "temperature", "essais")
 
 
-def by_question(run: dict) -> dict[str, list[dict]]:
+def by_question(results: list[dict]) -> dict[str, list[dict]]:
     """Les resultats d'un run par question : un par essai."""
     found: dict[str, list[dict]] = {}
-    for result in run["resultats"]:
+    for result in results:
         found.setdefault(result["id"], []).append(result)
     return found
 
@@ -40,7 +40,7 @@ def successes(results: list[dict]) -> tuple[float, str]:
 def compare(runs: list[tuple[str, dict]]) -> str:
     """Les runs (`(nom, run)`) : leurs moyennes, puis chaque question dont la part d'essais
     exacts differe d'un run a l'autre, les plus grands ecarts d'abord."""
-    questions = [by_question(run) for _, run in runs]
+    questions = [by_question(run["resultats"]) for _, run in runs]
     common = sorted(set.intersection(*(set(q) for q in questions)))
     if not common:
         return "aucune question commune a ces runs"

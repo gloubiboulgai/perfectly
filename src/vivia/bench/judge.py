@@ -27,7 +27,9 @@ MAX_ROWS = 10_000  # lignes lues par requete comparee ; atteint, c'est dit dans 
 SECONDS = 120  # une requete de reference peut etre lourde (les outils coupent a 30 s)
 OVERLAP = 0.5  # recouvrement minimal des valeurs pour apparier deux colonnes
 SHOWN = 100  # lignes du resultat de reference montrees au juge
-ZERO = {"exactitude": 0.0, "lignes": 0.0, "colonnes": 0.0, "concision": 0.0}
+MESURES_DONNEES = ("lignes", "colonnes", "concision")
+MESURES_SQL = ("exactitude", *MESURES_DONNEES)  # ordre de priorite pour apparier les requetes
+ZERO = dict.fromkeys(MESURES_SQL, 0.0)
 
 log = logging.getLogger(__name__)
 
@@ -113,8 +115,7 @@ def execution(reponse: str, golds: list[tuple[list[str], list[tuple]]]) -> dict:
               for i, gold in enumerate(golds) for j, got in enumerate(gots)}  # fmt: skip
     best: dict[int, dict] = {}
     used: set[int] = set()
-    measures = ("exactitude", "lignes", "colonnes", "concision")
-    for i, j in sorted(scores, key=lambda p: [scores[p][m] for m in measures], reverse=True):
+    for i, j in sorted(scores, key=lambda p: [scores[p][m] for m in MESURES_SQL], reverse=True):
         if i not in best and j not in used:
             best[i] = scores[i, j]
             used.add(j)
@@ -122,7 +123,7 @@ def execution(reponse: str, golds: list[tuple[list[str], list[tuple]]]) -> dict:
     if len(paired) == 1:
         return paired[0]
     return {
-        **{m: round(mean(p[m] for p in paired), 3) for m in measures[1:]},
+        **{m: round(mean(p[m] for p in paired), 3) for m in MESURES_DONNEES},
         "exactitude": float(any(p["exactitude"] == 1 for p in paired)),
         "raison": " | ".join(f"reference {i} : {p['raison']}" for i, p in enumerate(paired, 1)),
     }

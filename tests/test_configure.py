@@ -21,7 +21,11 @@ class FakeOpenWebUI:
         self.groups = [{"name": "dwh", "id": "g1"}, {"name": "rh", "id": "g2"}]
 
     def call(self, method: str, path: str) -> object:
-        return {"/api/v1/groups/": self.groups, "/api/models": {"data": self.available}}[path]
+        return {
+            "/api/v1/groups/": self.groups,
+            "/api/models": {"data": self.available},
+            "/api/v1/tools/": [{"id": "server:mcp:vivia"}],  # outils visibles de l'admin
+        }[path]
 
     def get(self, path: str) -> dict | None:
         return self.entries.get(path.split("id=")[1].replace("%3A", ":"))
@@ -84,6 +88,16 @@ class OnlyDeclaredModelsTests(unittest.TestCase):
 
     def test_nothing_is_disabled_without_the_option(self) -> None:
         self.assertEqual(list(self.run_sync(False)), ["qwen3:8b"])
+
+    def test_a_tool_id_unknown_to_open_webui_stops_the_run_before_any_write(self) -> None:
+        # Open WebUI enregistre un toolIds faux sans erreur : le chat s'ouvre sans l'outil.
+        api = FakeOpenWebUI([], {})
+        model = {"id": "vivia", "name": "Vivia", "meta": {"toolIds": ["server:mcp:faux"]}}
+        with self.assertRaises(SystemExit) as stop:
+            configure.sync_models(cast(OpenWebUI, api), [model])
+        self.assertIn("server:mcp:faux", str(stop.exception))
+        self.assertIn("server:mcp:vivia", str(stop.exception))  # les ids valides
+        self.assertEqual(api.posts, [])
 
 
 class SkillsTests(unittest.TestCase):

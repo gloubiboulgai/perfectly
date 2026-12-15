@@ -62,6 +62,8 @@ doivent etre declares dans `[[models]]`, sinon `only_declared_models` les desact
 
 Un `[[models]]` avec `base_model_id` cree un modele derive : son propre id et nom, ses tools
 (`toolIds`, dont un serveur MCP : `server:mcp:vivia` ou `server:mcp:vivia-ai`) et ses skills.
+Un `toolIds` absent de `/api/v1/tools/` arrete `make configure` avant toute ecriture, avec les ids
+valides : Open WebUI l'enregistrerait sans erreur, et le chat s'ouvrirait sans l'outil coche.
 
 `[model_defaults]` est fusionne sous chaque `[[models]]` (le modele l'emporte sur une meme
 clef). Il porte `meta.builtinTools`, les outils integres d'Open WebUI : seuls `time`,

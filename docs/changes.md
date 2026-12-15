@@ -1,5 +1,14 @@
 # Journal des changements
 
+## 15/12/2026 — make configure : un toolIds faux arrete tout
+
+- Un `toolIds` qui ne nomme aucun outil d'Open WebUI passait sans erreur : Open WebUI
+  l'enregistre, et chaque nouveau chat s'ouvre sans l'outil coche (il n'y coche que les
+  `toolIds` presents dans `/api/v1/tools/`). Un modele cree a la main dans l'UI, lui, prend l'id
+  de la liste.
+- `sync_models` compare les `toolIds` de chaque `[[models]]` a `/api/v1/tools/` et s'arrete
+  avant toute ecriture, en citant l'id inconnu et les ids valides.
+
 ## 15/12/2026 — vivia-lineage-coverage ne bloque plus sur les boucles
 
 - `vivia-lineage-coverage` semblait bloque apres le pre-vol : la remontee des chaines ne

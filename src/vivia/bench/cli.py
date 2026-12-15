@@ -33,7 +33,7 @@ QUESTIONS = Path("benchmark_questions")
 TYPES = ("comprehension", "donnees")  # le premier dossier d'une question : comment la noter
 # `## Référence`, puis `## Notes` (facultatif)
 SECTION = re.compile(r"^## +(.+?)\s*$", re.M)  # NOSONAR
-SQL = re.compile(r"```sql\s*\n([^`]*?)\s*```")  # la reference d'une question de donnees  # NOSONAR
+SQL = re.compile(r"```sql\s*\n([^`]*?)\s*```")  # references d'une question de donnees  # NOSONAR
 RUNS = Path("artifacts/bench/runs")
 LOGS = Path("artifacts/bench/logs")  # hors de RUNS : `runs/<horodatage>-*.json` reste des runs
 MESURES = ("exactitude", "honnetete", "latence_s")
@@ -87,8 +87,9 @@ def questions(pattern: str = "*") -> list[dict]:
 
 def read(path: Path, id_: str) -> dict:
     """La question, puis `## Référence`, puis `## Notes` (pour les humains : ni le candidat ni le
-    juge ne les lisent). `comprehension` : une reponse, que le juge compare ; `donnees` : un seul
-    bloc `sql`, note par execution. Une question mal formee arrete la campagne."""
+    juge ne les lisent). `comprehension` : une reponse, que le juge compare ; `donnees` : un ou
+    plusieurs blocs `sql`, la liste des requetes, notees par execution (plusieurs : la reponse
+    doit les couvrir toutes). Une question mal formee arrete la campagne."""
     kind, _, slug = id_.partition("/")
     if kind not in TYPES or not slug:
         raise SystemExit(f"{path} : a ranger dans {QUESTIONS}/comprehension/ ou donnees/")
@@ -102,9 +103,10 @@ def read(path: Path, id_: str) -> dict:
         raise SystemExit(f"{path} : la question, `## Référence` et sa reponse, `## Notes` au plus")
     reference = bodies[0]
     if kind == "donnees":
-        if not (sql := SQL.fullmatch(reference)):
-            raise SystemExit(f"{path} : la reference d'une question de donnees est un bloc ```sql")
-        reference = sql.group(1)
+        if not (queries := SQL.findall(reference)) or SQL.sub("", reference).strip():
+            raise SystemExit(f"{path} : la reference d'une question de donnees est un ou "
+                             "plusieurs blocs ```sql, sans texte autour")  # fmt: skip
+        reference = queries
     return {"id": id_, "type": kind, "question": question.strip(), "reference": reference}
 
 

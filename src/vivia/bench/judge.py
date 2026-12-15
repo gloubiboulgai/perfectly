@@ -1,15 +1,16 @@
 """Noter une reponse : un juge LLM la compare a la reponse de reference.
 
 Le juge ne tranche que l'exactitude et l'honnetete, en binaire -- une echelle de notes derive
-entre deux campagnes, un booleen non. Pour une question de donnees (reference : une requete),
-le juge voit le resultat de la reference, pas son SQL, et l'exactitude demande en plus que la
-derniere requete de la reponse, executee, rende les memes lignes.
+entre deux campagnes, un booleen non. Pour une question de donnees (reference : une ou plusieurs
+requetes), le juge voit le resultat des references, pas leur SQL, et l'exactitude demande en
+plus que les dernieres requetes de la reponse, executees, rendent les memes lignes.
 """
 
 import json
 import logging
 import re
 from collections import Counter
+from statistics import mean
 
 import httpx
 import oracledb
@@ -44,21 +45,26 @@ def score(answer: dict, question: dict, model: str, deadline: float | None = Non
 
     `model` : le juge, `modele@endpoint`, le sien quel que soit celui du candidat. Le juge voit
     la question, la reference (pour une question de donnees, son resultat), les appels d'outils
-    (ceux des sous-agents compris) et la reponse. Ni la latence (mesuree, et il la confondrait
-    avec la qualite) ni les resultats des outils (trop volumineux, et inutiles pour juger la
-    coherence). Un juge qui ne repond plus (503..., apres les nouveaux essais de `llm.chat`), ou
-    pas avant `deadline`, rend deux verdicts faux, avec la raison : la question echoue, pas la
-    campagne.
+    (ceux des sous-agents compris) et la reponse ; avec plusieurs references, ce que l'execution
+    des requetes de la reponse a retrouve de chacune. Ni la latence (mesuree, et il la
+    confondrait avec la qualite) ni les resultats des outils (trop volumineux, et inutiles pour
+    juger la coherence). Un juge qui ne repond plus (503..., apres les nouveaux essais de
+    `llm.chat`), ou pas avant `deadline`, rend deux verdicts faux, avec la raison : la question
+    echoue, pas la campagne.
     """
-    reference, measured = question["reference"], {}
+    reference, measured, executed = question["reference"], {}, None
     if question["type"] == "donnees":
-        gold = read(reference)
-        reference = markdown_table(*gold, SHOWN)
-        measured = execution(answer["reponse"], gold)
+        golds = [read(sql) for sql in reference]
+        measured = execution(answer["reponse"], golds)
+        tables = [markdown_table(*gold, SHOWN) for gold in golds]
+        reference = tables[0]
+        if len(tables) > 1:
+            reference = "\n\n".join(f"Référence {i} :\n{t}" for i, t in enumerate(tables, 1))
+            executed = measured["raison"].split(" | ")
     outils = [{"nom": c["nom"], "arguments": json.dumps(c["arguments"], ensure_ascii=False),
                "sous_agent": c.get("sous_agent", False)} for c in answer["outils"]]  # fmt: skip
     user = llm.render(PROMPTS, "answer.j2", question=question["question"],
-                      reference=reference, outils=outils,
+                      reference=reference, outils=outils, execution=executed,
                       reponse=answer["reponse"])  # fmt: skip
     try:
         seen = llm.structured(Verdict, model, llm.render(PROMPTS, "judge.j2"), user, deadline)
@@ -87,17 +93,39 @@ def score(answer: dict, question: dict, model: str, deadline: float | None = Non
     return scores | measured
 
 
-def execution(reponse: str, gold: tuple[list[str], list[tuple]]) -> dict:
-    """La derniere requete ```sql de la reponse contre le resultat de reference (`read`, dont
-    l'erreur arrete la campagne : c'est le dataset qui est faux, pas l'agent)."""
-    found = FINAL_SQL.findall(reponse)
+def execution(reponse: str, golds: list[tuple[list[str], list[tuple]]]) -> dict:
+    """Les N dernieres requetes ```sql de la reponse contre les N resultats de reference (`read`,
+    dont l'erreur arrete la campagne : c'est le dataset qui est faux, pas l'agent). Chaque
+    reference prend la requete au resultat le plus proche (des paires les plus proches aux plus
+    lointaines), une requete ne sert qu'une fois. Une question large est repondue sans toutes
+    ses references : exacte si l'une est retrouvee, le juge disant si c'est celle de la question
+    principale ; `lignes`, `colonnes` et `concision` en moyenne sur les references."""
+    found = FINAL_SQL.findall(reponse)[-len(golds) :]
     if not found:
         return {**ZERO, "raison": "pas de requete finale"}
-    try:
-        got = read(found[-1])
-    except (RejectedSQL, oracledb.DatabaseError) as err:
-        return {**ZERO, "raison": f"requete finale en erreur : {err}"}
-    return compare(gold, got)
+    gots: list[tuple[list[str], list[tuple]] | str] = []
+    for sql in found:
+        try:
+            gots.append(read(sql))
+        except (RejectedSQL, oracledb.DatabaseError) as err:
+            gots.append(f"requete finale en erreur : {err}")
+    scores = {(i, j): compare(gold, got) if isinstance(got, tuple) else {**ZERO, "raison": got}
+              for i, gold in enumerate(golds) for j, got in enumerate(gots)}  # fmt: skip
+    best: dict[int, dict] = {}
+    used: set[int] = set()
+    measures = ("exactitude", "lignes", "colonnes", "concision")
+    for i, j in sorted(scores, key=lambda p: [scores[p][m] for m in measures], reverse=True):
+        if i not in best and j not in used:
+            best[i] = scores[i, j]
+            used.add(j)
+    paired = [best.get(i, {**ZERO, "raison": "requete absente"}) for i in range(len(golds))]
+    if len(paired) == 1:
+        return paired[0]
+    return {
+        **{m: round(mean(p[m] for p in paired), 3) for m in measures[1:]},
+        "exactitude": float(any(p["exactitude"] == 1 for p in paired)),
+        "raison": " | ".join(f"reference {i} : {p['raison']}" for i, p in enumerate(paired, 1)),
+    }
 
 
 def read(sql: str) -> tuple[list[str], list[tuple]]:

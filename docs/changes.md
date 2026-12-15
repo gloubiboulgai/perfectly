@@ -1,5 +1,28 @@
 # Journal des changements
 
+## 15/12/2026 — bench : plusieurs requetes de reference
+
+- Une question de donnees large (plusieurs resultats demandes) peut avoir plusieurs blocs `sql`
+  sous `## Référence`, un par partie de la question. Rien d'autre que des blocs `sql` : un
+  texte autour arrete la campagne.
+- Avec N references, les N derniers blocs `sql` de la reponse sont executes ; chaque reference
+  prend celui au resultat le plus proche, un bloc ne sert qu'une fois. `lignes`, `colonnes`,
+  `concision` en moyenne ; une `raison` par reference.
+- La reponse n'a pas a couvrir toutes les references : exacte si l'une est retrouvee et que le
+  juge dit que la question principale est repondue. Le juge voit chaque tableau de reference et
+  ce que l'execution en a retrouve.
+- Une question a une seule reference est notee comme avant : les runs anterieurs restent
+  comparables.
+
+## 15/12/2026 — make configure : un toolIds faux arrete tout
+
+- Un `toolIds` qui ne nomme aucun outil d'Open WebUI passait sans erreur : Open WebUI
+  l'enregistre, et chaque nouveau chat s'ouvre sans l'outil coche (il n'y coche que les
+  `toolIds` presents dans `/api/v1/tools/`). Un modele cree a la main dans l'UI, lui, prend l'id
+  de la liste.
+- `sync_models` compare les `toolIds` de chaque `[[models]]` a `/api/v1/tools/` et s'arrete
+  avant toute ecriture, en citant l'id inconnu et les ids valides.
+
 ## 15/12/2026 — vivia-lineage-coverage ne bloque plus sur les boucles
 
 - `vivia-lineage-coverage` semblait bloque apres le pre-vol : la remontee des chaines ne

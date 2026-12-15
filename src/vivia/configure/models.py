@@ -50,11 +50,18 @@ def sync_models(api: OpenWebUI, models: list[dict], only_declared: bool = False)
 
     `only_declared` desactive tout autre modele (Ollama, connexions, modeles du workspace) :
     une entree `is_active=false` de meme id le retire de la liste, pour tous les comptes.
+
+    Un `toolIds` inconnu d'Open WebUI arrete tout avant d'ecrire : Open WebUI l'enregistre sans
+    erreur, et le chat s'ouvre sans cet outil coche.
     """
     declared = {m["id"] for m in models}
     bases = {m["base_model_id"] for m in models if m.get("base_model_id")}
     if undeclared := sorted(bases - declared):
         raise SystemExit(f"modele(s) de base {undeclared} a declarer dans [[models]] (hidden)")
+    tools = sorted(t["id"] for t in api.call("GET", "/api/v1/tools/"))
+    for model in models:
+        if unknown := sorted(set(model.get("meta", {}).get("toolIds", [])) - set(tools)):
+            raise SystemExit(f"{model['id']} : toolIds {unknown} inconnus ; outils : {tools}")
     by_id = {m["id"]: m for m in models}
     for model in models:  # `public` dans `meta`, ou base moins ouverte que son derive
         base = by_id.get(model.get("base_model_id", ""), {})

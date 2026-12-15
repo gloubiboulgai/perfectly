@@ -63,8 +63,6 @@ class GraphTests(unittest.TestCase):
             ("SDESTG.OTHER.Y", 1, "SDE", "SDESTG.OTHER"),
             ("SDESTG.SRC.X", 2, "SDE", "SDESTG.SRC"),
         ])  # fmt: skip
-        views = [n["id"] for n in meta["nodes"] if n["view"]]
-        self.assertEqual(views, ["SDEINT.V_MID.X"])  # l'app peut la masquer, ses liens gardes
         self.assertIn(["SDESTG.SRC.X", "SDEINT.V_MID.X"], meta["edges"])
         self.assertIn(["SDETRG.T.A", "SDETRG.T.A"], meta["edges"])  # T lit T : marquee ↻
         self.assertEqual(len(meta["detail"]["rows"]), 4)  # tous les liens, a cote du graphe
@@ -78,6 +76,13 @@ class GraphTests(unittest.TestCase):
     def test_ends_of_the_graph_say_so(self) -> None:
         self.assertIn("aucune source", trace_column("SDESTG.SRC.X"))
         self.assertIn("aucune operation ni vue ne la lit", find_impacts("DMDTRG.R.M"))
+
+    def test_an_interface_view_names_the_table_the_build_folded_it_into(self) -> None:
+        self.assertIn("Sources de `SDETRG.T.A`", trace_column("SDEINT.V_T$C.A"))
+        self.assertIn("Sources de `SDETRG.T.A`", trace_column("V_T$C.A"))
+        self.assertIn("Sources de `SDETRG.T.A`", trace_column("SDETRG.T$V.A"))  # variante
+        self.assertIn("absente du graphe", trace_column("DMDINT.V_T$C.A"))  # pas dans sa zone
+        self.assertIn("absente du graphe", trace_column("SDESTG.T.A"))  # schema ecrit garde
 
     def test_bad_names_explain_what_to_try(self) -> None:
         self.assertIn("ambigu, preciser le schema : SDEINT.T2.C, SDETRG.T2.C", trace_column("T2.C"))
@@ -200,15 +205,14 @@ class GraphTests(unittest.TestCase):
 
     def test_code_dependencies_follow_only_the_columns_really_read(self) -> None:
         # I est alimentee par A (colonne X) et par B (colonne Y) ; T ne lit que I.X, et F filtre
-        # les lignes de T. T est lue par R a travers sa vue d'interface V_T$C.
+        # les lignes de T. R lit T a travers sa vue d'interface V_T$C, repliee par le build.
         self.use([
             ("SDATRG.A.K", "SDESTG.I.X", "CH", "F_I", 1),
             ("SDATRG.B.K", "SDESTG.I.Y", "CH", "F_I", 1),
             ("SDESTG.I.X", "DMDTRG.T.C", "CH2", "F_T", 1),
             ("SDESTG.I.Y", "DMDTRG.U.D", "CH2", "F_U", 1),
             ("SDATRG.F.K", "DMDTRG.T.*", "CH2", "F_T", 1, "filtre"),
-            ("DMDTRG.T.C", "DMDINT.V_T$C.C", graph.VIEW, "DMDINT.V_T$C", 0),
-            ("DMDINT.V_T$C.C", "DMDTRG.R.M", "CH3", "F_R", 1),
+            ("DMDTRG.T.C", "DMDTRG.R.M", "CH3", "F_R", 1),
             ("X.HORS.Z", "DMDTRG.R.M", "CH3", "F_R", 1),
         ])  # fmt: skip
         up = get_code_dependencies("T")
@@ -221,15 +225,13 @@ class GraphTests(unittest.TestCase):
         self.assertIn("Tables finales (1) : `DMDTRG.U` (DMD)", down)
         self.assertNotIn("`DMDTRG.T`", down)
 
-        down = get_code_dependencies("DMDTRG.T", direction="down")
+        down = get_code_dependencies("DMDINT.V_T$C", direction="down")  # la vue : sa table
         assert isinstance(down, Display) and down.meta
         nodes = [n["id"] for n in down.meta["nodes"]]
-        self.assertEqual(nodes, ["DMDTRG.T", "DMDINT.V_T$C", "DMDTRG.R"])  # la vue est un noeud
-        views = [n["id"] for n in down.meta["nodes"] if n.get("view")]
-        self.assertEqual(views, ["DMDINT.V_T$C"])
+        self.assertEqual(nodes, ["DMDTRG.T", "DMDTRG.R"])
         title = "Tables alimentees par DMDTRG.T selon le code"
         self.assertTrue(down.meta["title"].startswith(title))
-        self.assertIn("- Niveau 2 (1) : `DMDTRG.R` (DMD)", down)
+        self.assertIn("- Niveau 1 (1) : `DMDTRG.R` (DMD)", down)
         self.assertIn("`X.HORS` (?)", get_code_dependencies("R"))  # hors des zones de donnees
 
     def test_code_dependencies_keep_each_schema_apart(self) -> None:

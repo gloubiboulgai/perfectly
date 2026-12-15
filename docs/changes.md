@@ -1,5 +1,36 @@
 # Journal des changements
 
+## 15/12/2026 — vivia-lineage-build : un run partiel par chaine
+
+- Les arguments de `vivia-lineage-build` sont des chaines, plus des tables cibles :
+  `vivia-lineage-build SDE_LOAD DMD_LOAD`. `VUE` analyse les vues ; sans `VUE`, un run partiel
+  n'en analyse aucune (le dictionnaire est toujours complete par toutes).
+- Un run partiel (chaines ou `-n`) n'ecrase plus `report.jsonl` : il refait ses operations,
+  meme reussies, et garde les lignes des autres. `vivia-lineage-coverage` lit donc toujours un
+  rapport entier. Avec `--resume`, il ne refait que ses erreurs. `edges.csv` reste celui du
+  dernier run complet.
+- Une table de travail lue par un `*` et remplie par une autre operation de la meme chaine est
+  developpee comme dans un run complet ; une table cible seule ne l'etait pas.
+
+## 15/12/2026 — graphe de lignage : vues d'interface et variantes `$` normalisees par le build
+
+- `vivia-lineage-build` replie chaque vue d'interface (`SDEINT.V_T`, `V_T$C`, `$V`, `$CV`, dont
+  le texte lit la table de meme nom commun) sur sa table dans `edges.csv` : ce qui la lit lit
+  `SDETRG.T`. Une colonne n'a plus qu'un noeud, que le code lise la table ou une de ses vues.
+- Un filtre de la vue devient un filtre de chaque operation qui la lit (`SDETRG.T.FIN` filtre
+  `DMDTRG.R`, operation de R). Une vue que rien ne lit disparait. Les autres vues restent.
+- Hors d'un `*INT`, une variante `T$C`, `T$V`, `T$CV` d'une table qui existe aussi sans suffixe
+  dans le meme schema (`SDATRG.T` et `SDATRG.T$V`) porte le nom de la table, dans `report.jsonl`
+  (donc dans `vivia-lineage-coverage`) comme dans `edges.csv`. L'analyse lit la variante avec ses
+  colonnes ; seul le nom change ensuite. Un lien de T vers sa variante disparait.
+- `trace_column`, `find_impacts` et `get_code_dependencies` lisent le nom d'une vue d'interface
+  comme celui de sa table, dans sa zone (`SDEINT.V_T$C.A` -> `SDETRG.T.A`), et celui d'une
+  variante comme celui de sa table, dans son schema (`SDATRG.T$V` -> `SDATRG.T`).
+- Le bouton « Masquer les vues » et le marqueur `view` des noeuds sont retires : l'app n'a plus
+  de vue a masquer. `report.jsonl` et `vivia-lineage-coverage` gardent toutes les vues.
+- A faire : relancer `vivia-lineage-build` sans chaine ni `-n` (`--resume` suffit : le
+  renommage et le repli s'appliquent aussi aux lignes gardees) pour reecrire `edges.csv`.
+
 ## 15/12/2026 — bench : plusieurs requetes de reference
 
 - Une question de donnees large (plusieurs resultats demandes) peut avoir plusieurs blocs `sql`

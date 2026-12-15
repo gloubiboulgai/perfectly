@@ -4,7 +4,9 @@ Chaque operation de V_M_OPERATION_ALL, et chaque vue des schemas zone + type lue
 `CREATE VIEW <vue> AS <texte>`, est analysee avec le dictionnaire ALL_TAB_COLUMNS (qui
 developpe les `*`). Une ligne JSON par operation dans `REPORT`, ecrite au fil de l'eau
 (`--resume` reprend) ; un run complet ecrit le graphe `GRAPH`, lu par trace_column et
-find_impacts. La couverture se lit ensuite avec `vivia-lineage-coverage`.
+find_impacts. Un run partiel (des chaines, `VUE` pour les vues, ou `-n`) refait ses operations
+dans `REPORT` sans toucher aux autres, et laisse `GRAPH`. La couverture se lit ensuite avec
+`vivia-lineage-coverage`.
 """
 
 import argparse
@@ -14,7 +16,7 @@ import re
 import signal
 import sys
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
@@ -27,9 +29,9 @@ from sqlglot.errors import SqlglotError
 from sqlglot.schema import ensure_schema
 
 from vivia.lineage import TABLE, default_table, lineage
-from vivia.lineage.graph import ANY, GRAPH, VIEW, Edge
+from vivia.lineage.graph import ANY, FILTERS, GRAPH, VIEW, Edge
 from vivia.oracle import client, framework
-from vivia.oracle.framework import base_name, mask_templates, strip_noise
+from vivia.oracle.framework import VARIANT_SUFFIX, base_name, mask_templates, strip_noise
 
 REPORT = Path("artifacts/lineage/report.jsonl")
 ALL = 10_000_000
@@ -150,6 +152,42 @@ def qualify_node(node: str) -> str:
     return f"{table}.{column}" if "." in table else node
 
 
+def same_table(table: str) -> str:
+    """SCHEMA.T$C, T$V ou T$CV -> SCHEMA.T quand le dictionnaire porte aussi SCHEMA.T : une
+    variante d'une table est cette table (SDATRG.T et SDATRG.T$V, un seul noeud). Pas dans un
+    *INT, dont les vues d'interface sont repliees par `fold_views`. Etat `init` requis."""
+    schema, _, name = table.rpartition(".")
+    base = re.sub(VARIANT_SUFFIX, "", name)  # NOSONAR
+    if base == name or schema.endswith("INT") or schema not in state["owners"].get(base, ()):
+        return table
+    return f"{schema}.{base}"
+
+
+def same_tables(row: dict) -> dict:
+    """La ligne du rapport, chaque variante de table sous le nom de sa table (`same_table`). Un
+    lien que cela ramene dans sa propre table (T -> T$V, la variante chargee depuis sa table)
+    disparait : ce n'est pas une boucle T lit T. Sur une ligne deja traitee, ne change rien."""
+
+    def same(node: str) -> str:
+        table, _, column = node.rpartition(".")
+        return f"{same_table(table)}.{column}"
+
+    edges = {
+        (same(s), same(t), kind): None
+        for s, t, kind in row.get("aretes", ())
+        if _table(s) == _table(t) or _table(same(s)) != _table(same(t))
+    }
+    unsourced = {
+        (same(t), kind, expr): None for t, kind, expr in row.get("ecrites_sans_source", ())
+    }
+    names = {
+        "aretes": [list(a) for a in edges],
+        "ecrites_sans_source": [list(u) for u in unsourced],
+        "par_position": sorted({same(n) for n in row.get("par_position", ())}),
+    }
+    return row | {k: v for k, v in names.items() if k in row}
+
+
 def short_error(err: Exception) -> str:
     """Nom et description de l'erreur, sans coordonnees ni repr de token : regroupable."""
     errors = getattr(err, "errors", None)
@@ -243,21 +281,74 @@ def _since(start: float) -> float:
 
 
 def write_graph(rows: list[dict], ops: list[tuple]) -> int:
-    """Ecrit le graphe colonne de toutes les operations (fichier remplace d'un coup : le MCP
-    peut le lire pendant l'ecriture)."""
+    """Ecrit le graphe colonne de toutes les operations, vues d'interface repliees sur leur table
+    (`fold_views`) : fichier remplace d'un coup, le MCP peut le lire pendant l'ecriture."""
     by_id = {op_id(op): op for op in ops}
+    edges = fold_views([
+        Edge(*a[:2], *by_id[r["op"]][:3], *a[2:])
+        for r in rows
+        if r["op"] in by_id
+        for a in r.get("aretes", ())
+    ])  # fmt: skip
     tmp = GRAPH.with_suffix(".tmp")
     tmp.parent.mkdir(parents=True, exist_ok=True)
-    count = 0
     with tmp.open("w", newline="", encoding="utf-8") as f:
-        out = csv.writer(f)
-        out.writerow(Edge._fields)
-        for row in rows:
-            if op := by_id.get(row["op"]):
-                out.writerows([*a[:2], op[0], op[1], op[2], *a[2:]] for a in row.get("aretes", ()))
-                count += len(row.get("aretes", ()))
+        csv.writer(f).writerows([Edge._fields, *edges])
     tmp.replace(GRAPH)
-    return count
+    return len(edges)
+
+
+def fold_views(edges: list[Edge]) -> list[Edge]:
+    """Replie chaque vue d'interface sur la table qu'elle expose : SDEINT.V_T$C, dont le texte lit
+    SDETRG.T (meme nom commun, `base_name`), quitte le graphe, et ce qui la lit lit ce qu'elle
+    lit. Une colonne n'a ainsi qu'un noeud, que le code lise la table ou une de ses vues, et les
+    outils comme l'app n'ont rien a masquer. Les filtres de la vue passent a ses lecteurs
+    (`_through`) ; une vue que rien ne lit disparait avec ses liens. Les autres vues restent."""
+    own: dict[str, dict[str, list[Edge]]] = defaultdict(lambda: defaultdict(list))
+    read: dict[str, set[str]] = defaultdict(set)  # noms communs des tables lues par chaque vue
+    for e in edges:
+        if e.chain == VIEW:
+            own[_table(e.target)][e.target].append(e)
+            read[_table(e.target)].add(base_name(_table(e.source)))
+    folded = {
+        view
+        for view, names in read.items()
+        if base_name(view) != view.rpartition(".")[2] and base_name(view) in names
+    }
+
+    def through(e: Edge) -> list[Edge]:
+        """`e`, lue a la source : a travers les vues repliees, jusqu'aux tables."""
+        view, _, column = e.source.rpartition(".")
+        if view not in folded:
+            return [e]
+        hops = own[view]
+        found = (
+            [h for written in hops.values() for h in written]
+            if column == "*"
+            else hops.get(e.source, []) + hops.get(f"{view}.*", [])
+        )
+        return [x for h in found for x in through(_through(h, e))]
+
+    kept = (e for e in edges if not (e.chain == VIEW and _table(e.target) in folded))
+    return list(dict.fromkeys(x for e in kept for x in through(e)))
+
+
+def _through(hop: Edge, reader: Edge) -> Edge:
+    """`reader`, qui lit une colonne de vue, lu a la source de `hop`, une arete du texte de cette
+    vue : il garde son operation. Un filtre de la vue reste un filtre : sur la cible du lecteur,
+    ou sur toute sa table quand il choisit les lignes de la vue et que le lecteur recopie une
+    valeur. Un lien `table` le reste, depuis toute la table source."""
+    if hop.kind in FILTERS:
+        rows = hop.target.endswith(".*") and reader.kind not in FILTERS
+        target = f"{_table(reader.target)}.*" if rows else reader.target
+        return reader._replace(source=hop.source, target=target, kind=hop.kind)
+    if TABLE in (hop.kind, reader.kind) and reader.kind not in FILTERS:
+        return reader._replace(source=f"{_table(hop.source)}.*", kind=TABLE)
+    return reader._replace(source=hop.source)
+
+
+def _table(node: str) -> str:
+    return node.rpartition(".")[0]
 
 
 def add_hidden_tables(columns: dict, views: list[tuple[str, str, str]]) -> list[str]:
@@ -336,12 +427,13 @@ def expand_stars(rows: list[dict], ops: list[tuple], columns: dict, workers: int
     return rows
 
 
-def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict]:
-    """Operations (vues comprises) et dictionnaire {schema: {table: {colonne: type}}}, lus en
-    base. Toutes les vues completent le dictionnaire (`add_hidden_tables`), meme pour un run
-    partiel : une operation donne le meme lignage dans les deux."""
-    params = {f"cible_{i}": c.strip().upper() for i, c in enumerate(cibles)}
-    where = f"target_table IN ({', '.join(':' + n for n in params)})" if cibles else "1 = 1"
+def load(chaines: list[str], limit: int | None) -> tuple[list[tuple], dict]:
+    """Operations des `chaines` (toutes si vide), les vues comprises si `VUE` en est, et
+    dictionnaire {schema: {table: {colonne: type}}}, lus en base. Toutes les vues completent le
+    dictionnaire (`add_hidden_tables`), meme pour un run partiel : une operation donne le meme
+    lignage dans les deux."""
+    params = {f"chaine_{i}": c.strip().upper() for i, c in enumerate(chaines)}
+    where = f"chain_name IN ({', '.join(':' + n for n in params)})" if chaines else "1 = 1"
     sql = OPERATIONS.format(source=framework.operations(), where=where)
     _, ops = client.fetch(sql, params, max_rows=limit or ALL, max_seconds=LOAD_SECONDS)
     columns: dict = {}
@@ -351,7 +443,7 @@ def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict]:
     _, views = client.fetch(VIEWS, max_rows=ALL, max_seconds=LOAD_SECONDS)
     hidden = add_hidden_tables(columns, views)
     print(f"{len(hidden)} table(s) sans droit, colonnes lues sur leur vue d'interface")
-    views = [v for v in views if not cibles or v[1] in params.values()][: limit or ALL]
+    views = [v for v in views if not chaines or VIEW in params.values()][: limit or ALL]
     ops += [(VIEW, f"{o}.{v}", 0, None, f"{o}.{v}", text) for o, v, text in views]
     return ops, columns
 
@@ -359,7 +451,7 @@ def load(cibles: list[str], limit: int | None) -> tuple[list[tuple], dict]:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="vivia-lineage-build", description=__doc__)
     parser.add_argument(
-        "cibles", nargs="*", help="seulement les operations qui ecrivent ces tables"
+        "chaines", nargs="*", help=f"seulement les operations de ces chaines ({VIEW} : les vues)"
     )
     parser.add_argument("-n", type=int, help="nombre maximal d'operations")
     parser.add_argument("-j", type=int, default=4, help="processus en parallele")
@@ -368,15 +460,24 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    ops, columns = load([c.upper() for c in args.cibles], args.n)
+    ops, columns = load(args.chaines, args.n)
     print(f"{len(ops)} operations, {sum(map(len, columns.values()))} tables au dictionnaire")
+    partial = bool(args.chaines or args.n)
     kept = (
         [json.loads(x) for x in REPORT.read_text(encoding="utf-8").splitlines()]
-        if args.resume and REPORT.exists()
+        if (args.resume or partial) and REPORT.exists()
         else []
     )
-    # Les erreurs sont refaites (le code change), et les lignes d'un format plus ancien.
-    rows = [r for r in kept if r["statut"] != "erreur" and "suppositions" in r]
+    # Un run partiel refait ses operations et garde les autres lignes : le rapport reste entier
+    # pour vivia-lineage-coverage. --resume garde aussi les siennes, sauf les erreurs (le code
+    # change) et les lignes d'un format plus ancien.
+    ids = {op_id(op) for op in ops}
+    rows = [
+        r
+        for r in kept
+        if (partial and r["op"] not in ids)
+        or (args.resume and r["statut"] != "erreur" and "suppositions" in r)
+    ]
     done = {r["op"] for r in rows}
     jobs = [op for op in ops if op_id(op) not in done]
     print(f"{len(jobs)} a analyser, {len(done)} deja faites", file=sys.stderr)
@@ -391,11 +492,11 @@ def main() -> None:
             out.flush()  # rien n'est perdu si le script s'arrete : --resume reprend
             if i % 100 == 0:
                 print(f"  {i}/{len(jobs)}", file=sys.stderr)
-    rows = expand_stars(rows, ops, columns, args.j)
+    rows = [same_tables(r) for r in expand_stars(rows, ops, columns, args.j)]
     REPORT.write_text(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8"
     )
     status = Counter(r["statut"].split(":")[0] for r in rows)
     print(", ".join(f"{k} {v}" for k, v in status.most_common()) + f" ; rapport : {REPORT}")
-    if not args.cibles and not args.n:  # un run partiel n'ecrase pas le graphe complet
+    if not partial:  # un run partiel n'ecrase pas le graphe complet
         print(f"Graphe : {write_graph(rows, ops)} liens dans {GRAPH}.")

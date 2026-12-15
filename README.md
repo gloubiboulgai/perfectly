@@ -651,7 +651,8 @@ et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
   et detaille avec `zoom="CHAINE"`, puis `zoom="CHAINE.FLUX"` ; l'utilisateur voit tous les liens
   du zoom, ceux de valeur en graphe de colonnes (replie par table puis par zone), tous dans le
   tableau a cote. Le graphe (colonnes, ou tables de `get_code_dependencies`) masque sur demande
-  les vues et les etapes de passage : ce qu'elles reliaient reste relie, en pointille. Ils lisent
+  les etapes de passage : ce qu'elles reliaient reste relie, en pointille. Les vues d'interface
+  n'y sont pas : le build les replie sur leur table, et leur nom designe cette table. Ils lisent
   `artifacts/lineage/edges.csv` (code partage : `vivia/lineage/graph.py`), ecrit par un run
   complet de `vivia-lineage-build` et monte en lecture seule dans `mcp-ha` et `mcp-ai` ; un
   nouveau fichier est relu sans redemarrage. Sans ce fichier, les deux outils disent de le
@@ -718,10 +719,17 @@ des vues, les seuls qu'`ALL_DEPENDENCIES` puisse voir) ; tables lues absentes du
 dictionnaire ; ecarts avec `V_M_TRAC_DATA`, par cible (toutes ses operations ensemble) et
 dans les deux sens ; tables lues par chaque vue selon le
 lignage et selon `ALL_DEPENDENCIES` (synonymes resolus) : celles du dictionnaire seul sont
-ratees par le parseur. Un run complet de `vivia-lineage-build` (sans cible ni `-n`)
+ratees par le parseur. Un run complet de `vivia-lineage-build` (sans chaine ni `-n`)
 ecrit le graphe colonne `artifacts/lineage/edges.csv` (`source,target,chain,flow,operation_nr`,
 noms qualifies `SCHEMA.TABLE.COLONNE` par le dictionnaire) lu par `trace_column` et
-`find_impacts`.
+`find_impacts`. Chaque vue d'interface (`SDEINT.V_T`, `V_T$C`, `$V`, `$CV`, dont le texte lit la
+table de meme nom commun) y est repliee sur sa table (`fold_views`) : ce qui la lit lit
+`SDETRG.T`, ses filtres passent a ses lecteurs, et une vue que rien ne lit disparait. Les autres
+vues restent des noeuds ; `report.jsonl` garde toutes les vues, pour la couverture. Hors d'un
+`*INT`, une variante `T$C`, `T$V` ou `T$CV` d'une table qui existe aussi sans suffixe dans le meme
+schema (`SDATRG.T` et `SDATRG.T$V`) porte le nom de la table dans `report.jsonl` comme dans
+`edges.csv` (`same_tables`, apres l'analyse, qui lit la variante avec ses propres colonnes) ; un
+lien de la table vers sa variante disparait.
 Le rapport est ecrit au fil de l'eau : `vivia-lineage-build --resume` reprend apres un arret : il saute les operations reussies et refait celles en erreur
 (utile apres une correction du parseur) ou ecrites dans un format plus ancien. Une operation
 sans table cible est analysee si c'est un `INSERT`/`MERGE`, sinon marquee `sans_cible`. Les blocs
@@ -739,8 +747,11 @@ nomme est cherchee dans les memes vues du `*INT` de sa zone (`SDEINT`). Une colo
 pas suivre (`Could not find X` : branches d'un `UNION` qui ne la nomment pas pareil) est
 `non_resolue`, sans faire echouer les autres colonnes de l'operation.
 
-Options de `vivia-lineage-build` : tables cibles en arguments, `-n` (nombre d'operations), `-j`
-(processus), `--resume`. Chaque operation est limitee a 60 s (Unix). Sorties de
+Options de `vivia-lineage-build` : chaines en arguments (`VUE` pour les vues), `-n` (nombre
+d'operations), `-j` (processus), `--resume`. Un run partiel (chaines ou `-n`) refait ses
+operations dans `report.jsonl` et garde les lignes des autres : la couverture lit toujours un
+rapport entier. Il n'ecrit pas `edges.csv`. Avec `--resume`, il ne refait que ses erreurs.
+Chaque operation est limitee a 60 s (Unix). Sorties de
 `vivia-lineage-coverage` dans `artifacts/lineage_coverage/` : `preflight.txt` (forme des cibles,
 types d'instruction, formes non reconnues, ecrit avant de lire le rapport), `colonnes.csv`
 (`table,colonne,etat,detail,chaine,rupture,suppose,candidats` : chaque colonne des tables ecrites,

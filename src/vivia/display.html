@@ -2,10 +2,10 @@
 <!-- App MCP `ui://vivia/display` (voir vivia/display.py) : affiche le `_meta` d'un resultat
      d'outil, selon `view`, sous son `title` (le SQL de run_select, le depart d'un lignage) :
        table   {title, columns, rows, cut}                   tri, filtre, pages, CSV
-       lineage {title, nodes: [{id, zone, level, table?, view?}], edges, upstream, cut, detail?}
+       lineage {title, nodes: [{id, zone, level, table?}], edges, upstream, cut, detail?}
                graphe par niveau, de tables ou de colonnes (`table` : colonnes regroupees par
                table, puis par zone), groupes a deplier, zones choisies par la legende, etapes
-               de passage et vues masquables, `detail` (un `table`) montre sur demande, CSV
+               de passage masquables, `detail` (un `table`) montre sur demande, CSV
      Sans `_meta` (erreur, resultat vide) : le texte tel quel. Protocole MCP Apps en JSON-RPC
      sur postMessage, sans SDK : l'iframe d'Open WebUI interdit tout chargement externe. -->
 <html lang="fr">
@@ -457,7 +457,6 @@
           const [up, more] = ups.get(n.id);
           return n.table && n.level > 0 && up && !more && name(up) === name(n.id) && downs.get(n.id).length === 1;
         };
-        const views = meta.nodes.filter((n) => n.view);
         graph = {
           ...meta,
           ups,
@@ -466,11 +465,8 @@
           zones: [...new Set(meta.nodes.map(zoneOf))].sort(),
           loops: new Set(meta.edges.filter(([s, t]) => s === t).map(([s]) => s)),
           passages: new Set(meta.nodes.filter(passage).map((n) => n.id)),
-          views: new Set(views.map((n) => n.id)), // noeuds des vues : la vue ou ses colonnes
-          viewCount: new Set(views.map((n) => n.table || n.id)).size,
           only: new Set(), // zones choisies dans la legende ; vide : toutes
           bare: false, // etapes de passage masquees
-          noViews: false, // vues masquees
           open: new Set(),
           query: "",
           pinned: null,
@@ -479,17 +475,16 @@
         renderLineage();
       }
 
-      // Les noeuds des zones choisies (toutes si aucune), sans les etapes de passage ni les vues
-      // si elles sont masquees, et toujours le noeud de depart. Un chemin qui passe par des noeuds
-      // masques devient un lien direct entre ses extremites visibles, marque `via` :
-      // [source, cible, via]. Vues ou passages masques (graphes du lignage du code seulement), les
-      // niveaux sont recomptes sur ces liens : un chemin raccourci va d'une colonne a la suivante,
-      // au lieu de n'etre dessine qu'au survol.
+      // Les noeuds des zones choisies (toutes si aucune), sans les etapes de passage si elles sont
+      // masquees, et toujours le noeud de depart. Un chemin qui passe par des noeuds masques
+      // devient un lien direct entre ses extremites visibles, marque `via` : [source, cible, via].
+      // Passages masques (graphes du lignage du code seulement), les niveaux sont recomptes sur
+      // ces liens : un chemin raccourci va d'une colonne a la suivante, au lieu de n'etre dessine
+      // qu'au survol.
       function shown() {
         const zone = (n) => !graph.only.size || graph.only.has(zoneOf(n));
-        const hidden = (n) =>
-          (graph.bare && graph.passages.has(n.id)) || (graph.noViews && graph.views.has(n.id));
-        const nodes = graph.nodes.filter((n) => n.level === 0 || (zone(n) && !hidden(n)));
+        const bare = (n) => graph.bare && graph.passages.has(n.id);
+        const nodes = graph.nodes.filter((n) => n.level === 0 || (zone(n) && !bare(n)));
         if (nodes.length === graph.nodes.length) return { nodes, edges: graph.edges };
         const ids = new Set(nodes.map((n) => n.id));
         const edges = [];
@@ -504,7 +499,7 @@
             else todo.push(...graph.downs.get(t).map((u) => [u, true]));
           }
         }
-        if (!graph.noViews && !graph.bare) return { nodes, edges };
+        if (!graph.bare) return { nodes, edges };
         const next = new Map(nodes.map((n) => [n.id, []])); // vers le plus lointain
         for (const [s, t] of edges) graph.upstream ? next.get(t).push(s) : next.get(s).push(t);
         const order = [nodes.find((n) => n.level === 0).id];
@@ -683,13 +678,6 @@
                   } les passages (${graph.passages.size})</button>`
                 : ""
             }
-            ${
-              graph.views.size
-                ? `<button id="views" title="Vues remplacées par un lien direct en pointillé entre ce qu'elles relient">${
-                    graph.noViews ? "Afficher" : "Masquer"
-                  } les vues (${graph.viewCount})</button>`
-                : ""
-            }
             <button id="fit">${graph.fit ? "Taille réelle" : "Ajuster"}</button>
             ${graph.detail ? `<button id="detail" title="Tous les liens, filtres et opérations compris">Tableau</button>` : ""}
             <button id="csv">CSV</button>
@@ -756,10 +744,6 @@
         });
         app.querySelector("#bare")?.addEventListener("click", () => {
           graph.bare = !graph.bare;
-          renderLineage();
-        });
-        app.querySelector("#views")?.addEventListener("click", () => {
-          graph.noViews = !graph.noViews;
           renderLineage();
         });
         app.querySelector("#fit").onclick = () => {

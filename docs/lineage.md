@@ -125,6 +125,16 @@ flowchart LR
 
 - Les **vues** sont analysées comme des opérations, car leur texte est un `SELECT`. Une chaîne
   table → vue → opération → table se suit donc sans trou.
+- Une **vue d'interface** (`SDEINT.V_T`, `V_T$C`, `$V`, `$CV`, dont le texte lit la table de même
+  nom commun `SDETRG.T`) est ensuite **repliée sur sa table** : ce qui la lit lit directement
+  `SDETRG.T`, et une colonne n'a qu'un nœud, que le code lise la table ou une de ses vues. Un
+  filtre de la vue (`$C` : lignes courantes) devient un filtre de chaque opération qui la lit. Une
+  vue que rien ne lit disparaît : sa table la représente. Les outils acceptent son nom et le
+  lisent comme celui de la table, dans sa zone. Les autres vues restent des nœuds.
+- Une **variante de table** (`SDATRG.T$V`, `T$C`, `T$CV`, quand `SDATRG.T` existe aussi) porte le
+  nom de sa table, dans le rapport comme dans le graphe : un seul nœud pour les deux. L'analyse lit
+  la variante avec ses propres colonnes ; le nom change après. Un lien de la table vers sa variante
+  (la variante chargée depuis sa table) disparaît, ce n'est pas une boucle « T lit T ».
 - Chaque nom est mis sous la forme `SCHEMA.TABLE.COLONNE`. Une même colonne doit avoir le même
   nom dans toutes les opérations, sinon les sauts ne se relient pas.
 - `trace_column` et `find_impacts` parcourent le graphe niveau par niveau. Les boucles des
@@ -146,7 +156,7 @@ flowchart LR
   avec le tableau de tous les liens (filtres, chaîne, flux, opération) à côté. Le graphe se
   replie pour rester lisible : les colonnes d'une table, puis les tables d'une zone, se
   déplient au clic ou par la recherche. Les colonnes recopiées telles quelles (même nom que
-  leur seule source, une seule colonne alimentée : STG → TRG → vue) peuvent être masquées,
+  leur seule source, une seule colonne alimentée : STG → TRG) peuvent être masquées,
   remplacées par un lien en pointillé. Survoler ou cliquer une colonne montre tout son chemin.
 
 Le graphe est une photo : il date du dernier run complet de `vivia-lineage-build`, et les

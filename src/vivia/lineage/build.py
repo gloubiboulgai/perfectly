@@ -14,7 +14,7 @@ import re
 import signal
 import sys
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
@@ -27,7 +27,7 @@ from sqlglot.errors import SqlglotError
 from sqlglot.schema import ensure_schema
 
 from vivia.lineage import TABLE, default_table, lineage
-from vivia.lineage.graph import ANY, GRAPH, VIEW, Edge
+from vivia.lineage.graph import ANY, FILTERS, GRAPH, VIEW, Edge
 from vivia.oracle import client, framework
 from vivia.oracle.framework import base_name, mask_templates, strip_noise
 
@@ -243,21 +243,74 @@ def _since(start: float) -> float:
 
 
 def write_graph(rows: list[dict], ops: list[tuple]) -> int:
-    """Ecrit le graphe colonne de toutes les operations (fichier remplace d'un coup : le MCP
-    peut le lire pendant l'ecriture)."""
+    """Ecrit le graphe colonne de toutes les operations, vues d'interface repliees sur leur table
+    (`fold_views`) : fichier remplace d'un coup, le MCP peut le lire pendant l'ecriture."""
     by_id = {op_id(op): op for op in ops}
+    edges = fold_views([
+        Edge(*a[:2], *by_id[r["op"]][:3], *a[2:])
+        for r in rows
+        if r["op"] in by_id
+        for a in r.get("aretes", ())
+    ])  # fmt: skip
     tmp = GRAPH.with_suffix(".tmp")
     tmp.parent.mkdir(parents=True, exist_ok=True)
-    count = 0
     with tmp.open("w", newline="", encoding="utf-8") as f:
-        out = csv.writer(f)
-        out.writerow(Edge._fields)
-        for row in rows:
-            if op := by_id.get(row["op"]):
-                out.writerows([*a[:2], op[0], op[1], op[2], *a[2:]] for a in row.get("aretes", ()))
-                count += len(row.get("aretes", ()))
+        csv.writer(f).writerows([Edge._fields, *edges])
     tmp.replace(GRAPH)
-    return count
+    return len(edges)
+
+
+def fold_views(edges: list[Edge]) -> list[Edge]:
+    """Replie chaque vue d'interface sur la table qu'elle expose : SDEINT.V_T$C, dont le texte lit
+    SDETRG.T (meme nom commun, `base_name`), quitte le graphe, et ce qui la lit lit ce qu'elle
+    lit. Une colonne n'a ainsi qu'un noeud, que le code lise la table ou une de ses vues, et les
+    outils comme l'app n'ont rien a masquer. Les filtres de la vue passent a ses lecteurs
+    (`_through`) ; une vue que rien ne lit disparait avec ses liens. Les autres vues restent."""
+    own: dict[str, dict[str, list[Edge]]] = defaultdict(lambda: defaultdict(list))
+    read: dict[str, set[str]] = defaultdict(set)  # noms communs des tables lues par chaque vue
+    for e in edges:
+        if e.chain == VIEW:
+            own[_table(e.target)][e.target].append(e)
+            read[_table(e.target)].add(base_name(_table(e.source)))
+    folded = {
+        view
+        for view, names in read.items()
+        if base_name(view) != view.rpartition(".")[2] and base_name(view) in names
+    }
+
+    def through(e: Edge) -> list[Edge]:
+        """`e`, lue a la source : a travers les vues repliees, jusqu'aux tables."""
+        view, _, column = e.source.rpartition(".")
+        if view not in folded:
+            return [e]
+        hops = own[view]
+        found = (
+            [h for written in hops.values() for h in written]
+            if column == "*"
+            else hops.get(e.source, []) + hops.get(f"{view}.*", [])
+        )
+        return [x for h in found for x in through(_through(h, e))]
+
+    kept = (e for e in edges if not (e.chain == VIEW and _table(e.target) in folded))
+    return list(dict.fromkeys(x for e in kept for x in through(e)))
+
+
+def _through(hop: Edge, reader: Edge) -> Edge:
+    """`reader`, qui lit une colonne de vue, lu a la source de `hop`, une arete du texte de cette
+    vue : il garde son operation. Un filtre de la vue reste un filtre : sur la cible du lecteur,
+    ou sur toute sa table quand il choisit les lignes de la vue et que le lecteur recopie une
+    valeur. Un lien `table` le reste, depuis toute la table source."""
+    if hop.kind in FILTERS:
+        rows = hop.target.endswith(".*") and reader.kind not in FILTERS
+        target = f"{_table(reader.target)}.*" if rows else reader.target
+        return reader._replace(source=hop.source, target=target, kind=hop.kind)
+    if TABLE in (hop.kind, reader.kind) and reader.kind not in FILTERS:
+        return reader._replace(source=f"{_table(hop.source)}.*", kind=TABLE)
+    return reader._replace(source=hop.source)
+
+
+def _table(node: str) -> str:
+    return node.rpartition(".")[0]
 
 
 def add_hidden_tables(columns: dict, views: list[tuple[str, str, str]]) -> list[str]:

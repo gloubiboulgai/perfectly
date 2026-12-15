@@ -23,7 +23,7 @@ from typing import NamedTuple
 from vivia.display import Display, lineage, table
 from vivia.lineage import FILTER, JOIN, TABLE, VALUE
 from vivia.oracle.format import MAX_CHARS, markdown_table
-from vivia.oracle.framework import DATA_SCHEMAS
+from vivia.oracle.framework import DATA_SCHEMAS, base_name
 
 GRAPH = Path("artifacts/lineage/edges.csv")
 VIEW = "VUE"  # `chain` d'une arete issue du texte d'une vue (`flow` = SCHEMA.VUE)
@@ -64,7 +64,6 @@ class Graph(NamedTuple):
     up: Index  # aretes par noeud cible
     down: Index  # aretes par noeud source
     tables: dict[str, set[str]]  # noeuds de chaque table
-    views: set[str]  # tables qui sont des vues : celles qu'ecrit le texte d'une vue
 
 
 def load() -> Graph:
@@ -79,7 +78,6 @@ def _read(path: Path, mtime: float) -> Graph:
     up: Index = defaultdict(list)
     down: Index = defaultdict(list)
     tables: dict[str, set[str]] = defaultdict(set)
-    views: set[str] = set()
     data = path.read_bytes()
     try:
         text = data.decode("utf-8")
@@ -92,33 +90,43 @@ def _read(path: Path, mtime: float) -> Graph:
         down[edge.source].append(edge)
         for node in (edge.source, edge.target):
             tables[_table(node)].add(node)
-        if edge.chain == VIEW:
-            views.add(_table(edge.target))
-    return Graph(dict(up), dict(down), dict(tables), views)
+    return Graph(dict(up), dict(down), dict(tables))
 
 
 def _table(node: str) -> str:
     return node.rsplit(".", 1)[0]
 
 
+def _named(table: str, graph: Graph) -> list[str]:
+    """Les tables du graphe que designe `table`, avec ou sans schema. Le build replie une vue
+    d'interface sur sa table : absente du graphe, elle designe les tables de son nom commun dans
+    sa zone (SDEINT.V_T$C -> SDETRG.T). Un schema ecrit n'est jamais remplace par un autre."""
+    found = [t for t in graph.tables if t == table or t.endswith("." + table)]
+    schema, _, bare = table.rpartition(".")
+    base = base_name(table)
+    if found or base == bare or (schema and not schema.endswith("INT")):
+        return found
+    return [t for t in graph.tables if t.startswith(schema[:3]) and t.endswith("." + base)]
+
+
 def resolve(column: str, graph: Graph) -> str:
     """`SCHEMA.TABLE.COLONNE` ou `TABLE.COLONNE` -> noeud du graphe, ou LookupError qui dit
     quoi essayer. Une colonne d'une table connue seulement au niveau table (`T.*`) est
-    acceptee : son parcours passe par ce niveau."""
+    acceptee : son parcours passe par ce niveau. Une vue d'interface designe sa table."""
     name = column.strip().replace('"', "").upper()
     if name.count(".") not in (1, 2):
         raise ValueError(f"`{column}` : attendu TABLE.COLONNE ou SCHEMA.TABLE.COLONNE.")
     nodes = graph.up.keys() | graph.down.keys()
-    found = [name] if name in nodes else [n for n in nodes if n.endswith("." + name)]
     table, col = name.rsplit(".", 1)
+    tables = _named(table, graph)
+    found = [n for t in tables if (n := f"{t}.{col}") in nodes]
     if not found:  # pas de lien a la colonne, mais peut-etre a toute sa table
-        found = [f"{t}.{col}" for t in graph.tables if t == table or t.endswith("." + table)]
-        found = [n for n in found if f"{_table(n)}.*" in nodes]
+        found = [f"{t}.{col}" for t in tables if f"{t}.*" in nodes]
     if len(found) == 1:
         return found[0]
     if found:
         raise LookupError(f"`{column}` ambigu, preciser le schema : {', '.join(sorted(found))}.")
-    near = sorted(n for n in nodes if _table(n).endswith(table))[:15]
+    near = sorted(n for n in nodes if _table(n) in tables)[:15]
     if near:
         raise LookupError(
             f"`{column}` absente du graphe. Colonnes de la table : {', '.join(near)}."
@@ -217,7 +225,6 @@ def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
             "zone": _zone(_table(n)),
             "level": distance[n],
             "table": _table(n),
-            "view": _table(n) in graph.views,
         }
         for n in ids
     ]
@@ -257,17 +264,14 @@ def built() -> str:
     return datetime.fromtimestamp(GRAPH.stat().st_mtime).strftime("%d/%m/%Y %H:%M")
 
 
-def table_links(
-    name: str, upstream: bool
-) -> tuple[str, list[tuple[str, str]], dict[str, str], set[str]]:
+def table_links(name: str, upstream: bool) -> tuple[str, list[tuple[str, str]], dict[str, str]]:
     """Le lignage colonne de toutes les colonnes de la table `name`, filtres compris, ramene aux
-    tables : (table, liens (source, cible), zones, vues). Une table n'y entre que par les colonnes
-    vraiment lues, jamais par une autre colonne d'une table intermediaire. Chaque table et
-    chaque vue garde son nom `SCHEMA.TABLE` : SDESTG.T, SDETRG.T et SDEINT.V_T sont trois
-    noeuds. Zone : celle du schema (SDETRG -> SDE)."""
+    tables : (table, liens (source, cible), zones). Une table n'y entre que par les colonnes
+    vraiment lues, jamais par une autre colonne d'une table intermediaire. Chaque table garde
+    son nom `SCHEMA.TABLE` : SDESTG.T et SDETRG.T sont deux noeuds ; une vue d'interface
+    (SDEINT.V_T) est repliee sur sa table par le build. Zone : celle du schema (SDETRG -> SDE)."""
     graph = load()
-    table = name.strip().replace('"', "").upper()
-    found = [t for t in graph.tables if t == table or t.endswith("." + table)]
+    found = _named(name.strip().replace('"', "").upper(), graph)
     if len(found) > 1:
         raise LookupError(f"`{name}` ambigu, preciser le schema : {', '.join(sorted(found))}.")
     if not found:
@@ -282,7 +286,7 @@ def table_links(
         tables.update((source, target))
         links.add((source, target))
     zones = {t: zone for t in tables if (zone := _zone(t))}
-    return root, sorted(links), zones, tables & graph.views
+    return root, sorted(links), zones
 
 
 def _zone(table: str) -> str | None:

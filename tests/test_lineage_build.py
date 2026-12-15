@@ -221,6 +221,33 @@ class MainTests(unittest.TestCase):
         )
 
 
+class FoldViewsTests(unittest.TestCase):
+    def test_an_interface_view_is_folded_into_the_table_it_exposes(self) -> None:
+        def view(source: str, target: str, kind: str = "valeur") -> build.Edge:
+            return build.Edge(source, target, build.VIEW, target.rsplit(".", 1)[0], 0, kind)
+
+        def read(source: str, target: str, kind: str = "valeur") -> build.Edge:
+            return build.Edge(source, target, "CH", "F_R", 1, kind)
+
+        edges = [
+            view("SDETRG.T.A", "SDEINT.V_T.A"),
+            view("SDEINT.V_T.A", "SDEINT.V_T$C.A"),  # une vue d'interface lit l'autre
+            view("SDETRG.T.FIN", "SDEINT.V_T$C.*", "filtre"),
+            view("SDETRG.U.B", "SDEINT.V_U.B"),  # que rien ne lit
+            view("SDESTG.SRC.X", "SDEINT.V_MID.X"),  # n'expose pas de table MID : reste
+            read("SDEINT.V_T$C.A", "DMDTRG.R.M"),
+            read("SDEINT.V_T$C.A", "DMDTRG.R.*", "jointure"),
+            read("SDEINT.V_MID.X", "DMDTRG.R.N"),
+        ]
+        self.assertEqual(build.fold_views(edges), [
+            view("SDESTG.SRC.X", "SDEINT.V_MID.X"),
+            read("SDETRG.T.A", "DMDTRG.R.M"),
+            read("SDETRG.T.FIN", "DMDTRG.R.*", "filtre"),  # le filtre de la vue, sur la cible
+            read("SDETRG.T.A", "DMDTRG.R.*", "jointure"),
+            read("SDEINT.V_MID.X", "DMDTRG.R.N"),
+        ])  # fmt: skip
+
+
 class LoadTests(unittest.TestCase):
     def test_only_the_operations_still_valid_are_read_with_the_views(self) -> None:
         seen: list[str] = []

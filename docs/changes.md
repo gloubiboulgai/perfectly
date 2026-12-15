@@ -1,5 +1,18 @@
 # Journal des changements
 
+## 15/12/2026 — graphe de lignage : vues d'interface repliees par le build
+
+- `vivia-lineage-build` replie chaque vue d'interface (`SDEINT.V_T`, `V_T$C`, `$V`, `$CV`, dont
+  le texte lit la table de meme nom commun) sur sa table dans `edges.csv` : ce qui la lit lit
+  `SDETRG.T`. Une colonne n'a plus qu'un noeud, que le code lise la table ou une de ses vues.
+- Un filtre de la vue devient un filtre de chaque operation qui la lit (`SDETRG.T.FIN` filtre
+  `DMDTRG.R`, operation de R). Une vue que rien ne lit disparait. Les autres vues restent.
+- `trace_column`, `find_impacts` et `get_code_dependencies` lisent le nom d'une vue d'interface
+  comme celui de sa table, dans sa zone (`SDEINT.V_T$C.A` -> `SDETRG.T.A`).
+- Le bouton « Masquer les vues » et le marqueur `view` des noeuds sont retires : l'app n'a plus
+  de vue a masquer. `report.jsonl` et `vivia-lineage-coverage` gardent toutes les vues.
+- A faire : relancer un `vivia-lineage-build` complet pour reecrire `edges.csv`.
+
 ## 15/12/2026 — vivia-lineage-coverage ne bloque plus sur les boucles
 
 - `vivia-lineage-coverage` semblait bloque apres le pre-vol : la remontee des chaines ne

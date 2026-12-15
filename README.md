@@ -639,7 +639,8 @@ et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
   et detaille avec `zoom="CHAINE"`, puis `zoom="CHAINE.FLUX"` ; l'utilisateur voit tous les liens
   du zoom, ceux de valeur en graphe de colonnes (replie par table puis par zone), tous dans le
   tableau a cote. Le graphe (colonnes, ou tables de `get_code_dependencies`) masque sur demande
-  les vues et les etapes de passage : ce qu'elles reliaient reste relie, en pointille. Ils lisent
+  les etapes de passage : ce qu'elles reliaient reste relie, en pointille. Les vues d'interface
+  n'y sont pas : le build les replie sur leur table, et leur nom designe cette table. Ils lisent
   `artifacts/lineage/edges.csv` (code partage : `vivia/lineage/graph.py`), ecrit par un run
   complet de `vivia-lineage-build` et monte en lecture seule dans `mcp-ha` et `mcp-ai` ; un
   nouveau fichier est relu sans redemarrage. Sans ce fichier, les deux outils disent de le
@@ -709,7 +710,10 @@ lignage et selon `ALL_DEPENDENCIES` (synonymes resolus) : celles du dictionnaire
 ratees par le parseur. Un run complet de `vivia-lineage-build` (sans cible ni `-n`)
 ecrit le graphe colonne `artifacts/lineage/edges.csv` (`source,target,chain,flow,operation_nr`,
 noms qualifies `SCHEMA.TABLE.COLONNE` par le dictionnaire) lu par `trace_column` et
-`find_impacts`.
+`find_impacts`. Chaque vue d'interface (`SDEINT.V_T`, `V_T$C`, `$V`, `$CV`, dont le texte lit la
+table de meme nom commun) y est repliee sur sa table (`fold_views`) : ce qui la lit lit
+`SDETRG.T`, ses filtres passent a ses lecteurs, et une vue que rien ne lit disparait. Les autres
+vues restent des noeuds ; `report.jsonl` garde toutes les vues, pour la couverture.
 Le rapport est ecrit au fil de l'eau : `vivia-lineage-build --resume` reprend apres un arret : il saute les operations reussies et refait celles en erreur
 (utile apres une correction du parseur) ou ecrites dans un format plus ancien. Une operation
 sans table cible est analysee si c'est un `INSERT`/`MERGE`, sinon marquee `sans_cible`. Les blocs

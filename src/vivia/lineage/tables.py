@@ -4,7 +4,6 @@ table, texte coupe au budget du modele, graphe complet pour l'utilisateur. Le ti
 l'origine du lignage : les deux outils se comparent sur la meme forme."""
 
 from collections import defaultdict
-from collections.abc import Collection
 
 from vivia.display import Display, lineage
 from vivia.oracle.format import MAX_CHARS
@@ -32,18 +31,11 @@ def _names(names: list[str], zones: dict[str, str]) -> str:
 
 
 def report(
-    table: str,
-    links: list[tuple[str, str]],
-    zones: dict[str, str],
-    upstream: bool,
-    origin: str,
-    views: Collection[str] = (),
+    table: str, links: list[tuple[str, str]], zones: dict[str, str], upstream: bool, origin: str
 ) -> Display:
     """Tables par niveau, les extremites d'abord, coupees au budget du modele ; tout le lignage
     va au graphe montre a l'utilisateur. `links` : (source, cible) ; `origin` : d'ou vient le
-    lignage, dans le titre (« V_M_TRAC_DATA », « le code ») ; `views` : les tables qui sont des
-    vues, marquees `view` pour que l'app puisse les masquer. Seul le lignage du code les donne :
-    sans elles (get_dependencies), les noeuds restent tels quels."""
+    lignage, dans le titre (« V_M_TRAC_DATA », « le code »)."""
     levels = walk(table, links, upstream)
     if len(levels) == 1:
         empty = "Aucune source" if upstream else "Aucune table alimentee"
@@ -73,7 +65,4 @@ def report(
 
     order = sorted(levels, key=lambda n: (levels[n], n))
     nodes = [{"id": n, "zone": zones.get(n), "level": levels[n]} for n in order]
-    for node in nodes:
-        if node["id"] in views:
-            node["view"] = True
     return lineage("\n".join(lines), title, nodes, kept, upstream)

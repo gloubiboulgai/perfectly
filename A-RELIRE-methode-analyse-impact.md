@@ -16,5 +16,5 @@ analyse d'impact.
     (colonnes finales seulement) suffirait à l'étape 1 ;
   - savoir si une étape est une copie, une agrégation ou un `CASE` éviterait des
     `get_operation` : le parseur pourrait l'écrire dans `edges.csv` (colonne `calcul`).
-- **Évals** : un cas par ligne du tableau de l'étape 2, avec une référence qui dit ce qui est
+- **Évals** : un cas par ligne du tableau de l'étape 3 du skill, avec une référence qui dit ce qui est
   touché et ce qui est écarté. À ajouter dans `benchmark_questions/*/impact`.

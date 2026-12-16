@@ -31,16 +31,24 @@ def _names(names: list[str], zones: dict[str, str]) -> str:
 
 
 def report(
-    table: str, links: list[tuple[str, str]], zones: dict[str, str], upstream: bool, origin: str
+    table: str,
+    links: list[tuple[str, str, str]],
+    zones: dict[str, str],
+    upstream: bool,
+    origin: str,
 ) -> Display:
     """Tables par niveau, les extremites d'abord, coupees au budget du modele ; tout le lignage
-    va au graphe montre a l'utilisateur. `links` : (source, cible) ; `origin` : d'ou vient le
-    lignage, dans le titre (« V_M_TRAC_DATA », « le code »)."""
-    levels = walk(table, links, upstream)
+    va au graphe montre a l'utilisateur. `links` : (source, cible, flux qui fait le lien, montre
+    au survol) ; `origin` : d'ou vient le lignage, dans le titre (« V_M_TRAC_DATA », « le
+    code »)."""
+    ops: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for source, target, op in links:
+        ops[source, target].append(op)
+    levels = walk(table, list(ops), upstream)
     if len(levels) == 1:
         empty = "Aucune source" if upstream else "Aucune table alimentee"
         return Display(f"{empty} pour {table} selon {origin}.")
-    kept = sorted({(s, t) for s, t in links if s in levels and t in levels})
+    kept = sorted((s, t) for s, t in ops if s in levels and t in levels)
     # Une origine n'a pas de source (une table finale, pas de cible) ; T lit T ne compte pas.
     continued = {t if upstream else s for s, t in kept if s != t}
     ends = sorted(n for n in levels if n != table and n not in continued)
@@ -65,4 +73,5 @@ def report(
 
     order = sorted(levels, key=lambda n: (levels[n], n))
     nodes = [{"id": n, "zone": zones.get(n), "level": levels[n]} for n in order]
-    return lineage("\n".join(lines), title, nodes, [(s, t, "") for s, t in kept], upstream)
+    edges = [(s, t, "\n".join(sorted(set(ops[s, t])))) for s, t in kept]
+    return lineage("\n".join(lines), title, nodes, edges, upstream)

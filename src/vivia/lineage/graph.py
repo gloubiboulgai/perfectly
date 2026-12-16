@@ -274,11 +274,13 @@ def built() -> str:
     return datetime.fromtimestamp(GRAPH.stat().st_mtime).strftime("%d/%m/%Y %H:%M")
 
 
-def table_links(name: str, upstream: bool) -> tuple[str, list[tuple[str, str]], dict[str, str]]:
+def table_links(
+    name: str, upstream: bool
+) -> tuple[str, list[tuple[str, str, str]], dict[str, str]]:
     """Le lignage colonne de toutes les colonnes de la table `name`, filtres compris, ramene aux
-    tables : (table, liens (source, cible), zones). Une table n'y entre que par les colonnes
-    vraiment lues, jamais par une autre colonne d'une table intermediaire. Chaque table garde
-    son nom `SCHEMA.TABLE` : SDESTG.T et SDETRG.T sont deux noeuds ; une vue d'interface
+    tables : (table, liens (source, cible, operation), zones). Une table n'y entre que par les
+    colonnes vraiment lues, jamais par une autre colonne d'une table intermediaire. Chaque table
+    garde son nom `SCHEMA.TABLE` : SDESTG.T et SDETRG.T sont deux noeuds ; une vue d'interface
     (SDEINT.V_T) est repliee sur sa table par le build. Zone : celle du schema (SDETRG -> SDE)."""
     graph = load()
     found = _named(name.strip().replace('"', "").upper(), graph)
@@ -294,7 +296,7 @@ def table_links(name: str, upstream: bool) -> tuple[str, list[tuple[str, str]], 
     for e in (e for level in walk(sorted(graph.tables[root]), graph, upstream, ANY) for e in level):
         source, target = _table(e.source), _table(e.target)
         tables.update((source, target))
-        links.add((source, target))
+        links.add((source, target, e.via()))
     zones = {t: zone for t in tables if (zone := _zone(t))}
     return root, sorted(links), zones
 

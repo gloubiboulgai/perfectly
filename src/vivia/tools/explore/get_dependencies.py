@@ -16,7 +16,7 @@ from vivia.tools import tool
 # shortcut: tout V_M_TRAC_DATA en memoire a chaque appel ; passer a un parcours par niveau en
 # SQL si la vue depasse MAX_EDGES liens.
 EDGES = "SELECT DISTINCT * FROM ({source})"
-COLUMNS = "source_application_code, source_name, target_application_code, target_name"
+COLUMNS = "source_application_code, source_name, target_application_code, target_name, chain_name"
 MAX_EDGES = 200_000
 
 # --- tool ---
@@ -39,9 +39,11 @@ def get_dependencies(
     """
     sql = EDGES.format(source=framework.select(framework.TRAC_DATA, COLUMNS))
     rows = client.fetch(sql, max_rows=MAX_EDGES)[1]
-    zones = {name: zone for row in rows for zone, name in (row[:2], row[2:]) if zone}
+    zones = {name: zone for row in rows for zone, name in (row[:2], row[2:4]) if zone}
     origin = "V_M_TRAC_DATA"
     if len(rows) == MAX_EDGES:
         origin += f" (lue jusqu'a {MAX_EDGES} liens : peut-etre incomplet)"
-    links = [(source, target) for _, source, _, target in rows]
+    links = [
+        (source, target, f"flux {target} (chaine {chain})") for _, source, _, target, chain in rows
+    ]
     return tables.report(table.strip().upper(), links, zones, direction == "up", origin)

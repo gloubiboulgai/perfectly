@@ -15,19 +15,20 @@ from vivia.tools.explore.search_sql import search_sql
 
 SQL = "SELECT ID_TIERS,\n  NVL(SEGMENT, 'X') SEGMENT\nFROM SDAINT.V_TIERS"
 OP = ("SDE_LOAD", "P_TIERS", 1, "Alimente P_TIERS", "SDETRG.P_TIERS")
-# (zone de la source, source, zone de la cible, cible) : un losange (P_TIERS par deux chemins),
-# une table qui se relit (W_AGG), un cycle (TIERS <-> REF), un doublon, et D_OPE jamais source.
+# (zone de la source, source, zone de la cible, cible, chaine) : un losange (P_TIERS par deux
+# chemins), une table qui se relit (W_AGG), un cycle (TIERS <-> REF), un doublon, et D_OPE jamais
+# source.
 TRAC = [
-    ("SDE", "P_TIERS", "DMD", "F_OPE"),
-    ("SDE", "W_AGG", "DMD", "F_OPE"),
-    ("SDA", "COMPTE", "DMD", "F_OPE"),
-    ("SDE", "P_TIERS", "SDE", "W_AGG"),
-    ("SDE", "W_AGG", "SDE", "W_AGG"),
-    ("SDA", "TIERS", "SDE", "P_TIERS"),
-    ("SDA", "REF", "SDA", "TIERS"),
-    ("SDA", "TIERS", "SDA", "REF"),
-    ("SDA", "TIERS", "SDE", "P_TIERS"),
-    ("DMD", "F_OPE", "DMD", "D_OPE"),
+    ("SDE", "P_TIERS", "DMD", "F_OPE", "DMD_LOAD"),
+    ("SDE", "W_AGG", "DMD", "F_OPE", "DMD_LOAD"),
+    ("SDA", "COMPTE", "DMD", "F_OPE", "DMD_LOAD"),
+    ("SDE", "P_TIERS", "SDE", "W_AGG", "SDE_LOAD"),
+    ("SDE", "W_AGG", "SDE", "W_AGG", "SDE_LOAD"),
+    ("SDA", "TIERS", "SDE", "P_TIERS", "SDE_LOAD"),
+    ("SDA", "REF", "SDA", "TIERS", "SDA_LOAD"),
+    ("SDA", "TIERS", "SDA", "REF", "SDA_LOAD"),
+    ("SDA", "TIERS", "SDE", "P_TIERS", "SDE_LOAD"),
+    ("DMD", "F_OPE", "DMD", "D_OPE", "DMD_LOAD"),
 ]
 
 
@@ -123,8 +124,9 @@ class OperationToolsTests(unittest.TestCase):
         self.assertEqual(result.meta["title"], "Sources de F_OPE selon V_M_TRAC_DATA")
         nodes = {n["id"]: n for n in result.meta["nodes"]}
         self.assertEqual(nodes["F_OPE"], {"id": "F_OPE", "zone": "DMD", "level": 0})
-        links = [e[:2] for e in result.meta["edges"]]  # sans operation : lignage declare
-        self.assertTrue(all(e[2] == "" for e in result.meta["edges"]))
+        links = [e[:2] for e in result.meta["edges"]]
+        # au survol : le flux (nom de la table chargee) et sa chaine
+        self.assertIn(["P_TIERS", "F_OPE", "flux F_OPE (chaine DMD_LOAD)"], result.meta["edges"])
         self.assertEqual(len(links), len({tuple(e) for e in links}))  # doublon retire
         self.assertIn(["W_AGG", "W_AGG"], links)  # se relit : garde pour l'app
         self.assertIn(["REF", "TIERS"], links)

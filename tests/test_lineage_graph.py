@@ -224,6 +224,9 @@ class GraphTests(unittest.TestCase):
         self.assertIn("- Niveau 1 (2) : `SDATRG.F` (SDA), `SDESTG.I` (SDE)", up)  # un filtre compte
         self.assertIn("- Niveau 2 (1) : `SDATRG.A` (SDA)", up)
         self.assertNotIn("`SDATRG.B`", up)  # alimente I.Y, que T ne lit pas
+        assert isinstance(up, Display) and up.meta
+        ops = {(s, t): op for s, t, op in up.meta["edges"]}  # au survol : les operations du lien
+        self.assertTrue(all(op.startswith(("flux ", "vue ")) for op in ops.values()))
 
         down = get_code_dependencies("SDATRG.B", direction="down")
         self.assertIn("Tables finales (1) : `DMDTRG.U` (DMD)", down)

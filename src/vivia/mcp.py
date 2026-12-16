@@ -1,11 +1,14 @@
 """Serveur MCP : importe tous les modules de `vivia.tools`, chaque `@tool` s'y enregistre. Un
-outil qui renvoie `Display` est rattache a l'app `display.URI`."""
+outil qui renvoie `Display` est rattache a l'app `display.URI`. Les methodes qui enchainent
+plusieurs outils (analyse d'impact) sont dans `INSTRUCTIONS`, que le client ajoute au prompt
+systeme."""
 
 import functools
 import importlib
 import inspect
 import pkgutil
 from collections.abc import Callable
+from pathlib import Path
 
 from fastmcp import FastMCP
 from fastmcp.apps import AppConfig
@@ -16,7 +19,9 @@ from vivia import display, tools
 for module in pkgutil.walk_packages(tools.__path__, "vivia.tools."):
     importlib.import_module(module.name)
 
-mcp = FastMCP("vivia")
+INSTRUCTIONS = Path("src/vivia/instructions.md")
+
+mcp = FastMCP("vivia", instructions=INSTRUCTIONS.read_text(encoding="utf-8"))
 
 
 def _displayed(fn: Callable[..., str]) -> Callable[..., ToolResult]:

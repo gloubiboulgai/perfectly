@@ -46,6 +46,11 @@ class ToolInterfaceTests(unittest.IsolatedAsyncioTestCase):
     def test_all_tools_are_exposed(self) -> None:
         self.assertEqual({t.name for t in self.tools}, {fn.__name__ for fn in tools.TOOLS})
 
+    def test_instructions_name_real_tools(self) -> None:
+        named = set(re.findall(r"`([a-z]+(?:_[a-z]+)+)[`(]", mcp.instructions or ""))
+        self.assertTrue(named)
+        self.assertLessEqual(named, {t.name for t in self.tools})
+
     def test_names(self) -> None:
         for tool in self.tools:
             with self.subTest(tool=tool.name):

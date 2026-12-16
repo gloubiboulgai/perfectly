@@ -77,6 +77,7 @@ flowchart TD
 - Le LLM dit si la colonne est vraiment touchée. Exemple : une nouvelle valeur passe-t-elle un filtre, tombe-t-elle dans un `CASE` qui la remplace par une valeur par défaut ?
 - Il rédige le rapport : ce qui est touché, avec quel degré de certitude, les opérations à relire, qui prévenir.
 - Le code garantit qu'aucune dépendance connue n'est oubliée. Le LLM aide à trier ce qui compte.
+- La méthode (qualifier, lister, juger chaque étape, vérifier sur les données, rapporter) est dans les instructions du serveur MCP : `src/vivia/instructions.md`.
 
 ### Autres usages du graphe colonne
 

@@ -1,7 +1,8 @@
 # À relire : méthode d'analyse d'impact pour l'agent
 
-Brouillon du 2026-12-16. La méthode est écrite pour être donnée telle quelle à l'agent (section 1).
-Où la placer et ce qu'elle demande au code : section 2. Rien n'est implémenté.
+Brouillon du 2026-12-16. Section 1 : la méthode en détail. Sa version courte est dans les
+instructions du serveur MCP (`src/vivia/instructions.md`), qu'Open WebUI ajoute au prompt système.
+Section 2 : ce qui reste ouvert.
 
 ## 1. La méthode
 
@@ -95,11 +96,9 @@ Puis :
 
 ## 2. Points ouverts
 
-- **Où placer la méthode** :
-  - `instructions` du serveur FastMCP : vue par tous les clients, mais toujours dans le contexte ;
-  - `@mcp.prompt("analyse_impact")` : portable, mais l'utilisateur doit la choisir ;
-  - un outil `get_method("impact")` que la docstring de `find_impacts` cite : chargé à la
-    demande, mais l'agent peut l'ignorer.
+- **Coût des instructions** : environ 2 200 caractères à chaque tour, même sans question
+  d'impact. Si d'autres méthodes s'ajoutent, les passer dans un skill Open WebUI
+  (`src/openwebui/skills/`), lu à la demande.
 - **Ce que la méthode demande au code** :
   - `find_impacts` sur plusieurs colonnes en un appel, colonnes finales dédoublonnées ;
   - le zoom en boucle sur chaque chaîne coûte des appels : une sortie plus compacte par chaîne

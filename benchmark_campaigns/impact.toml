@@ -1,0 +1,5 @@
+# Les questions d'analyse d'impact seules, chaque question 3 fois : mesure le skill
+# analyse-impact. Les cles absentes prennent leur valeur de default.toml.
+# uv run --env-file .env --group dev vivia-bench benchmark_campaigns/impact.toml
+questions = "comprehension/impact/*"
+repeat = 3

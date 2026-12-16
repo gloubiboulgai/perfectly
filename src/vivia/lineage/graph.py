@@ -221,10 +221,14 @@ def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
         values = _values(levels, graph, upstream, MAX_CHARS - len("\n".join(rows)))
         text = "\n".join([head, *values, *rows])
     detail = table(text, title, EDGE_COLUMNS, edges)
-    drawn = sorted({p for level in levels for e in level for p in pairs[e]})
-    if not drawn:  # filtres seulement
+    ops: dict[tuple[str, str], list[str]] = defaultdict(list)  # operations de chaque lien
+    for e in (e for level in levels for e in level):
+        for p in pairs[e]:
+            ops[p].append(e.via())
+    if not ops:  # filtres seulement
         return detail
-    ids = sorted({node, *(n for p in drawn for n in p)}, key=lambda n: (distance[n], n))
+    drawn = [(s, t, "\n".join(dict.fromkeys(ops[s, t]))) for s, t in sorted(ops)]
+    ids = sorted({node, *(n for s, t, _ in drawn for n in (s, t))}, key=lambda n: (distance[n], n))
     nodes = [
         {
             "id": n,

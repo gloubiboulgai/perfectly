@@ -47,18 +47,19 @@ def lineage(
     text: str,
     title: str,
     nodes: list[dict[str, Any]],
-    edges: list[tuple[str, str]],
+    edges: list[tuple[str, str, str]],
     upstream: bool,
     detail: Display | None = None,
 ) -> Display:
     """Graphe de tables ou de colonnes sous `title`, coupe a `NODES` noeuds. `nodes` : {id,
     zone, level}, du plus proche au plus lointain, plus `table` pour une colonne (l'app regroupe
-    les colonnes d'une table) ; `edges` : (source, cible) ; `upstream` : niveaux comptes vers
+    les colonnes d'une table) ; `edges` : (source, cible, operation), l'operation montree au
+    survol du lien, vide si inconnue ; `upstream` : niveaux comptes vers
     les sources (l'app les place a gauche) ; `detail` : un tableau (`table`) que l'app montre
     sur demande a la place du graphe, et exporte en CSV."""
     kept = nodes[:NODES]
     ids = {n["id"] for n in kept}
-    links = [[s, t] for s, t in edges if s in ids and t in ids]
+    links = [[s, t, op] for s, t, op in edges if s in ids and t in ids]
     cut = len(kept) < len(nodes)
     meta = {"view": "lineage", "title": title, "nodes": kept, "edges": links,
             "upstream": upstream, "cut": cut}  # fmt: skip

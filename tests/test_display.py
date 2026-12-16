@@ -36,11 +36,15 @@ class DisplayTests(unittest.TestCase):
     def test_a_cut_lineage_keeps_the_closest_tables_and_their_links(self) -> None:
         nodes = [{"id": n, "zone": None, "level": i} for i, n in enumerate("ABC")]
         with mock.patch.object(display, "NODES", 2):
-            shown = display.lineage("t", "Sources de A", nodes, [("B", "A"), ("C", "B")], True)
+            shown = display.lineage(
+                "t", "Sources de A", nodes, [("B", "A", "flux F op 1"), ("C", "B", "")], True
+            )
         assert shown.meta
         self.assertEqual(shown.meta["title"], "Sources de A")
         self.assertEqual([n["id"] for n in shown.meta["nodes"]], ["A", "B"])
-        self.assertEqual((shown.meta["edges"], shown.meta["cut"]), ([["B", "A"]], True))
+        self.assertEqual(
+            (shown.meta["edges"], shown.meta["cut"]), ([["B", "A", "flux F op 1"]], True)
+        )
         self.assertEqual(shown, "t")
 
 

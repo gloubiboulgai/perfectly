@@ -65,4 +65,4 @@ def report(
 
     order = sorted(levels, key=lambda n: (levels[n], n))
     nodes = [{"id": n, "zone": zones.get(n), "level": levels[n]} for n in order]
-    return lineage("\n".join(lines), title, nodes, kept, upstream)
+    return lineage("\n".join(lines), title, nodes, [(s, t, "") for s, t in kept], upstream)

@@ -63,8 +63,9 @@ class GraphTests(unittest.TestCase):
             ("SDESTG.OTHER.Y", 1, "SDE", "SDESTG.OTHER"),
             ("SDESTG.SRC.X", 2, "SDE", "SDESTG.SRC"),
         ])  # fmt: skip
-        self.assertIn(["SDESTG.SRC.X", "SDEINT.V_MID.X"], meta["edges"])
-        self.assertIn(["SDETRG.T.A", "SDETRG.T.A"], meta["edges"])  # T lit T : marquee ↻
+        # chaque lien porte son operation, montree au survol
+        self.assertIn(["SDESTG.SRC.X", "SDEINT.V_MID.X", "vue SDEINT.V_MID"], meta["edges"])
+        self.assertIn(["SDETRG.T.A", "SDETRG.T.A"], [e[:2] for e in meta["edges"]])  # T lit T : ↻
         self.assertEqual(len(meta["detail"]["rows"]), 4)  # tous les liens, a cote du graphe
 
     def test_impacts_accept_a_name_without_schema(self) -> None:
@@ -153,7 +154,10 @@ class GraphTests(unittest.TestCase):
         self.assertIn("`SDETRG.T.*` <- `X.INCONNUE.*`", trace_column("SDETRG.T.A"))
         # Dans le graphe, un lien de toute la table part des colonnes qui l'ont atteint.
         edges = (graph.report("INCONNUE.K", upstream=False).meta or {})["edges"]
-        self.assertEqual(edges, [["SDETRG.T.*", "DMDTRG.R.M"], ["X.INCONNUE.K", "SDETRG.T.*"]])
+        self.assertEqual(
+            [e[:2] for e in edges], [["SDETRG.T.*", "DMDTRG.R.M"], ["X.INCONNUE.K", "SDETRG.T.*"]]
+        )
+        self.assertEqual(edges[0][2], "flux F_R op 1 (chaine CH2)")
 
     def test_a_long_value_section_never_hides_the_rows(self) -> None:
         wide = [("S.T.K", f"S.U{i}.C", "CH", "F", i, "valeur") for i in range(2000)]
@@ -199,7 +203,7 @@ class GraphTests(unittest.TestCase):
         meta = shown.meta or {}
         self.assertIn("Sources de SDETRG.T.A, zoom VUE.SDEINT.V_MID (graphe du", meta["title"])
         self.assertEqual(len(meta["detail"]["rows"]), 1)
-        self.assertEqual(meta["edges"], [["SDESTG.SRC.X", "SDEINT.V_MID.X"]])
+        self.assertEqual(meta["edges"], [["SDESTG.SRC.X", "SDEINT.V_MID.X", "vue SDEINT.V_MID"]])
         levels = {n["id"]: n["level"] for n in meta["nodes"]}
         self.assertEqual(levels["SDESTG.SRC.X"], 2)  # sa distance dans le lignage entier
 

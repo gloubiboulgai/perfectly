@@ -2,7 +2,8 @@
 <!-- App MCP `ui://vivia/display` (voir vivia/display.py) : affiche le `_meta` d'un resultat
      d'outil, selon `view`, sous son `title` (le SQL de run_select, le depart d'un lignage) :
        table   {title, columns, rows, cut}                   tri, filtre, pages, CSV
-       lineage {title, nodes: [{id, zone, level, table?}], edges, upstream, cut, detail?}
+       lineage {title, nodes: [{id, zone, level, table?}], edges: [[source, cible, operation]],
+                upstream, cut, detail?}
                graphe par niveau, de tables ou de colonnes (`table` : colonnes regroupees par
                table, puis par zone), groupes a deplier, zones choisies par la legende, etapes
                de passage masquables, `detail` (un `table`) montre sur demande, CSV
@@ -434,6 +435,7 @@
       const GROUP = 8; // boites d'une meme table ou zone a un meme niveau : au-dela, une seule
       const MIN_SCALE = 0.75; // « Ajuster » ne reduit pas plus : le texte reste lisible
       const SHOWN = 30; // noms au plus dans l'infobulle d'un groupe
+      const OPS = 10; // operations au plus dans l'infobulle d'un lien
       const COLORS = ["#4c8bf5", "#2da44e", "#bf8700", "#cf222e", "#8250df", "#1b7c83", "#bc4c00", "#6e7781"];
       // meta, les voisins de chaque noeud (table ou colonne), et l'etat de l'affichage : zones
       // choisies, passages masques, groupes ouverts, recherche, boite epinglee, mode ajuste ;
@@ -443,6 +445,9 @@
       const zoneOf = (n) => n.zone || "?";
 
       function showLineage(meta) {
+        // L'operation d'un lien (flux, numero, chaine), montree au survol ; vide si inconnue.
+        const ops = new Map(meta.edges.map(([s, t, op]) => [`${s}\n${t}`, op]));
+        meta = { ...meta, edges: meta.edges.map(([s, t]) => [s, t]) };
         const ups = new Map(meta.nodes.map((n) => [n.id, []]));
         const downs = new Map(meta.nodes.map((n) => [n.id, []]));
         for (const [s, t] of meta.edges)
@@ -459,6 +464,7 @@
         };
         graph = {
           ...meta,
+          ops,
           ups,
           downs,
           unit: meta.nodes.some((n) => n.table) ? "colonne" : "table",
@@ -775,10 +781,22 @@
         const title = svgEl("title", {});
         title.textContent =
           (n > 1 ? `${n} liens` : `${e.pairs[0][0]} → ${e.pairs[0][1]}`) +
-          (e.via ? ` (via des ${graph.unit}s masquées)` : "");
+          (e.via ? ` (via des ${graph.unit}s masquées)` : "") +
+          operations(e);
         path.append(title);
         graph.drawn.edges.push([path, e]);
         return path;
+      }
+
+      // Les operations des liens directs d'un trait, une par ligne, OPS au plus ; un lien `via`
+      // traverse des colonnes masquees : ses operations ne sont pas celles d'un seul lien.
+      function operations(e) {
+        if (e.via) return "";
+        const found = [...new Set(e.pairs.flatMap(([s, t]) => (graph.ops.get(`${s}\n${t}`) || "").split("\n")))];
+        const kept = found.filter(Boolean);
+        if (!kept.length) return "";
+        const more = kept.length > OPS ? `\n… et ${kept.length - OPS} de plus` : "";
+        return "\n" + kept.slice(0, OPS).join("\n") + more;
       }
 
       function boxElement(b, x, y, w) {

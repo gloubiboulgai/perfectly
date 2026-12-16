@@ -6,15 +6,18 @@ import inspect
 import pkgutil
 import re
 import unittest
+from pathlib import Path
 
 from fastmcp import Client
 
 from vivia import tools
+from vivia.bench import harness
 from vivia.mcp import mcp
 
 NAME = re.compile(r"^[a-z]+(_[a-z]+)+$")  # verb_object, snake_case
 ARG = re.compile(r"^[a-z]+(_[a-z]+)*$")
 EXAMPLE = re.compile(r"^Example: (.+)$", re.M)
+OPEN_WEBUI_TOOLS = {"view_skill", "read_skill_file", "delegate_task"}  # outils integres
 
 
 def tool_modules() -> list[str]:
@@ -46,10 +49,18 @@ class ToolInterfaceTests(unittest.IsolatedAsyncioTestCase):
     def test_all_tools_are_exposed(self) -> None:
         self.assertEqual({t.name for t in self.tools}, {fn.__name__ for fn in tools.TOOLS})
 
-    def test_instructions_name_real_tools(self) -> None:
-        named = set(re.findall(r"`([a-z]+(?:_[a-z]+)+)[`(]", mcp.instructions or ""))
-        self.assertTrue(named)
-        self.assertLessEqual(named, {t.name for t in self.tools})
+    def test_prompts_and_skills_name_real_tools_and_skills(self) -> None:
+        exposed = {t.name for t in self.tools} | OPEN_WEBUI_TOOLS
+        declared = {s["id"] for s in harness.skills().values()}
+        texts = [
+            *Path("src/openwebui/prompts").glob("*.md"),
+            *Path("src/openwebui/skills").glob("*/SKILL.md"),
+        ]
+        for path in texts:
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(path=path.as_posix()):
+                self.assertLessEqual(set(re.findall(r"`([a-z]+(?:_[a-z]+)+)[`(]", text)), exposed)
+                self.assertLessEqual(set(re.findall(r"`([a-z]+-[a-z]+)`", text)), declared)
 
     def test_names(self) -> None:
         for tool in self.tools:

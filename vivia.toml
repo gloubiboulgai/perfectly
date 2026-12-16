@@ -118,10 +118,14 @@ SUBAGENTS_SYSTEM_PROMPT_FILE = "src/openwebui/prompts/subagent.md"
 path = "src/openwebui/skills/oracle-elt"
 public = true
 
+[[skills]]
+path = "src/openwebui/skills/analyse-impact"
+public = true
+
 # Outils integres d'Open WebUI, communs a tous les [[models]] (fusionne sous chacun, le modele
 # l'emporte sur une meme clef). Chaque categorie est ecrite : une categorie absente reste active,
 # et retirer une ligne ne change pas la valeur deja en base. `skills` donne view_skill et
-# read_skill_file, sans lesquels le modele ne lit pas oracle-elt.
+# read_skill_file, sans lesquels le modele ne lit pas les skills.
 [model_defaults.meta.builtinTools]
 time = true              # date et calcul de dates
 knowledge = true         # bases de connaissances
@@ -165,7 +169,7 @@ notifications = false
 id = "qwen3:8b"
 name = "qwen3:8b"
 is_active = true
-meta = { description = "Qwen3 8B + tools MCP vivia (HA)", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt"] }
+meta = { description = "Qwen3 8B + tools MCP vivia (HA)", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt", "analyse-impact"] }
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/agent.md"
 
@@ -175,7 +179,7 @@ system_prompt = "src/openwebui/prompts/agent.md"
 id = "qwen/qwen3.8-27b"
 name = "qwen/qwen3.8-27b"
 is_active = true
-meta = { description = "Qwen3.8 27B (OpenRouter) + tools MCP vivia (HA)", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt"] }
+meta = { description = "Qwen3.8 27B (OpenRouter) + tools MCP vivia (HA)", toolIds = ["server:mcp:vivia"], skillIds = ["oracle-elt", "analyse-impact"] }
 params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/agent.md"
 
@@ -204,9 +208,9 @@ params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/agent.md"
 
 [models.meta]
-description = "Assistant DWH Oracle, acceptation (HA) : tools MCP vivia + skill oracle-elt"
+description = "Assistant DWH Oracle, acceptation (HA) : tools MCP vivia + skills oracle-elt, analyse-impact"
 toolIds = ["server:mcp:vivia"]
-skillIds = ["oracle-elt"]
+skillIds = ["oracle-elt", "analyse-impact"]
 
 # Le meme sur la base d'integration (AI) : seul le serveur MCP change.
 [[models]]
@@ -219,9 +223,9 @@ params = { function_calling = "native" }
 system_prompt = "src/openwebui/prompts/agent.md"
 
 [models.meta]
-description = "Assistant DWH Oracle, integration (AI) : tools MCP vivia-ai + skill oracle-elt"
+description = "Assistant DWH Oracle, integration (AI) : tools MCP vivia-ai + skills oracle-elt, analyse-impact"
 toolIds = ["server:mcp:vivia-ai"]
-skillIds = ["oracle-elt"]
+skillIds = ["oracle-elt", "analyse-impact"]
 
 # Modele du groupe osiria : ses membres le configurent eux-memes (prompt, knowledge, tools,
 # skills) dans Espace de travail > Modeles. Rien d'autre n'est declare ici pour que

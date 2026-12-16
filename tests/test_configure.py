@@ -109,9 +109,10 @@ class SkillsTests(unittest.TestCase):
         paths = [f["path"] for f in skill["files"]]
         self.assertIn("SKILL.md", paths)
         self.assertIn("references/plsql.md", paths)
-        for model in cfg["models"]:  # le prompt vivia dit de charger le skill
+        ids = [skills.read_skill(Path(entry["path"]))["id"] for entry in cfg["skills"]]
+        for model in cfg["models"]:  # le prompt vivia dit quel skill charger
             if model.get("system_prompt"):
-                self.assertEqual(model["meta"]["skillIds"], ["oracle-elt"], model["id"])
+                self.assertEqual(model["meta"]["skillIds"], ids, model["id"])
         # Chaque fichier cite par un autre existe.
         for file in skill["files"]:
             for cited in re.findall(r"`(references/[\w.-]+)`", file["content"]):

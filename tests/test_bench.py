@@ -74,7 +74,7 @@ def journal_(path: Path) -> Iterator[io.StringIO]:
 
 class HarnessTests(unittest.TestCase):
     def setUp(self) -> None:
-        harness.skill.cache_clear()
+        harness.skills.cache_clear()
 
     def spec(self) -> list[dict]:
         return [harness.spec("describe_table", "Decrit une table.", {"type": "object"})]
@@ -378,6 +378,8 @@ class HarnessTests(unittest.TestCase):
         lu = harness.call("read_skill_file", '{"id": "oracle-elt", "path": "references/plsql.md"}')
         self.assertIn("PL/SQL", json.loads(lu)["content"])
         self.assertIn("not found", harness.call("view_skill", '{"id": "absent"}'))
+        impact = json.loads(harness.call("view_skill", '{"id": "analyse-impact"}'))
+        self.assertTrue(impact["content"].startswith("---\nname: analyse-impact"))
         # Un long fichier se lit par pages de 10 000 caracteres, comme dans Open WebUI.
         long = '{"id": "oracle-elt", "path": "references/erreurs-ora.md"}'
         debut = json.loads(harness.call("read_skill_file", long))

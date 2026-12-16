@@ -36,7 +36,6 @@ from vivia.configure.skills import read_skill
 
 PROMPT = Path("src/openwebui/prompts/agent.md")
 SERVER = "vivia.mcp.mcp"  # le serveur MCP du depot : chemin Python de l'objet FastMCP
-SKILL = Path("src/openwebui/skills/oracle-elt")
 # Les outils de skill d'Open WebUI 0.13.5 (tools/builtin.py) : memes noms, arguments, reponses
 # JSON et pages de `read_skill_file` (10 000 caracteres par defaut, 20 000 au plus).
 VIEW_SKILL, READ_SKILL_FILE = "view_skill", "read_skill_file"
@@ -109,15 +108,17 @@ _DELEGATE_ARGS = {
 
 
 @cache
-def skill() -> dict:
-    """Le skill du depot, comme `make configure` le declare a Open WebUI."""
-    return read_skill(SKILL)
+def skills() -> dict[str, dict]:
+    """Les skills de vivia.toml par id, comme `make configure` les declare a Open WebUI."""
+    cfg = tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))
+    found = [read_skill(Path(entry["path"])) for entry in cfg["skills"]]
+    return {s["id"]: s for s in found}
 
 
 def skill_tools() -> dict[str, Local]:
     """`view_skill` et `read_skill_file`. L'enum de `id` tient lieu de la liste des skills
     qu'Open WebUI donne au modele (<available_skills>)."""
-    skill_id = {"type": "string", "enum": [skill()["id"]], "description": "Skill ID."}
+    skill_id = {"type": "string", "enum": list(skills()), "description": "Skill ID."}
     file = {
         "id": skill_id,
         "path": {"type": "string", "description": "Relative path within the skill."},
@@ -191,8 +192,8 @@ def delegate(
 
 def read_skill_tool(name: str, args: dict) -> str:
     """La reponse d'Open WebUI a `view_skill` ou `read_skill_file`."""
-    loaded = skill()
-    if args.get("id") != loaded["id"]:
+    loaded = skills().get(str(args.get("id")))
+    if loaded is None:
         return json.dumps({"error": f"Skill '{args.get('id')}' not found"})
     files = {f["path"]: f["content"] for f in loaded["files"]}
     if name == VIEW_SKILL:

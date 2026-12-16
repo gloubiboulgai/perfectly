@@ -29,11 +29,18 @@ def get_dependencies(
         Literal["up", "down"],
         Field(description="'up': every table it is loaded from; 'down': every table it feeds."),
     ] = "up",
+    zoom: Annotated[
+        str | None,
+        Field(
+            description="Chain whose links are kept, to detail a lineage too large to list "
+            "(e.g. 'DMD_LOAD')."
+        ),
+    ] = None,
 ) -> Display:
     """List the whole table-level lineage of `table` declared in V_M_TRAC_DATA, level by level.
 
     'up' follows its sources up to the origins, 'down' the tables it feeds down to the last
-    ones. Long levels are cut in the text.
+    ones. A lineage too large is summarized by chain: zoom on one.
 
     Example: get_dependencies("F_OPERATION", direction="down")
     """
@@ -43,7 +50,5 @@ def get_dependencies(
     origin = "V_M_TRAC_DATA"
     if len(rows) == MAX_EDGES:
         origin += f" (lue jusqu'a {MAX_EDGES} liens : peut-etre incomplet)"
-    links = [
-        (source, target, f"flux {target} (chaine {chain})") for _, source, _, target, chain in rows
-    ]
-    return tables.report(table.strip().upper(), links, zones, direction == "up", origin)
+    links = [(s, t, chain, f"flux {t} (chaine {chain})") for _, s, _, t, chain in rows]
+    return tables.report(table.strip().upper(), links, zones, direction == "up", origin, zoom)

@@ -147,8 +147,24 @@ class OperationToolsTests(unittest.TestCase):
         with mock.patch("vivia.lineage.tables.MAX_CHARS", 180):
             result = get_dependencies("F_OPE")
         assert isinstance(result, Display) and result.meta
-        self.assertIn("Niveaux 2 a 3 : non detailles ici, voir le graphe.", result)
-        self.assertEqual(len(result.meta["nodes"]), 6)
+        self.assertIn("resume par chaine", result)  # plusieurs chaines : un resume, pas une coupe
+        self.assertIn("| DMD_LOAD | 1 | 3 |", result)
+        self.assertIn("| SDA_LOAD | 2 | 2 |", result)
+        self.assertEqual(len(result.meta["nodes"]), 6)  # l'utilisateur voit tout
+        with mock.patch("vivia.lineage.tables.MAX_CHARS", 180):
+            zoomed = get_dependencies("F_OPE", zoom="dmd_load")
+        self.assertIn("non detailles ici", zoomed)  # une seule chaine : coupee
+
+    def test_a_zoom_keeps_the_links_of_one_chain_at_their_level(self) -> None:
+        result = get_dependencies("F_OPE", zoom="SDE_LOAD")
+        assert isinstance(result, Display) and result.meta
+        self.assertIn("selon V_M_TRAC_DATA, zoom SDE_LOAD : 3 tables", result)
+        self.assertIn("- Niveau 2 (1) : `TIERS` (SDA)", result)  # P_TIERS <- TIERS : niveau 2
+        self.assertNotIn("COMPTE", result)  # charge par DMD_LOAD
+        chains = {op for *_, op in result.meta["edges"]}
+        self.assertTrue(all("chaine SDE_LOAD" in op for op in chains))
+        unknown = get_dependencies("F_OPE", zoom="X_LOAD")
+        self.assertIn("Chaines : DMD_LOAD, SDA_LOAD, SDE_LOAD", unknown)
 
     def test_a_table_without_source_says_so(self) -> None:
         self.assertEqual(

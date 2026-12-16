@@ -7,7 +7,7 @@ analyse d'impact.
 ## Points ouverts
 
 - **Sous-agents** : ils lisent les skills (code d'Open WebUI 0.13.5, `utils/subagents.py`) :
-  même modèle que l'agent principal, donc mêmes `skillIds`, mêmes outils intégres
+  même modèle que l'agent principal, donc mêmes `skillIds`, mêmes outils intégrés
   (`view_skill`, `read_skill_file`) et même prompt système, suivi du prompt des sous-agents.
   Une limite : un sous-agent lancé sur un autre modèle (`model_id`) n'a que les skills de ce
   modèle. Lu dans le code, pas encore observé dans une vraie conversation.

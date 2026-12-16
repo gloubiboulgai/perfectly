@@ -1,0 +1,7 @@
+# Le format de trace_column et find_impacts : detail par niveau (vivia.mcp) contre detail groupe
+# par operation (vivia.mcp_v2), sur les questions qui lisent le lignage, chaque question 3 fois.
+# Les cles absentes prennent leur valeur de default.toml. Puis vivia-bench-compare sur les deux
+# runs : note du juge, tokens, appels d'outils, duree.
+servers = ["vivia.mcp.mcp", "vivia.mcp_v2.mcp"]
+questions = "comprehension/*"
+repeat = 3

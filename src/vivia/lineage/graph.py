@@ -179,7 +179,9 @@ def walk(
     return levels
 
 
-def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
+def report(
+    column: str, upstream: bool, zoom: str | None = None, by_operation: bool = False
+) -> Display:
     """Texte renvoye par trace_column (`upstream`) et find_impacts : d'abord les valeurs (liens
     par niveau, extremites), puis les lignes (filtres qui touchent ce chemin). La partie lignes,
     courte, est toujours affichee ; la partie valeurs est coupee si elle depasse.
@@ -187,7 +189,10 @@ def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
     Au-dela de `DETAILED` liens, un resume par chaine remplace le detail (par flux s'il n'y a
     qu'une chaine) ; `zoom` ('CHAINE', puis 'CHAINE.FLUX') ne garde que les liens d'une chaine
     ou d'un flux. Tous les liens du zoom, sans coupe, vont a l'utilisateur : ceux de valeur en
-    graphe de colonnes, tous (filtres compris) dans le tableau a cote."""
+    graphe de colonnes, tous (filtres compris) dans le tableau a cote.
+
+    `by_operation` : le detail groupe par operation (`_by_operation`), a comparer au bench avec
+    le format par niveau (serveur `vivia.mcp_v2`). Le resume et l'affichage ne changent pas."""
     graph = load()
     node = resolve(column, graph)
     levels = walk([node], graph, upstream)
@@ -216,6 +221,8 @@ def report(column: str, upstream: bool, zoom: str | None = None) -> Display:
         why += "chaine" if by_chain else "flux"
         hint = f'Detailler : {tool}("{node}", zoom="<zoom>").'
         text = f"{head} {why}.\n\n{summary}\n\n{hint}"
+    elif by_operation:
+        text = _by_operation(head, levels, filters, graph, upstream)
     else:
         rows = _rows(filters, graph, upstream)
         values = _values(levels, graph, upstream, MAX_CHARS - len("\n".join(rows)))
@@ -398,12 +405,72 @@ def _rows(filters: list[Edge], graph: Graph, upstream: bool) -> list[str]:
         return ["", "## Filtres", "", FILTERS_UP, *_capped(found)]
     found = [f"- `{_filtered(e)}` {_verb(e)}e par `{e.source}` — {e.via()}" for e in filters]
     lines = ["", "## Lignes touchees", "", ROWS_DOWN, *_capped(found)]
-    filtered = {_table(e.target) for e in filters}
-    below = {_table(e.target) for level in walk({e.target for e in filters}, graph, False, ANY)
-             for e in level} - filtered  # fmt: skip
-    if below:
+    if below := _below(filters, graph):
         lines += ["", f"Tables alimentees par ces tables ({len(below)}) : {_names(sorted(below))}"]
     return lines
+
+
+def _by_operation(
+    head: str, levels: list[list[Edge]], filters: list[Edge], graph: Graph, upstream: bool
+) -> str:
+    """Le detail groupe par operation, dans l'ordre du lignage : l'agent lit le SQL operation par
+    operation (`get_operation`). Une colonne n'est ecrite en entier qu'une fois par operation :
+    ses colonnes cibles par leur seul nom quand l'operation n'ecrit qu'une table."""
+    index = _index(graph, upstream)
+    reached = {_end(e, upstream) for level in levels for e in level}
+    ends = sorted(n for n in reached if not _next(n, index, graph, DATA))
+    label = "Origines" if upstream else "Colonnes finales"
+    lines = [head, f"{label} : {_names(ends) or 'aucune'}"]
+    depth: dict[tuple[str, str, int], int] = {}
+    links: dict[tuple[str, str, int], list[Edge]] = defaultdict(list)
+    for d, level in enumerate(levels, 1):
+        for e in level:
+            depth.setdefault(_op(e), d)
+            links[_op(e)].append(e)
+    for e in filters:
+        depth.setdefault(_op(e), len(levels) + 1)
+        links[_op(e)].append(e)
+    for done, op in enumerate(sorted(links, key=lambda o: (depth[o], o))):
+        found = links[op]
+        written = {_table(e.target) for e in found if e.kind not in FILTERS}
+        alone = len(written) == 1
+        where = found[0].via() + (f" -> `{next(iter(written))}`" if alone else "")
+        block = ["", f"### {where}"]
+        grouped: dict[str, list[str]] = defaultdict(list)  # colonne ecrite en entier -> autres
+        for e in (e for e in found if e.kind not in FILTERS):
+            target = e.target.rsplit(".", 1)[1] if alone else e.target
+            key, other = (target, e.source) if upstream else (e.source, target)
+            grouped[key].append(other)
+        arrow = "<-" if upstream else "->"
+        for key, others in grouped.items():
+            shown = key if upstream and alone else f"`{key}`"
+            block.append(f"- {shown} {arrow} {', '.join(dict.fromkeys(others))}")
+        for kind in (FILTER, JOIN):
+            sources = sorted({e.source for e in found if e.kind == kind})
+            if sources:
+                touched = sorted({_filtered(e) for e in found if e.kind == kind})
+                verb = "jointure" if kind == JOIN else "filtre"
+                block.append(f"- lignes de {', '.join(touched)} : {verb} sur {', '.join(sources)}")
+        if sum(map(len, lines + block)) > MAX_CHARS:
+            lines.append(f"\n… {len(links) - done} operations de plus : zoomer.")
+            break
+        lines += block
+    if filters:
+        lines += ["", FILTERS_UP if upstream else ROWS_DOWN]
+    if not upstream and (below := _below(filters, graph)):
+        lines.append(f"Tables alimentees par ces tables ({len(below)}) : {_names(sorted(below))}")
+    return "\n".join(lines)
+
+
+def _op(e: Edge) -> tuple[str, str, int]:
+    return e.chain, e.flow, e.operation_nr
+
+
+def _below(filters: list[Edge], graph: Graph) -> set[str]:
+    """Les tables alimentees, directement ou non, par les tables que `filters` filtrent."""
+    filtered = {_table(e.target) for e in filters}
+    return {_table(e.target) for level in walk({e.target for e in filters}, graph, False, ANY)
+            for e in level} - filtered  # fmt: skip
 
 
 def _verb(e: Edge) -> str:

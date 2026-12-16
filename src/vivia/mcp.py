@@ -16,8 +16,6 @@ from vivia import display, tools
 for module in pkgutil.walk_packages(tools.__path__, "vivia.tools."):
     importlib.import_module(module.name)
 
-mcp = FastMCP("vivia")
-
 
 def _displayed(fn: Callable[..., str]) -> Callable[..., ToolResult]:
     """Le texte au modele, le `meta` d'un `Display` a l'app (une erreur est un simple texte)."""
@@ -30,17 +28,24 @@ def _displayed(fn: Callable[..., str]) -> Callable[..., ToolResult]:
     return run
 
 
-for fn in tools.TOOLS:
-    if inspect.signature(fn).return_annotation is display.Display:
-        app = AppConfig(resource_uri=display.URI)
-        mcp.tool(_displayed(fn), app=app, output_schema=None)
-    else:
-        mcp.tool(fn)
+def build(fns: list[Callable[..., str]]) -> FastMCP:
+    """Un serveur MCP qui expose les outils `fns` et l'app d'affichage."""
+    server = FastMCP("vivia")
+    for fn in fns:
+        if inspect.signature(fn).return_annotation is display.Display:
+            app = AppConfig(resource_uri=display.URI)
+            server.tool(_displayed(fn), app=app, output_schema=None)
+        else:
+            server.tool(fn)
+    server.resource(display.URI)(display_app)
+    return server
 
 
-@mcp.resource(display.URI)
 def display_app() -> str:
     return display.HTML.read_text(encoding="utf-8")
+
+
+mcp = build(tools.TOOLS)
 
 
 def main() -> None:

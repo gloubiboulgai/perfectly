@@ -13,6 +13,7 @@ from fastmcp import Client
 from vivia import tools
 from vivia.bench import harness
 from vivia.mcp import mcp
+from vivia.mcp_v2 import mcp as mcp_v2
 
 NAME = re.compile(r"^[a-z]+(_[a-z]+)+$")  # verb_object, snake_case
 ARG = re.compile(r"^[a-z]+(_[a-z]+)*$")
@@ -45,6 +46,14 @@ class ToolInterfaceTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         async with Client(mcp) as client:
             self.tools = await client.list_tools()
+
+    async def test_the_v2_server_exposes_the_same_tools(self) -> None:
+        async with Client(mcp_v2) as client:
+            v2 = await client.list_tools()
+        self.assertEqual(
+            [(t.name, t.description, t.input_schema) for t in v2],
+            [(t.name, t.description, t.input_schema) for t in self.tools],
+        )
 
     def test_all_tools_are_exposed(self) -> None:
         self.assertEqual({t.name for t in self.tools}, {fn.__name__ for fn in tools.TOOLS})

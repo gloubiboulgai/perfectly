@@ -38,6 +38,17 @@ class GraphTests(unittest.TestCase):
     def setUp(self) -> None:
         self.use(EDGES)
 
+    def test_the_v2_format_groups_the_links_by_operation(self) -> None:
+        up = graph.report("SDETRG.T.A", upstream=True, by_operation=True)
+        self.assertIn("Origines : `SDESTG.OTHER.Y`, `SDESTG.SRC.X`", up)
+        self.assertIn("### flux F_T op 3 (chaine CH) -> `SDETRG.T`\n- A <- SDEINT.V_MID.X, "
+                      "SDESTG.OTHER.Y", up)  # fmt: skip
+        self.assertLess(up.index("flux F_T op 3"), up.index("vue SDEINT.V_MID"))  # ordre du lignage
+        down = graph.report("SDESTG.SRC.X", upstream=False, by_operation=True)
+        self.assertIn("- `SDEINT.V_MID.X` -> A", down)
+        same = graph.report("SDETRG.T.A", upstream=True)
+        self.assertEqual(up.meta, same.meta)  # l'utilisateur voit le meme graphe
+
     def test_trace_goes_through_views_and_operations_up_to_the_origins(self) -> None:
         text = trace_column("sdetrg.t.a")
         self.assertIn("Origines : `SDESTG.OTHER.Y`, `SDESTG.SRC.X`", text)

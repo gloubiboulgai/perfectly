@@ -30,7 +30,8 @@ Le lignage (`find_impacts`) dit « vient de ». C'est toi qui juges si le probl�
 - `find_impacts` sur chaque colonne source.
 - Un résumé par chaîne n'est pas une réponse : zoome sur chaque chaîne (`zoom="CHAINE"`), puis
   sur un flux si besoin. Plusieurs chaînes : une par sous-agent (`delegate_task`), avec dans
-  `context` la colonne source, la nature du problème et les étapes 3 à 4 de ce skill.
+  `context` la colonne source, la nature du problème et la chaîne ; dis-lui de charger ce skill
+  et de rendre les étapes 3 à 5 pour sa chaîne.
 - Retard ou échec : niveau table, `get_dependencies(table, direction="down")`. Tout l'aval est
   en retard : passe à l'étape 5.
 - Plusieurs sources : une ligne par colonne finale, avec toutes les sources qui l'atteignent.

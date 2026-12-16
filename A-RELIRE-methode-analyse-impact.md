@@ -6,8 +6,11 @@ analyse d'impact.
 
 ## Points ouverts
 
-- **Sous-agents** : une analyse sur plusieurs chaînes en délègue une par sous-agent. Le skill
-  dit de leur passer la méthode dans `context` ; à vérifier qu'ils la suivent.
+- **Sous-agents** : ils lisent les skills (code d'Open WebUI 0.13.5, `utils/subagents.py`) :
+  même modèle que l'agent principal, donc mêmes `skillIds`, mêmes outils intégres
+  (`view_skill`, `read_skill_file`) et même prompt système, suivi du prompt des sous-agents.
+  Une limite : un sous-agent lancé sur un autre modèle (`model_id`) n'a que les skills de ce
+  modèle. Lu dans le code, pas encore observé dans une vraie conversation.
 - **Autres skills** : un skill par type de demande (rétro-doc, incident...), chacun cité dans
   `src/openwebui/prompts/agent.md`, section « Charger le skill de la demande ».
 - **Ce que la méthode demande au code** :

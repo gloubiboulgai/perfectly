@@ -5,6 +5,8 @@
 - `vivia-lineage-coverage` ecrit `chaine` en premiere colonne de `trac_ecarts.csv` : les chaines
   ETL des operations qui ecrivent la cible (separees par un espace). Filtrer sur une chaine donne
   ses ecarts avec V_M_TRAC_DATA. Vide pour `cible_sans_operation` (aucune operation analysee).
+- Une cible sans ecart y a une ligne `ok` : le fichier liste toutes les cibles, et le filtre
+  sur une chaine donne toutes ses tables, conformes ou non.
 
 ## 15/12/2026 — vivia-lineage-build : un run partiel par chaine
 

@@ -181,7 +181,7 @@ les nuits.
 | liens **filtre** / **niveau table** | nombre de liens de chaque nature dans le graphe |
 | colonnes `DL_` | colonnes techniques de chargement, comptées à part |
 | **raccordement** | part des tables lues qu'une opération ou une vue alimente. Une table lue que rien n'écrit est soit la donnée brute (SDATRG, SDAINT), soit une **chaîne coupée** |
-| écarts avec `V_M_TRAC_DATA` (`trac_ecarts.csv`) | par cible, toutes ses opérations ensemble, avec les chaînes ETL qui l'écrivent (à filtrer pour une chaîne) : table lue non déclarée (déclaration incomplète ou erreur du parseur), déclarée non lue (déclaration périmée, ou lue par une opération non analysée), cible absente de TRAC, cible déclarée sans opération |
+| écarts avec `V_M_TRAC_DATA` (`trac_ecarts.csv`) | par cible, toutes ses opérations ensemble, avec les chaînes ETL qui l'écrivent (à filtrer pour une chaîne), une ligne `ok` par cible sans écart : table lue non déclarée (déclaration incomplète ou erreur du parseur), déclarée non lue (déclaration périmée, ou lue par une opération non analysée), cible absente de TRAC, cible déclarée sans opération |
 
 Attention : « avec source » mesure la **couverture**, pas la **justesse**. Une source peut être
 trouvée et fausse, par exemple une table ambiguë résolue vers le mauvais schéma : ces cas

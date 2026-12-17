@@ -81,12 +81,14 @@ class TracTests(unittest.TestCase):
             analyze(("CH", "U", 1, None, "U", "INSERT INTO U (A) SELECT ID FROM SDESTG.X")),
             analyze((build.VIEW, "SDEINT.V", 0, None, "SDEINT.V", "SELECT A FROM SDETRG.T")),
         ]  # fmt: skip
-        trac = {"T": {"P_TIERS", "P_OUBLIEE"}, "SANS_OP": {"P_TIERS"}}
+        rows.append(analyze(("CH", "V", 1, None, "V", "INSERT INTO V (A) SELECT ID FROM SDESTG.X")))
+        trac = {"T": {"P_TIERS", "P_OUBLIEE"}, "SANS_OP": {"P_TIERS"}, "V": {"X"}}
         self.assertEqual(cov.trac_gaps(rows, trac), [
             ("CH", "T", "lue_non_declaree", "P_FLUX", ""),  # lue, meme pour filtrer
             ("CH", "T", "lue_non_declaree", "TMP", ""),  # STG aussi : TRAC declare tout
             ("CH", "T", "declaree_non_lue", "P_OUBLIEE", ""),
             ("CH", "U", "cible_absente_de_trac", "", ""),
+            ("CH", "V", "ok", "", ""),  # sans ecart : la cible est listee quand meme
             ("", "SANS_OP", "cible_sans_operation", "", ""),
         ])  # fmt: skip
 

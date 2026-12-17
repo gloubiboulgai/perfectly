@@ -672,8 +672,8 @@ type Gap = tuple[str, str, str, str, str]  # chaine, cible, ecart, table, detail
 def trac_gaps(rows: list[dict], trac: dict[str, set[str]]) -> list[Gap]:
     """(chaine, cible, ecart, table, detail) entre les tables que lisent les operations d'une
     cible, toutes ensemble, et les sources que V_M_TRAC_DATA declare pour elle, STG comprises.
-    `chaine` : les chaines ETL des operations de la cible (vide sans operation). Les vues n'y
-    sont pas."""
+    `chaine` : les chaines ETL des operations de la cible (vide sans operation). Une cible sans
+    ecart a une ligne `ok` : toutes les cibles y sont. Les vues n'y sont pas."""
     read: dict[str, set[str]] = {}
     chains: dict[str, set[str]] = {}
     failed: Counter[str] = Counter()
@@ -696,6 +696,8 @@ def trac_gaps(rows: list[dict], trac: dict[str, set[str]]) -> list[Gap]:
         detail = f"{n} operation(s) de la cible non analysee(s)" if (n := failed[cible]) else ""
         gaps += [(chain, cible, "lue_non_declaree", t, "") for t in sorted(names - declared)]
         gaps += [(chain, cible, "declaree_non_lue", t, detail) for t in sorted(declared - names)]
+        if names == declared:
+            gaps.append((chain, cible, "ok", "", ""))
     gaps += [("", cible, "cible_sans_operation", "", "") for cible in sorted(trac.keys() - read)]
     return gaps
 
@@ -703,6 +705,7 @@ def trac_gaps(rows: list[dict], trac: dict[str, set[str]]) -> list[Gap]:
 def trac_summary(gaps: list[Gap], trac: dict[str, set[str]]) -> str:
     kinds = Counter(kind for _, _, kind, *_ in gaps)
     lines = [f"Ecarts avec V_M_TRAC_DATA ({len(trac)} cibles declarees ; tous : trac_ecarts.csv)"]
+    lines.append(f"  {'cible conforme (ok)':50} {kinds['ok']:6}")
     for kind, label in (
         ("lue_non_declaree", "table lue par le SQL, non declaree"),
         ("declaree_non_lue", "table declaree, lue par aucune operation analysee"),

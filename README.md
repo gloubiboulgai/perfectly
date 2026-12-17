@@ -768,7 +768,7 @@ pareil en remontant aussi les colonnes qui choisissent les lignes de chaque tabl
 colonne de filtre que le parseur ne suit pas coupe la chaine (`filtre non suivi`).
 `suppose` : `non`, `seul_candidat` (un nom absent du schema d'execution, porte par une seule
 table) ou `oui` (une table choisie parmi plusieurs) sur toute la chaine ; `candidats` les liste),
-`trac_ecarts.csv` (`chaine,cible,ecart,table,detail` : `lue_non_declaree`,
+`trac_ecarts.csv` (`chaine,cible,ecart,table,detail`, toutes les cibles : `ok`, `lue_non_declaree`,
 `declaree_non_lue` (detail : operations de la cible non analysees, qui la lisent peut-etre),
 `cible_absente_de_trac`, `cible_sans_operation` ; les vues n'y sont pas, les tables STG si),
 `chaines_etl.csv` (une ligne par chaine ETL, sur les colonnes des tables qu'elle ecrit :

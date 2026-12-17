@@ -1,5 +1,12 @@
 # Journal des changements
 
+## 17/12/2026 — bench : la synthese compte les questions, pas les essais
+
+- `exactes` et `honnetes` de la `synthese` comptent par question : chacune vaut la part de ses
+  essais exacts (honnetes). 3 essais exacts sur 3 comptent 1, plus 3 ; 2 sur 3 comptent 0.67.
+  Ils se lisent donc contre `questions`, quel que soit `repeat`. Les runs deja ecrits gardent
+  l'ancien compte.
+
 ## 15/12/2026 — vivia-lineage-build : un run partiel par chaine
 
 - Les arguments de `vivia-lineage-build` sont des chaines, plus des tables cibles :

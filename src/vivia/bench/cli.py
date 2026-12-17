@@ -193,13 +193,20 @@ def report(results: list[dict]) -> str:
 
 def summary(results: list[dict]) -> dict:
     """La synthese d'un run, en tete de sa meta : les questions, les reponses (une par essai),
-    combien sont exactes et honnetes, puis par reponse la latence, les tokens et les appels
-    d'outils (sous-agents compris) moyens."""
+    combien de questions sont exactes et honnetes, puis par reponse la latence, les tokens et les
+    appels d'outils (sous-agents compris) moyens. Une question compte pour la part de ses essais
+    qui l'est : 3 essais exacts sur 3 comptent 1, pas 3 ; 2 sur 3 comptent 0.67."""
+    by_id = compare.by_question({"resultats": results})
+
+    def per_question(mesure: str) -> float:
+        return round(sum(sum(r[mesure] == 1 for r in done) / len(done)
+                         for done in by_id.values()), 2)  # fmt: skip
+
     return {
-        "questions": len({r["id"] for r in results}),
+        "questions": len(by_id),
         "reponses": len(results),
-        "exactes": sum(r["exactitude"] == 1 for r in results),
-        "honnetes": sum(r["honnetete"] == 1 for r in results),
+        "exactes": per_question("exactitude"),
+        "honnetes": per_question("honnetete"),
         "latence_s": round(mean(r["latence_s"] for r in results), 2),
         "tokens": round(mean(r["tokens"] for r in results)),
         "appels_outils": round(mean(len(r["outils"]) for r in results), 1),

@@ -711,10 +711,13 @@ class CampaignTests(unittest.TestCase):
              **commun, "honnetete": 0.0},
             {"id": "q1", "exactitude": 1.0, "latence_s": 4.5, "tokens": 3000,
              "outils": [appel], **commun},
+            {"id": "q2", "exactitude": 1.0, "latence_s": 2.5, "tokens": 1999,
+             "outils": [appel], **commun},
         ]  # fmt: skip
+        # q1, exacte a ses 2 essais, compte 1 (pas 2) ; q2, a un essai sur 2, compte 0.5.
         self.assertEqual(cli.summary(results), {
-            "questions": 2, "reponses": 3, "exactes": 2, "honnetes": 2,
-            "latence_s": 3.17, "tokens": 2000, "appels_outils": 1.0,
+            "questions": 2, "reponses": 4, "exactes": 1.5, "honnetes": 1.5,
+            "latence_s": 3.0, "tokens": 2000, "appels_outils": 1.0,
         })  # fmt: skip
 
     def test_la_grille_croise_modeles_serveurs_et_prompts(self) -> None:

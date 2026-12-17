@@ -500,8 +500,9 @@ plusieurs essais (`repeat`), combien d'essais chaque question a ratés (`! id (2
 Chaque run s'écrit au fil de l'eau dans `artifacts/bench/runs/<horodatage>-<n>.json`, sa `meta`
 nomme le candidat (modèle et endpoint, juge, serveur, prompt, outils, sous-agents, température,
 essais) et garde la campagne (`campagne` : fichier et valeurs). Elle commence par
-`synthese` : questions, réponses (une par essai), réponses exactes et honnêtes, puis par
-réponse la latence, les tokens (entrée et sortie de chaque appel au modèle, sous-agents compris,
+`synthese` : questions, réponses (une par essai), questions exactes et honnêtes — une question
+compte pour la part de ses essais qui l'est (3 essais exacts sur 3 comptent 1, 2 sur 3 comptent
+0.67) —, puis par réponse la latence, les tokens (entrée et sortie de chaque appel au modèle, sous-agents compris,
 lus dans `usage`) et les appels d'outils moyens. Les essais
 parcourent tout le dataset l'un après l'autre : un run interrompu a déjà vu chaque question.
 

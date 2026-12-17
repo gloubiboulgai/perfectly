@@ -83,18 +83,18 @@ class TracTests(unittest.TestCase):
         ]  # fmt: skip
         trac = {"T": {"P_TIERS", "P_OUBLIEE"}, "SANS_OP": {"P_TIERS"}}
         self.assertEqual(cov.trac_gaps(rows, trac), [
-            ("T", "lue_non_declaree", "P_FLUX", ""),  # lue, meme seulement pour filtrer
-            ("T", "lue_non_declaree", "TMP", ""),  # STG aussi : TRAC declare toutes les tables
-            ("T", "declaree_non_lue", "P_OUBLIEE", ""),
-            ("U", "cible_absente_de_trac", "", ""),
-            ("SANS_OP", "cible_sans_operation", "", ""),
+            ("CH", "T", "lue_non_declaree", "P_FLUX", ""),  # lue, meme pour filtrer
+            ("CH", "T", "lue_non_declaree", "TMP", ""),  # STG aussi : TRAC declare tout
+            ("CH", "T", "declaree_non_lue", "P_OUBLIEE", ""),
+            ("CH", "U", "cible_absente_de_trac", "", ""),
+            ("", "SANS_OP", "cible_sans_operation", "", ""),
         ])  # fmt: skip
 
     def test_a_declared_source_may_be_read_by_an_operation_that_failed(self) -> None:
         rows = [analyze(op("BEGIN NULL; END;")), analyze(op("SELECT * FROM V_P_TIERS", nr=2))]
         gaps = cov.trac_gaps(rows, {"T": {"P_TIERS", "P_FLUX"}})
         detail = "1 operation(s) de la cible non analysee(s)"
-        self.assertEqual(gaps, [("T", "declaree_non_lue", "P_FLUX", detail)])
+        self.assertEqual(gaps, [("CH", "T", "declaree_non_lue", "P_FLUX", detail)])
         self.assertIn("T <- P_FLUX  (1 operation(s)", cov.trac_summary(gaps, {"T": set()}))
 
 
@@ -140,9 +140,9 @@ class MainTests(unittest.TestCase):
                          "CH,3,0,2,5,80,0,0,80,80,40,40,1 x SDETRG.T.C (non_ecrite),"
                          "2 x hors corpus ; 1 x CH,,SDEINT.V_P_TIERS")  # fmt: skip
         self.assertEqual((out / "trac_ecarts.csv").read_text(encoding="utf-8").splitlines(), [
-            "cible,ecart,table,detail",
-            "T,declaree_non_lue,P_FLUX,",
-            "T_DL,cible_absente_de_trac,,",
+            "chaine,cible,ecart,table,detail",
+            "CH,T,declaree_non_lue,P_FLUX,",
+            "CH,T_DL,cible_absente_de_trac,,",
         ])  # fmt: skip
         summary = (out / "summary.txt").read_text(encoding="utf-8")
         self.assertIn("chacune comptee une fois : 5 (2 tables)", summary)
@@ -445,4 +445,4 @@ class DatabaseTests(unittest.TestCase):
         )
         self.assertIn(f"{len(rows)} operations", cov.summarize(rows))
         gaps = cov.trac_gaps(rows, cov.declared_sources())
-        self.assertNotIn("cible_sans_operation", {kind for _, kind, *_ in gaps})
+        self.assertNotIn("cible_sans_operation", {kind for _, _, kind, *_ in gaps})

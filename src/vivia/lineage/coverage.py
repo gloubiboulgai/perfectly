@@ -666,35 +666,42 @@ def write_metrics(values: dict[str, float]) -> str:
     return "\n".join(["Evolution depuis le run precedent :", *changed])
 
 
-def trac_gaps(rows: list[dict], trac: dict[str, set[str]]) -> list[tuple[str, str, str, str]]:
-    """(cible, ecart, table, detail) entre les tables que lisent les operations d'une cible,
-    toutes ensemble, et les sources que V_M_TRAC_DATA declare pour elle, STG comprises. Les vues
-    n'y sont pas."""
+type Gap = tuple[str, str, str, str, str]  # chaine, cible, ecart, table, detail
+
+
+def trac_gaps(rows: list[dict], trac: dict[str, set[str]]) -> list[Gap]:
+    """(chaine, cible, ecart, table, detail) entre les tables que lisent les operations d'une
+    cible, toutes ensemble, et les sources que V_M_TRAC_DATA declare pour elle, STG comprises.
+    `chaine` : les chaines ETL des operations de la cible (vide sans operation). Les vues n'y
+    sont pas."""
     read: dict[str, set[str]] = {}
+    chains: dict[str, set[str]] = {}
     failed: Counter[str] = Counter()
     for r in rows:
         if r["op"].startswith(f"{VIEW}.") or not r["cible"]:
             continue
         cible = base_name(r["cible"])
         tables = read.setdefault(cible, set())
+        chains.setdefault(cible, set()).add(etl_chain(r["op"]))
         failed[cible] += r["statut"].startswith(FAILED)
         tables.update(reads(r))
-    gaps = []
+    gaps: list[Gap] = []
     for cible, tables in sorted(read.items()):
+        chain = " ".join(sorted(chains[cible]))
         if cible not in trac:
-            gaps.append((cible, "cible_absente_de_trac", "", ""))
+            gaps.append((chain, cible, "cible_absente_de_trac", "", ""))
             continue
         names = {base_name(t) for t in tables} - NOISE - {cible}
         declared = trac[cible]
         detail = f"{n} operation(s) de la cible non analysee(s)" if (n := failed[cible]) else ""
-        gaps += [(cible, "lue_non_declaree", t, "") for t in sorted(names - declared)]
-        gaps += [(cible, "declaree_non_lue", t, detail) for t in sorted(declared - names)]
-    gaps += [(cible, "cible_sans_operation", "", "") for cible in sorted(trac.keys() - read)]
+        gaps += [(chain, cible, "lue_non_declaree", t, "") for t in sorted(names - declared)]
+        gaps += [(chain, cible, "declaree_non_lue", t, detail) for t in sorted(declared - names)]
+    gaps += [("", cible, "cible_sans_operation", "", "") for cible in sorted(trac.keys() - read)]
     return gaps
 
 
-def trac_summary(gaps: list[tuple[str, str, str, str]], trac: dict[str, set[str]]) -> str:
-    kinds = Counter(kind for _, kind, *_ in gaps)
+def trac_summary(gaps: list[Gap], trac: dict[str, set[str]]) -> str:
+    kinds = Counter(kind for _, _, kind, *_ in gaps)
     lines = [f"Ecarts avec V_M_TRAC_DATA ({len(trac)} cibles declarees ; tous : trac_ecarts.csv)"]
     for kind, label in (
         ("lue_non_declaree", "table lue par le SQL, non declaree"),
@@ -705,16 +712,16 @@ def trac_summary(gaps: list[tuple[str, str, str, str]], trac: dict[str, set[str]
         lines.append(f"  {label:50} {kinds[kind]:6}")
         lines += [
             f"    {c}{' <- ' + t if t else ''}{f'  ({d})' if d else ''}"
-            for c, k, t, d in gaps
+            for _, c, k, t, d in gaps
             if k == kind
         ][:10]
     return "\n".join(lines)
 
 
-def write_trac_gaps(gaps: list[tuple[str, str, str, str]]) -> None:
+def write_trac_gaps(gaps: list[Gap]) -> None:
     with (OUT / "trac_ecarts.csv").open("w", newline="", encoding="utf-8") as f:
         out = csv.writer(f)
-        out.writerow(("cible", "ecart", "table", "detail"))
+        out.writerow(("chaine", "cible", "ecart", "table", "detail"))
         out.writerows(gaps)
 
 

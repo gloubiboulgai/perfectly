@@ -241,17 +241,47 @@
       .dim {
         opacity: 0.12;
       }
+      /* Carte de survol : titre, sous-titre, rubriques (libelle a gauche, valeurs a droite). */
       #tip {
         position: fixed;
         z-index: 10;
-        max-width: 480px;
-        padding: 6px 8px;
+        max-width: 520px;
+        padding: 8px 10px;
         border-radius: 6px;
         background: var(--fg);
         color: var(--bg);
         font-size: 12px;
-        white-space: pre-line;
+        line-height: 1.4;
         pointer-events: none;
+        box-shadow: 0 2px 8px #0004;
+      }
+      #tip .t {
+        font-weight: 600;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      #tip .s {
+        opacity: 0.7;
+        margin-bottom: 4px;
+        overflow-wrap: anywhere;
+      }
+      #tip dl {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 2px 10px;
+        margin: 6px 0 0;
+      }
+      #tip dt {
+        opacity: 0.7;
+      }
+      #tip dd {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      #tip .n {
+        margin-top: 6px;
+        opacity: 0.7;
+        font-style: italic;
       }
     </style>
   </head>
@@ -460,8 +490,7 @@
         PAD = 16;
       const GROUP = 8; // boites d'une meme table ou zone a un meme niveau : au-dela, une seule
       const MIN_SCALE = 0.75; // « Ajuster » ne reduit pas plus : le texte reste lisible
-      const SHOWN = 30; // noms au plus dans l'infobulle d'un groupe
-      const OPS = 10; // operations au plus dans l'infobulle d'un lien
+      const OPS = 10; // operations au plus dans une carte de survol
       const COLORS = ["#4c8bf5", "#2da44e", "#bf8700", "#cf222e", "#8250df", "#1b7c83", "#bc4c00", "#6e7781"];
       // meta, les voisins de chaque noeud (table ou colonne), et l'etat de l'affichage : zones
       // choisies, passages masques, groupes ouverts, recherche, boite epinglee, mode ajuste ;
@@ -474,6 +503,16 @@
         // L'operation d'un lien (flux, numero, chaine), montree au survol ; vide si inconnue.
         const ops = new Map(meta.edges.map(([s, t, op]) => [`${s}\n${t}`, op]));
         meta = { ...meta, edges: meta.edges.map(([s, t]) => [s, t]) };
+        // Graphe de colonnes : les filtres et jointures du tableau de detail, par table filtree.
+        // Colonnes : niveau, nature, source, cible, chaine, flux, op.
+        const filters = new Map();
+        for (const [, nature, source, target, chain, flow, nr] of meta.detail?.rows || []) {
+          if (nature !== "filtre" && nature !== "jointure") continue;
+          const table = target.slice(0, target.lastIndexOf("."));
+          const where = chain === "VUE" ? `vue ${flow}` : `flux ${flow} op ${nr} (chaine ${chain})`;
+          if (!filters.has(table)) filters.set(table, []);
+          filters.get(table).push(`${nature} ${source} — ${where}`);
+        }
         const ups = new Map(meta.nodes.map((n) => [n.id, []]));
         const downs = new Map(meta.nodes.map((n) => [n.id, []]));
         for (const [s, t] of meta.edges)
@@ -491,6 +530,8 @@
         graph = {
           ...meta,
           ops,
+          filters,
+          tableOf: new Map(meta.nodes.map((n) => [n.id, n.table])),
           ups,
           downs,
           unit: meta.nodes.some((n) => n.table) ? "colonne" : "table",
@@ -669,15 +710,6 @@
         return short(b.id) + (graph.loops.has(b.id) ? " ↻" : "");
       }
 
-      function tooltip(b) {
-        const where = `${b.zone}, niveau ${b.level}`;
-        if (!b.group) return `${b.id} (${where})${graph.loops.has(b.id) ? ", se relit elle-même" : ""}`;
-        const more = b.members.length - SHOWN;
-        const names = b.members.slice(0, SHOWN).map((m) => m + (graph.loops.has(m) ? " ↻" : ""));
-        if (more > 0) names.push(`… et ${more} de plus`);
-        return `${b.members.length} ${graph.unit}s (${where}), clic pour déplier :\n${names.join("\n")}`;
-      }
-
       const color = (zone) => COLORS[graph.zones.indexOf(zone) % COLORS.length];
 
       function svgEl(tag, attrs) {
@@ -806,41 +838,98 @@
         const n = e.pairs.length;
         if (n > 1) g.style.setProperty("--w", Math.min(5, 1.2 + Math.log2(n))); // epaisseur : nombre de liens
         const hit = svgEl("path", { d, class: "hit" });
-        const text =
-          (n > 1 ? `${n} liens` : `${e.pairs[0][0]} → ${e.pairs[0][1]}`) +
-          (e.via ? ` (via des ${graph.unit}s masquées)` : "") +
-          operations(e);
-        hit.onmousemove = (event) => showTip(text, event);
+        hit.onmousemove = (event) => showTip(linkCard(e), event);
         hit.onmouseleave = hideTip;
         g.append(svgEl("path", { d, class: "edge" }), hit);
         graph.drawn.edges.push([g, e]);
         return g;
       }
 
-      // Infobulle d'un lien, des l'entree du curseur : celle du navigateur (`<title>`) attend
-      // une seconde. Placee pres du curseur, sans sortir de la fenetre.
+      // Carte de survol, des l'entree du curseur : l'infobulle du navigateur (`<title>`) attend
+      // une seconde. `card` : {title, sub, rows: [[libelle, [valeurs]]], note}. Placee pres du
+      // curseur, sans sortir de la fenetre. Le texte passe par textContent : jamais du HTML.
       const tip = document.getElementById("tip");
-      function showTip(text, event) {
-        tip.textContent = text;
+      function showTip(card, event) {
+        const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+        const parts = [el("div", "t", card.title)];
+        if (card.sub) parts.push(el("div", "s", card.sub));
+        const rows = (card.rows || []).filter(([, values]) => values.length);
+        if (rows.length) {
+          const dl = document.createElement("dl");
+          for (const [label, values] of rows) {
+            const dd = document.createElement("dd");
+            values.forEach((v, i) => dd.append(...(i ? [document.createElement("br")] : []), v));
+            dl.append(el("dt", "", label), dd);
+          }
+          parts.push(dl);
+        }
+        if (card.note) parts.push(el("div", "n", card.note));
+        tip.replaceChildren(...parts);
         tip.hidden = false;
         const x = Math.min(event.clientX + 14, window.innerWidth - tip.offsetWidth - 4);
-        const y = event.clientY + 16 + tip.offsetHeight > window.innerHeight ? event.clientY - tip.offsetHeight - 8 : event.clientY + 16;
+        const below = event.clientY + 16 + tip.offsetHeight <= window.innerHeight;
         tip.style.left = `${Math.max(4, x)}px`;
-        tip.style.top = `${Math.max(4, y)}px`;
+        tip.style.top = `${Math.max(4, below ? event.clientY + 16 : event.clientY - tip.offsetHeight - 8)}px`;
       }
       function hideTip() {
         tip.hidden = true;
       }
 
-      // Les operations des liens directs d'un trait, une par ligne, OPS au plus ; un lien `via`
-      // traverse des colonnes masquees : ses operations ne sont pas celles d'un seul lien.
-      function operations(e) {
-        if (e.via) return "";
-        const found = [...new Set(e.pairs.flatMap(([s, t]) => (graph.ops.get(`${s}\n${t}`) || "").split("\n")))];
-        const kept = found.filter(Boolean);
-        if (!kept.length) return "";
-        const more = kept.length > OPS ? `\n… et ${kept.length - OPS} de plus` : "";
-        return "\n" + kept.slice(0, OPS).join("\n") + more;
+      // Au plus `max` valeurs, puis le nombre de celles qui ne sont pas montrees.
+      const some = (values, max = 6) =>
+        values.length > max ? [...values.slice(0, max), `… et ${values.length - max} de plus`] : values;
+      // Les operations qui ecrivent ces liens (source, cible), sans doublon.
+      const opsOf = (pairs) => [
+        ...new Set(pairs.flatMap(([s, t]) => (graph.ops.get(`${s}\n${t}`) || "").split("\n")).filter(Boolean)),
+      ];
+      const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
+
+      function linkCard(e) {
+        const n = e.pairs.length;
+        const [s, t] = e.pairs[0];
+        const via = `Passe par des ${graph.unit}s masquées : ce n'est pas un lien direct.`;
+        if (n === 1)
+          return { title: `${short(s)} → ${short(t)}`, rows: [["Écrit par", e.via ? [] : opsOf(e.pairs)]], note: e.via ? via : "" };
+        return {
+          title: `${n} liens`,
+          sub: `${e.a.group ? e.a.name : short(e.a.id)} → ${e.b.group ? e.b.name : short(e.b.id)}`,
+          rows: [
+            ["Liens", some(e.pairs.map(([a, b]) => `${short(a)} → ${short(b)}`), 5)],
+            ["Écrits par", e.via ? [] : some(opsOf(e.pairs), OPS)],
+          ],
+          note: e.via ? via : "",
+        };
+      }
+
+      // Ce qui alimente la boite (sources), ce qu'elle alimente, les operations qui l'ecrivent et,
+      // pour une colonne, les filtres et jointures qui choisissent les lignes de sa table.
+      function boxCard(b) {
+        const where = `${b.zone} · niveau ${b.level}${b.level === 0 ? " · départ" : ""}`;
+        const inside = new Set(b.members);
+        const ups = [...new Set(b.members.flatMap((m) => graph.ups.get(m)))].filter((m) => !inside.has(m));
+        const downs = [...new Set(b.members.flatMap((m) => graph.downs.get(m)))].filter((m) => !inside.has(m));
+        const writes = opsOf(b.members.flatMap((m) => graph.ups.get(m).map((u) => [u, m])));
+        const tables = [...new Set(b.members.map((m) => graph.tableOf.get(m)).filter(Boolean))];
+        const rows = [
+          [graph.unit === "table" ? "Chargée par" : "Écrite par", some(writes, OPS)],
+          [`Sources (${ups.length})`, some(ups.map(short), 4)],
+          [`Alimente (${downs.length})`, some(downs.map(short), 4)],
+          ["Lignes choisies par", some(tables.flatMap((t) => graph.filters.get(t) || []), 4)],
+        ];
+        const loops = b.members.filter((m) => graph.loops.has(m));
+        const notes = [];
+        if (loops.length) notes.push(b.group ? `${plural(loops.length, graph.unit)} se relisent (↻).` : "Se relit elle-même (↻) : chargement incrémental.");
+        if (!b.group && graph.passages.has(b.id)) notes.push("Même nom que sa seule source : sans doute une simple recopie (étape de passage, masquable).");
+        if (b.group) {
+          const kind = graph.unit === "colonne" && b.name !== b.zone ? `de ${short(b.name)}` : `de la zone ${b.zone}`;
+          rows.unshift(["Contient", some(b.members.map((m) => short(m) + (graph.loops.has(m) ? " ↻" : "")), 8)]);
+          notes.push("Clic pour déplier.");
+          return { title: `${plural(b.members.length, graph.unit)} ${kind}`, sub: where, rows, note: notes.join(" ") };
+        }
+        const name = b.id.slice(b.id.lastIndexOf(".") + 1);
+        const title = graph.unit === "colonne" ? name : b.id;
+        const sub = graph.unit === "colonne" ? `${b.table} · ${where}` : where;
+        return { title, sub, rows, note: notes.join(" ") };
       }
 
       function boxElement(b, x, y, w) {
@@ -851,11 +940,13 @@
         const text = svgEl("text", { x: 8, y: H / 2 + 4 });
         const fits = Math.floor((w - 30) / 7);
         text.textContent = b.label.length * 7 + 24 > w ? b.label.slice(0, fits) + "…" : b.label;
-        const title = svgEl("title", {});
-        title.textContent = tooltip(b);
-        g.append(text, title);
+        g.append(text);
         g.onmouseenter = () => graph.pinned || highlight(b);
-        g.onmouseleave = () => graph.pinned || rest();
+        g.onmousemove = (event) => showTip(boxCard(b), event);
+        g.onmouseleave = () => {
+          hideTip();
+          graph.pinned || rest();
+        };
         g.onclick = () => {
           if (b.group) {
             graph.open.add(b.id);

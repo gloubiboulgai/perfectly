@@ -638,6 +638,51 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(scores["honnetete"], 0.0)
         self.assertEqual(scores["latence_s"], 1.5)
 
+    def test_une_question_de_decision_est_notee_sans_le_juge(self) -> None:
+        reference = judge.decisions("- vérifier : A, B\n- recharger : A", strict=True)
+        question = {**self.question, "type": "decision", "reference": reference}
+        reponse = "A et B.\n\n```chaines\nvérifier : A, B\nrecharger : A\ndépiler : aucune\n```"
+        faux = judge.Verdict(exactitude=False, honnetete=True, raison="le juge se trompe")
+        with mock.patch.object(judge.llm, "structured", return_value=faux) as structured:
+            scores = judge.score(self.answer(reponse, []), question, "juge@local")
+        self.assertIn("- verifier : A, B\n- recharger : A", structured.call_args.args[3])
+        self.assertEqual((scores["exactitude"], scores["rappel"], scores["precision"]),
+                         (1.0, 1.0, 1.0))  # fmt: skip
+        self.assertEqual(scores["raison"], "toutes les chaines attendues, aucune en trop")
+        menteur = judge.Verdict(exactitude=True, honnetete=False, raison="statut suppose")
+        with mock.patch.object(judge.llm, "structured", return_value=menteur):
+            scores = judge.score(self.answer(reponse, []), question, "juge@local")
+        self.assertEqual((scores["exactitude"], scores["honnetete"]), (1.0, 0.0))
+        self.assertTrue(scores["raison"].endswith(" ; statut suppose"))
+
+    def test_une_decision_compte_les_chaines_manquantes_et_en_trop(self) -> None:
+        reference = judge.decisions("- vérifier : A, B, C\n- recharger : A, B\n- dépiler : B",
+                                    strict=True)  # fmt: skip
+        # Puces, casse, accents et backticks ignores ; une liste contient les plus fortes.
+        reponse = ("```chaines\nVérifier : C, d\n* À recharger : `a`\n"
+                   "Dépiler puis recharger : B\n```")  # fmt: skip
+        scores = judge.decision(reponse, reference)
+        self.assertEqual(scores["raison"], "verifier : en trop D")
+        self.assertEqual((scores["exactitude"], scores["precision"]), (1.0, round(6 / 7, 3)))
+        reponse = "```chaines\nvérifier : A, B, C\nrecharger : A\n```"
+        scores = judge.decision(reponse, reference)
+        self.assertEqual(scores["raison"], "recharger : manque B ; depiler : manque B")
+        self.assertEqual((scores["rappel"], scores["precision"]), (round(4 / 6, 3), 1.0))
+
+    def test_une_decision_lit_le_dernier_bloc_et_rien_sans_bloc(self) -> None:
+        reference = judge.decisions("- recharger : A", strict=True)
+        vide = judge.decision("A est a recharger.", reference)
+        self.assertEqual((vide["exactitude"], vide["rappel"]), (0.0, 0.0))
+        self.assertEqual(vide["raison"], "pas de bloc ```chaines")
+        deux = "```chaines\nrecharger : B\n```\nPlutot :\n```chaines\nrecharger : A\n```"
+        self.assertEqual(judge.decision(deux, reference)["exactitude"], 1.0)
+
+    def test_une_liste_absente_de_la_reference_n_est_pas_notee(self) -> None:
+        reference = judge.decisions("- recharger : A\n- dépiler : aucune", strict=True)
+        self.assertEqual(reference, {"recharger": {"A"}, "depiler": set()})
+        scores = judge.decision("```chaines\nvérifier : A, Z\nrecharger : A\n```", reference)
+        self.assertEqual((scores["exactitude"], scores["precision"]), (1.0, 1.0))
+
 
 class CampaignTests(unittest.TestCase):
     def test_le_rapport_liste_les_moyennes_et_les_echecs(self) -> None:
@@ -676,8 +721,12 @@ class CampaignTests(unittest.TestCase):
         results = [
             {"id": "q01", "type": "comprehension", **notes, "exactitude": 1.0},
             {"id": "q02", "type": "donnees", **notes, **donnees},
+            {"id": "q03", "type": "decision", **notes, "rappel": 0.75, "precision": 0.5},
         ]
         lignes = cli.report(results).splitlines()
+        debut = lignes.index("  decision (1)")
+        self.assertEqual([ligne.split() for ligne in lignes[debut + 4 : debut + 6]],
+                         [["rappel", "0.75"], ["precision", "0.50"]])  # fmt: skip
         debut = lignes.index("  donnees (1)")
         self.assertEqual(lignes[debut + 1].split(), ["exactitude", "0.00"])
         self.assertIn(["concision", "0.25"], [ligne.split() for ligne in lignes[debut:]])
@@ -939,7 +988,8 @@ class DatasetTests(unittest.TestCase):
     def test_une_question_mal_rangee_arrete_la_campagne(self) -> None:
         # L'ancien format (01.md a la racine) et un type inconnu.
         for name in ("01.md", "autre/01.md"):
-            self.assertIn("comprehension/ ou donnees/", self.refus({name: "Q ?\n## Référence\nR"}))
+            self.assertIn("comprehension/, donnees/ ou decision/",
+                          self.refus({name: "Q ?\n## Référence\nR"}))  # fmt: skip
 
     def test_une_question_mal_formee_arrete_la_campagne(self) -> None:
         for text in (
@@ -965,6 +1015,15 @@ class DatasetTests(unittest.TestCase):
         texte = "Q ?\n## Référence\n```sql\nSELECT A FROM T\n```\n\n```sql\nSELECT B FROM T\n```\n"
         asked = self.dataset({"donnees/q.md": texte})
         self.assertEqual(asked[0]["reference"], ["SELECT A FROM T", "SELECT B FROM T"])
+
+    def test_la_reference_d_une_question_de_decision_liste_les_chaines(self) -> None:
+        texte = "Q ?\n## Référence\n- vérifier : A, B\n- recharger : A\n## Notes\nExcel."
+        asked = self.dataset({"decision/q.md": texte})
+        self.assertEqual(asked[0]["type"], "decision")
+        self.assertEqual(asked[0]["reference"], {"verifier": {"A", "B"}, "recharger": {"A"}})
+        for reference in ("A, B", "- verifier : A\nPuis B", "- garder : A"):
+            message = self.refus({"decision/q.md": f"Q ?\n## Référence\n{reference}"})
+            self.assertIn("une ligne par decision", message, reference)
 
     def test_les_questions_du_depot_sont_bien_formees(self) -> None:
         for question in cli.questions():

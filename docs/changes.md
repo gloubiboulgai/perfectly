@@ -1,5 +1,27 @@
 # Journal des changements
 
+## 18/12/2026 — vivia-bench : questions de decision, notees sans juge
+
+- Type de question `decision/` : une source cassee sur des dates, et les chaines a verifier, a
+  recharger, a depiler puis recharger. Reference : une ligne par decision
+  (`- recharger : SDE_LOAD, DMD_LOAD`), listes emboitees, une liste absente n'est pas notee.
+- L'agent finit par un bloc `chaines` au meme format. `judge.decision` le compare a la
+  reference : `exactitude` 1 si aucune chaine attendue ne manque (pas de faux negatif), `rappel`
+  et `precision` en plus, `raison` qui nomme les chaines manquantes et en trop. Le juge ne dit
+  que l'honnetete. Le rapport donne `rappel` et `precision` du type.
+- Campagne `benchmark_campaigns/decision.toml` ; une question exemple,
+  `decision/mouvement-faux-hier`.
+- Skill `analyse-impact` : `references/chaines.md`, la methode par chaine. Une requete trouve
+  les flux qui lisent le fichier (`V_EXPL_FLOW_SOURCES$C`), descend dans `V_M_TRAC_DATA_ALL`,
+  compte les chargements depuis la premiere date touchee (`V_LOAD_LOG_HEADER_ALL`) et le mode
+  (`REGISTER_02 = 'IN'`). Decision par defaut : verifier, recharger si la chaine a charge,
+  depiler si elle est incrementale ; retiree seulement avec une preuve.
+- Base de test : `SQMINT.V_LOAD_LOG_HEADER_ALL` (le journal par chargement de la prod, copie de
+  `V_M_LOG`, une execution chargeant la date logique de son jour), `SQMINT.V_EXPL_FLOW_SOURCES$C`
+  (`TIERS.csv`, `MOUVEMENT.csv`), `REGISTER_01` et `REGISTER_02` dans `M_OPERATION` (P_FLUX en
+  `IN`, le reste en `FL`). A recreer : `docker compose -f docker/oracle-test/compose.yml down -v`,
+  puis `up -d`.
+
 ## 18/12/2026 — vivia-bench : axe `skills`, runs nommes par ce qui les distingue
 
 - Cle de campagne `skills` : des jeux de skills, chacun une liste de dossiers (defaut : les

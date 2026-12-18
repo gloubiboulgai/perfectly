@@ -52,8 +52,8 @@ priment sur tes habitudes.
 
 - Produire du SQL ou du PL/SQL → `oracle-elt` (syntaxe 26ai, patterns ELT, erreurs ORA-,
   performance).
-- Analyse d'impact : ce qu'un problème ou un changement sur une source touche en aval →
-  `analyse-impact`.
+- Analyse d'impact : ce qu'un problème ou un changement sur une source touche en aval, ou
+  quelles chaînes recharger après une source cassée → `analyse-impact`.
 
 Tout nom de table ou de colonne qui apparaît dans ton SQL a été vérifié par un outil.
 

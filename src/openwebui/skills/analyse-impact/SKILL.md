@@ -1,12 +1,16 @@
 ---
 name: analyse-impact
-description: Dire ce qu'un problème ou un changement sur une colonne ou une table source touche vraiment en aval (colonne supprimée ou changée, nouvelle valeur, nulls, doublons, valeur fausse, flux en retard), avec quelle certitude et qui prévenir. À charger avant toute analyse d'impact.
+description: Dire ce qu'un problème ou un changement sur une colonne ou une table source touche vraiment en aval (colonne supprimée ou changée, nouvelle valeur, nulls, doublons, valeur fausse, flux en retard), avec quelle certitude et qui prévenir ; ou, après une source cassée sur des dates, quelles chaînes vérifier, recharger ou dépiler. À charger avant toute analyse d'impact.
 ---
 
 # Analyse d'impact
 
 Le lignage (`find_impacts`) dit « vient de ». C'est toi qui juges si le problème passe chaque
 étape. Le but : un verdict par colonne finale, avec sa preuve, et ce que le lignage ne voit pas.
+
+**Une source cassée sur des dates** (quelles chaînes vérifier, recharger, dépiler) : lis
+`references/chaines.md` et suis-le. Les étapes 3 et 4 ci-dessous y servent à prouver qu'une
+chaîne n'est pas touchée.
 
 ## 1. Qualifier le problème
 

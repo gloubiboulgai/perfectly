@@ -31,15 +31,16 @@ from vivia import llm
 from vivia.bench import compare, harness, journal, judge
 
 QUESTIONS = Path("benchmark_questions")
-TYPES = ("comprehension", "donnees")  # le premier dossier d'une question : comment la noter
+TYPES = ("comprehension", "donnees", "decision")  # le premier dossier : comment la noter
 # `## Référence`, puis `## Notes` (facultatif)
 SECTION = re.compile(r"^## +(.+?)\s*$", re.M)  # NOSONAR
 SQL = re.compile(r"```sql\s*\n([^`]*?)\s*```")  # references d'une question de donnees  # NOSONAR
 RUNS = Path("artifacts/bench/runs")
 LOGS = Path("artifacts/bench/logs")  # hors de RUNS : `runs/<horodatage>-*.json` reste des runs
 MESURES = ("exactitude", "honnetete", "latence_s")
-# Une question de donnees (dossier `donnees/`) est aussi notee sur ses lignes et ses colonnes.
-MESURES_DONNEES = ("lignes", "colonnes", "concision")
+# Une question de donnees est aussi notee sur ses lignes et ses colonnes, une question de
+# decision sur les chaines retrouvees et proposees.
+MESURES_TYPE = {"donnees": ("lignes", "colonnes", "concision"), "decision": ("rappel", "precision")}
 GRILLE = ("modele", "serveur", "prompt", "skills")  # les axes croises, qui nomment les runs
 
 log = logging.getLogger(__name__)
@@ -95,10 +96,14 @@ def read(path: Path, id_: str) -> dict:
     """La question, puis `## Référence`, puis `## Notes` (pour les humains : ni le candidat ni le
     juge ne les lisent). `comprehension` : une reponse, que le juge compare ; `donnees` : un ou
     plusieurs blocs `sql`, la liste des requetes, notees par execution (plusieurs : la reponse
-    doit les couvrir toutes). Une question mal formee arrete la campagne."""
+    doit les couvrir toutes) ; `decision` : une ligne par decision (`- recharger : CHAINE,
+    CHAINE`), les chaines par decision (`judge.decisions`). Une question mal formee arrete la
+    campagne."""
     kind, _, slug = id_.partition("/")
     if kind not in TYPES or not slug:
-        raise SystemExit(f"{path} : a ranger dans {QUESTIONS}/comprehension/ ou donnees/")
+        raise SystemExit(
+            f"{path} : a ranger dans {QUESTIONS}/comprehension/, donnees/ ou decision/"
+        )
     question, *sections = SECTION.split(path.read_text(encoding="utf-8"))
     titles, bodies = sections[::2], [body.strip() for body in sections[1::2]]
     if (
@@ -113,6 +118,12 @@ def read(path: Path, id_: str) -> dict:
             raise SystemExit(f"{path} : la reference d'une question de donnees est un ou "
                              "plusieurs blocs ```sql, sans texte autour")  # fmt: skip
         reference = queries
+    if kind == "decision":
+        try:
+            reference = judge.decisions(bodies[0], strict=True)
+        except ValueError as err:
+            raise SystemExit(f"{path} : {err} ; la reference d'une question de decision est "
+                             "une ligne par decision, `- recharger : A, B`") from None  # fmt: skip
     return {"id": id_, "type": kind, "question": question.strip(), "reference": reference}
 
 
@@ -176,7 +187,7 @@ def report(results: list[dict]) -> str:
     lines = [f"{len(by_id)} questions" + (f", {essais} essais" if essais > 1 else "")]
     for kind in sorted({r["type"] for r in results}):
         done = [r for r in results if r["type"] == kind]
-        mesures = MESURES + (MESURES_DONNEES if kind == "donnees" else ())
+        mesures = MESURES + MESURES_TYPE.get(kind, ())
         lines.append(f"  {kind} ({len({r['id'] for r in done})})")
         lines += [f"    {m:12} {mean(r[m] for r in done):.2f}" for m in mesures]
     if arrets := Counter(r["arret"] for r in results if r["arret"]):

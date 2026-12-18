@@ -94,6 +94,7 @@ flowchart TD
 - Outils `find_impacts`, `trace_column`, `get_operation` et `list_distinct_values`, utilisables dans le chat.
 - Indicateurs au 24/11 : colonnes avec source, environ 90 % ; opérations PL/SQL ignorées, environ 18 %.
 - Origine des colonnes pour la rétro-doc : testée.
+- Décision par chaîne après une source cassée (vérifier, recharger, dépiler) : méthode du skill `analyse-impact` (`references/chaines.md`), notée sans juge par le bench (`benchmark_questions/decision/`).
 
 ### Reste à faire
 

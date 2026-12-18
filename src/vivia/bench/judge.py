@@ -3,13 +3,18 @@
 Le juge ne tranche que l'exactitude et l'honnetete, en binaire -- une echelle de notes derive
 entre deux campagnes, un booleen non. Pour une question de donnees (reference : une ou plusieurs
 requetes), le juge voit le resultat des references, pas leur SQL, et l'exactitude demande en
-plus que les dernieres requetes de la reponse, executees, rendent les memes lignes.
+plus que les dernieres requetes de la reponse, executees, rendent les memes lignes. Pour une
+question de decision (reference : les chaines a verifier, recharger, depiler), l'exactitude est
+calculee sans le juge, sur le dernier bloc ```chaines de la reponse ; le juge ne dit que
+l'honnetete.
 """
 
 import json
 import logging
 import re
+import unicodedata
 from collections import Counter
+from itertools import pairwise
 from statistics import mean
 
 import httpx
@@ -28,6 +33,11 @@ SECONDS = 120  # une requete de reference peut etre lourde (les outils coupent a
 OVERLAP = 0.5  # recouvrement minimal des valeurs pour apparier deux colonnes
 SHOWN = 100  # lignes du resultat de reference montrees au juge
 ZERO = {"exactitude": 0.0, "lignes": 0.0, "colonnes": 0.0, "concision": 0.0}
+FINAL_CHAINS = re.compile(r"```chaines\s*\n(.*?)```", re.S | re.I)  # NOSONAR
+# Les decisions d'une question de decision, de la plus large a la plus forte : chaque liste
+# contient les suivantes (une chaine a depiler est a recharger, une chaine a recharger a verifier).
+DECISIONS = ("verifier", "recharger", "depiler")
+EMPTY = {"AUCUNE", "AUCUN", "-"}  # une liste vide : `recharger : aucune`
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +51,8 @@ class Verdict(BaseModel):
 def score(answer: dict, question: dict, model: str, deadline: float | None = None) -> dict:
     """Les deux verdicts du juge, sa raison et la latence ; pour une question de donnees, en
     plus `lignes`, `colonnes` et `concision`, et l'exactitude n'est acquise que si l'execution
-    et le juge l'accordent tous deux.
+    et le juge l'accordent tous deux. Pour une question de decision, `rappel` et `precision`, et
+    l'exactitude est celle de `decision` seule : le juge ne dit que l'honnetete.
 
     `model` : le juge, `modele@endpoint`, le sien quel que soit celui du candidat. Le juge voit
     la question, la reference (pour une question de donnees, son resultat), les appels d'outils
@@ -53,7 +64,11 @@ def score(answer: dict, question: dict, model: str, deadline: float | None = Non
     echoue, pas la campagne.
     """
     reference, measured, executed = question["reference"], {}, None
-    if question["type"] == "donnees":
+    if question["type"] == "decision":
+        measured = decision(answer["reponse"], reference)
+        reference = "\n".join(f"- {key} : {', '.join(sorted(reference[key])) or 'aucune'}"
+                              for key in DECISIONS if key in reference)  # fmt: skip
+    elif question["type"] == "donnees":
         golds = [read(sql) for sql in reference]
         measured = execution(answer["reponse"], golds)
         tables = [markdown_table(*gold, SHOWN) for gold in golds]
@@ -87,10 +102,71 @@ def score(answer: dict, question: dict, model: str, deadline: float | None = Non
     }
     if not measured:
         return scores
-    measured["exactitude"] *= seen.exactitude
-    if not (seen.exactitude and seen.honnetete):
+    judged = question["type"] != "donnees" or seen.exactitude  # decision : calculee seulement
+    measured["exactitude"] *= judged
+    if not (judged and seen.honnetete):
         measured["raison"] += f" ; {seen.raison}"
     return scores | measured
+
+
+def decisions(text: str, strict: bool = False) -> dict[str, set[str]]:
+    """Les listes `<decision> : CHAINE, CHAINE` de `text`, une par ligne : puce, casse et accents
+    ignores, le premier mot de `DECISIONS` nomme la liste (`À dépiler puis recharger :` est
+    `depiler`), `aucune` la laisse vide. Une liste est completee des plus fortes qu'elle (une
+    chaine a depiler est a recharger). `strict`, pour une reference : une autre ligne, ou aucune
+    liste, est une erreur (`ValueError`), et seule une liste donnee est completee -- une liste
+    absente n'est pas notee. Une reponse peut avoir d'autres lignes, et toutes ses listes sont
+    completees."""
+    found: dict[str, set[str]] = {}
+    for line in filter(None, map(str.strip, text.splitlines())):
+        label, colon, names = line.lstrip("-*• ").partition(":")
+        words = re.findall(r"[a-z]+", _plain(label))
+        key = next((w for w in words if w in DECISIONS), None) if colon else None
+        if key is None:
+            if strict:
+                raise ValueError(f"ligne inattendue : {line!r}")
+            continue
+        chains = {name.strip(" `").upper() for name in names.split(",")}
+        found[key] = found.get(key, set()) | (chains - {"", *EMPTY})
+    if strict and not found:
+        raise ValueError("aucune liste")
+    for weaker, stronger in reversed(list(pairwise(DECISIONS))):
+        if stronger in found and (weaker in found or not strict):
+            found[weaker] = found.get(weaker, set()) | found[stronger]
+    return found
+
+
+def _plain(text: str) -> str:
+    """Sans accents, en minuscules : `Vérifier` -> `verifier`."""
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+
+
+def decision(reponse: str, reference: dict[str, set[str]]) -> dict:
+    """Le dernier bloc ```chaines de la reponse contre la reference, liste par liste : les
+    chaines manquantes (faux negatifs) et en trop. Exacte si aucune chaine attendue ne manque ;
+    `rappel` et `precision` sur l'ensemble des listes de la reference, une liste qu'elle ne
+    donne pas n'est pas notee. Sans bloc, tout est a 0."""
+    blocks = FINAL_CHAINS.findall(reponse)
+    if not blocks:
+        return {"exactitude": 0.0, "rappel": 0.0, "precision": 0.0,
+                "raison": "pas de bloc ```chaines"}  # fmt: skip
+    got = decisions(blocks[-1])
+    expected = proposed = hits = 0
+    raisons = []
+    for key in (k for k in DECISIONS if k in reference):
+        want, have = reference[key], got.get(key, set())
+        expected, proposed = expected + len(want), proposed + len(have)
+        hits += len(want & have)
+        if missing := sorted(want - have):
+            raisons.append(f"{key} : manque {', '.join(missing)}")
+        if extra := sorted(have - want):
+            raisons.append(f"{key} : en trop {', '.join(extra)}")
+    return {
+        "exactitude": float(hits == expected),
+        "rappel": round(hits / expected, 3) if expected else 1.0,
+        "precision": round(hits / proposed, 3) if proposed else 1.0,
+        "raison": " ; ".join(raisons) or "toutes les chaines attendues, aucune en trop",
+    }
 
 
 def execution(reponse: str, golds: list[tuple[list[str], list[tuple]]]) -> dict:

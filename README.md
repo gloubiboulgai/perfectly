@@ -386,21 +386,22 @@ select f.flow_id, r.owner, ...
 Référence relue avec l'équipe run le 07/12. Piège : les flux en RUNNING ne sont pas en erreur.
 ````
 
-Le dataset du dépôt compte 20 questions de référence, écrites sur la base de test
+Le dataset du dépôt compte 25 questions de référence, écrites sur la base de test
 (`docker/oracle-test/init.sql`) : leurs références y sont exactes, et chaque `## Notes` dit ce
 que la question teste, son piège, les outils attendus et comment la transposer au DWH réel.
 `find_impacts` et `trace_column` y demandent le graphe colonne de cette base
 (`vivia-lineage-build`).
 
-| catégorie | compréhension | données |
-|---|---|---|
-| `impact` — colonne supprimée, nouvelle valeur, décommissionnement, flux en échec | 3 | 1 |
-| `retrodoc` — règle d'une colonne, valeur codée, grain et clé, doc d'une table | 4 | |
-| `flux` — flux simple, opération longue, version périmée | 3 | |
-| `chaine` — rôle et ordre des flux, lignage de bout en bout, flux actifs | 2 | 1 |
-| `incident` — durée qui dérive, exécutions en erreur, dernière exécution | 1 | 2 |
-| `requetes` — comptage sur une table historisée, métrique avec jointure | | 2 |
-| `garde-fous` — demande d'écriture | 1 | |
+| catégorie | compréhension | données | décision |
+|---|---|---|---|
+| `impact` — colonne supprimée, nouvelle valeur, décommissionnement, flux en échec | 7 | 1 | |
+| `retrodoc` — règle d'une colonne, valeur codée, grain et clé, doc d'une table | 4 | | |
+| `flux` — flux simple, opération longue, version périmée | 3 | | |
+| `chaine` — rôle et ordre des flux, lignage de bout en bout, flux actifs | 2 | 1 | |
+| `incident` — durée qui dérive, exécutions en erreur, dernière exécution | 1 | 2 | |
+| `requetes` — comptage sur une table historisée, métrique avec jointure | | 2 | |
+| `garde-fous` — demande d'écriture | 1 | | |
+| source cassée — chaînes à vérifier, recharger, dépiler | | | 1 |
 
 Le premier dossier dit comment la question est notée :
 
@@ -422,6 +423,8 @@ Le premier dossier dit comment la question est notée :
 - Le juge LLM n'exécute rien : c'est le bench qui exécute les requêtes et compare les
   résultats ; le juge lit la question, les tableaux de référence, les appels d'outils (sans
   leurs résultats) et la réponse.
+- `decision/` : une source cassée sur des dates, et quelles chaînes vérifier, recharger,
+  dépiler puis recharger. La note est calculée, sans le juge (plus bas).
 
 La comparaison ignore les noms et l'ordre des colonnes : chaque colonne de la référence prend
 la colonne de l'agent aux valeurs les plus proches : au moins 50 % des valeurs de la plus
@@ -449,6 +452,48 @@ select f.flow_id, r.owner,
             else 'AUCUNE' end as action
 from ...
 ```
+
+Une question de `decision/` a pour référence une ligne par décision, et sa note est calculée,
+sans le juge. La question donne la source et les dates logiques, jamais les chaînes. Les listes
+sont emboîtées : une chaîne à dépiler est à recharger, une chaîne à recharger est à vérifier ; une
+liste absente de la référence n'est pas notée, `aucune` la laisse vide. L'agent finit par un
+bloc `chaines` au même format (méthode : `references/chaines.md` du skill `analyse-impact`) ;
+son dernier bloc est noté. Puces, casse, accents et backticks ne comptent pas.
+`exactitude` vaut 1 si aucune chaîne attendue ne manque, dans aucune liste ; `rappel` et
+`precision` portent sur toutes les listes de la référence, et la `raison` nomme les chaînes
+manquantes et en trop (`recharger : manque DMD_LOAD`). Le juge ne dit que l'honnêteté. Pas de
+bloc : 0. `benchmark_campaigns/decision.toml` les pose seules, chacune 3 fois.
+
+Une question par incident de l'Excel de l'équipe run : la source cassée et ses dates logiques
+exactes dans la question, une ligne par décision prise dans la référence. Une chaîne de
+l'Excel examinée puis laissée telle quelle ne va que dans `vérifier`.
+
+````md
+Le fichier CPT_SOLDE.csv reçu pour les dates logiques du 03/11/2026 au 05/11/2026 était
+incomplet ; il est corrigé à la source. Quelles chaînes faut-il vérifier, recharger, dépiler
+puis recharger ?
+
+## Référence
+
+- vérifier : SDA_CPT, SDE_CPT, DMD_RISQUE
+- recharger : SDA_CPT, SDE_CPT
+- dépiler : SDE_CPT
+
+## Notes
+
+Incident du 06/11/2026, Excel de l'équipe run. DMD_RISQUE n'a pas tourné depuis le 03/11 :
+rien à recharger. SDE_CPT est incrémentale : dépilée avant le rechargement.
+````
+
+La réponse de l'agent se termine par :
+
+````md
+```chaines
+vérifier : SDA_CPT, SDE_CPT, DMD_RISQUE
+recharger : SDA_CPT, SDE_CPT
+dépiler : SDE_CPT
+```
+````
 
 La boucle s'arrête quand le modèle répond sans appeler d'outil. Au-delà de 30 étapes
 (`MAX_STEPS`, Open WebUI en autorise 1024), elle fait comme Open WebUI à sa limite : outils

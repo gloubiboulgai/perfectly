@@ -1,5 +1,14 @@
 # Journal des changements
 
+## 18/12/2026 — find_impacts : toute une table avec `TABLE.*`
+
+- `find_impacts("SCHEMA.TABLE.*")` (ou `TABLE.*`) liste les impacts de toutes les colonnes de la
+  table en un appel, au lieu d'un appel par colonne : colonnes finales dedoublonnees, lignes
+  touchees par n'importe laquelle de ses colonnes. Le graphe part de `SCHEMA.TABLE.*`.
+- Le parcours d'un depart `T.*` ne redeveloppe pas une colonne de T atteinte ensuite (T se lit
+  elle-meme dans un chargement incremental) : chaque lien une fois.
+- Le skill `analyse-impact` et le prompt de l'agent le citent pour une table entiere touchee.
+
 ## 18/12/2026 — display : le SQL de `run_select` mis en forme et colore
 
 - En tete du tableau de `run_select`, le SQL est mis en forme par l'app : une clause par ligne

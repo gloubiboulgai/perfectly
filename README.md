@@ -646,7 +646,7 @@ et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
   remplacer un bout de requete (`#WHERE_CLAUSE#`).
 - **Graphe colonne** : `trace_column(column)` remonte aux origines d'une colonne,
   `find_impacts(column)` descend vers tout ce qu'elle alimente, a travers toutes les operations et
-  les vues. Chaque saut nomme son operation (`get_operation` en montre le SQL). Au-dela de 50
+  les vues ; `find_impacts("TABLE.*")`, depuis toutes les colonnes de la table. Chaque saut nomme son operation (`get_operation` en montre le SQL). Au-dela de 50
   liens, le modele recoit un resume par chaine (zoom, distance, flux, tables, colonnes, filtres)
   et detaille avec `zoom="CHAINE"`, puis `zoom="CHAINE.FLUX"` ; l'utilisateur voit tous les liens
   du zoom, ceux de valeur en graphe de colonnes (replie par table puis par zone), tous dans le

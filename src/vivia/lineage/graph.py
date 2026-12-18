@@ -117,15 +117,16 @@ def _named(table: str, graph: Graph) -> list[str]:
 
 def resolve(column: str, graph: Graph) -> str:
     """`SCHEMA.TABLE.COLONNE` ou `TABLE.COLONNE` -> noeud du graphe, ou LookupError qui dit
-    quoi essayer. Une colonne d'une table connue seulement au niveau table (`T.*`) est
-    acceptee : son parcours passe par ce niveau. Une vue d'interface designe sa table."""
+    quoi essayer. `TABLE.*` designe toutes les colonnes de la table (`_next`). Une colonne d'une
+    table connue seulement au niveau table (`T.*`) est acceptee : son parcours passe par ce
+    niveau. Une vue d'interface designe sa table."""
     name = column.strip().replace('"', "").upper()
     if name.count(".") not in (1, 2):
-        raise ValueError(f"`{column}` : attendu TABLE.COLONNE ou SCHEMA.TABLE.COLONNE.")
+        raise ValueError(f"`{column}` : attendu TABLE.COLONNE, SCHEMA.TABLE.COLONNE ou TABLE.*.")
     nodes = graph.up.keys() | graph.down.keys()
     table, col = name.rsplit(".", 1)
     tables = _named(table, graph)
-    found = [n for t in tables if (n := f"{t}.{col}") in nodes]
+    found = [n for t in tables if (n := f"{t}.{col}") in nodes or col == "*"]
     if not found:  # pas de lien a la colonne, mais peut-etre a toute sa table
         found = [f"{t}.{col}" for t in tables if f"{t}.*" in nodes]
     if len(found) == 1:
@@ -169,7 +170,10 @@ def walk(
     chargements incrementaux bouclent : T lit T)."""
     index = _index(graph, upstream)
     frontier = list(dict.fromkeys(starts))
-    levels, seen = [], set(frontier)
+    # Un depart `T.*` developpe d'un coup toutes les colonnes de T : aucune ne l'est une seconde
+    # fois, quand T se lit elle-meme (chargement incremental).
+    whole = {n for s in frontier if s.endswith(".*") for n in graph.tables.get(_table(s), ())}
+    levels, seen = [], set(frontier) | whole
     while frontier:
         level = list(dict.fromkeys(e for n in frontier for e in _next(n, index, graph, kinds)))
         frontier = [n for n in dict.fromkeys(_end(e, upstream) for e in level) if n not in seen]

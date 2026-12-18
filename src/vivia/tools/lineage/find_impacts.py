@@ -15,7 +15,8 @@ def find_impacts(
         str,
         Field(
             description="Column whose downstream uses are listed, 'SCHEMA.TABLE.COLUMN' or "
-            "'TABLE.COLUMN' (e.g. 'SDESTG.T_CLIENT.CD_TIERS')."
+            "'TABLE.COLUMN'; 'TABLE.*' for every column of the table "
+            "(e.g. 'SDESTG.T_CLIENT.CD_TIERS')."
         ),
     ],
     zoom: Annotated[
@@ -28,9 +29,10 @@ def find_impacts(
 ) -> Display:
     """List every column fed or filtered by a column, across every ETL operation and view.
 
-    Use it before changing or dropping a column. Values touched and rows touched (the column
-    filters or joins a table) are listed apart. get_operation(flow, operation_nr) shows a hop.
-    A large lineage is summarized by chain: zoom on one, then on one of its flows.
+    Use it before changing or dropping a column, or a whole table with 'TABLE.*'. Values touched
+    and rows touched (the column filters or joins a table) are listed apart.
+    get_operation(flow, operation_nr) shows a hop. A large lineage is summarized by chain: zoom
+    on one, then on one of its flows.
 
     Example: find_impacts("SDESTG.T_CLIENT.CD_TIERS")
     """

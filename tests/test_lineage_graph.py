@@ -152,6 +152,25 @@ class GraphTests(unittest.TestCase):
         self.assertIn("`SDESTG.SEG.K` filtre `SDETRG.P_TIERS.LIB`", up)
         self.assertIn("`SDESTG.CLIENT.ID` joint `SDETRG.P_TIERS`", up)  # ses lignes, LIB compris
 
+    def test_a_whole_table_lists_the_impacts_of_every_column(self) -> None:
+        self.assertIn("ambigu, preciser le schema : SDEINT.T2.*, SDETRG.T2.*", find_impacts("T2.*"))
+        self.assertIn("absente du graphe", find_impacts("NULLE.*"))
+        self.use([
+            ("SDESTG.CLIENT.ID", "SDESTG.CLIENT.ID", "CH", "F_C", 1),  # CLIENT lit CLIENT
+            ("SDESTG.CLIENT.ID", "SDETRG.P_TIERS.ID", "CH", "F_T", 1),
+            ("SDESTG.CLIENT.STATUT", "SDETRG.P_TIERS.STATUT", "CH", "F_T", 1),
+            ("SDESTG.CLIENT.STATUT", "SDETRG.P_TIERS.*", "CH", "F_T", 1, "filtre"),
+            ("SDETRG.P_TIERS.ID", "DMDTRG.R.ID", "CH2", "F_R", 1),
+        ])  # fmt: skip
+        text = find_impacts("client.*")
+        self.assertIn("Impacts de `SDESTG.CLIENT.*`", text)
+        self.assertIn("Colonnes finales : `DMDTRG.R.ID`, `SDETRG.P_TIERS.STATUT`", text)
+        self.assertIn("- `SDESTG.CLIENT.STATUT` -> `SDETRG.P_TIERS.STATUT` — flux F_T", text)
+        self.assertEqual(text.count("`SDESTG.CLIENT.ID` -> `SDETRG.P_TIERS.ID`"), 1)  # une fois
+        self.assertIn("`SDETRG.P_TIERS` filtree par `SDESTG.CLIENT.STATUT`", text)
+        meta = graph.report("CLIENT.*", upstream=False).meta or {}
+        self.assertEqual(meta["nodes"][0]["id"], "SDESTG.CLIENT.*")  # le depart : toute la table
+
     def test_a_column_behind_an_unexpanded_star_falls_back_to_the_table_level(self) -> None:
         self.use([
             ("X.INCONNUE.*", "SDETRG.T.*", "CH", "F_T", 2, "table"),

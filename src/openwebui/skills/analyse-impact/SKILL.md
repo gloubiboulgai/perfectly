@@ -27,7 +27,8 @@ Le lignage (`find_impacts`) dit « vient de ». C'est toi qui juges si le probl�
 
 ## 2. Lister tout ce qui est en aval
 
-- `find_impacts` sur chaque colonne source.
+- `find_impacts` sur chaque colonne source. Toute une table touchée :
+  `find_impacts("SCHEMA.TABLE.*")`, toutes ses colonnes en un appel.
 - Un résumé par chaîne n'est pas une réponse : zoome sur chaque chaîne (`zoom="CHAINE"`), puis
   sur un flux si besoin. Plusieurs chaînes : une par sous-agent (`delegate_task`), avec dans
   `context` la colonne source, la nature du problème et la chaîne ; dis-lui de charger ce skill

@@ -1,0 +1,20 @@
+- **News du 09 au 18/12**
+  - Bench : une campagne TOML comme seule config, `modele@endpoint`, budget `max_seconds`, journal, axe `skills`.
+  - Bench : type `decision/` (vérifier / recharger / dépiler), noté sans juge.
+  - Analyse d'impact : skill `analyse-impact`, 4 cas en bench, `find_impacts("T.*")`, méthode par chaîne.
+  - Lignage : vues `$` repliées sur leur table, `jointure` ≠ `filtre`, run par chaîne, format v2 à part.
+  - Affichage : titres, SQL coloré, « Origines seules ». Rétro-doc : nouveau format JSON seulement.
+- **À faire**
+  - `.env` : `LLM_OPENROUTER_API_KEY`, `LLM_CLUSTER_API_KEY`, `RETRODOC_MODEL=modele@endpoint`.
+  - Base de test : `docker compose -f docker/oracle-test/compose.yml down -v`, puis `up -d`.
+  - `vivia-lineage-build --resume` complet, puis lire le résumé : par position, `jointure`, `UNION`.
+  - Prod : schéma de `V_EXPL_FLOW_SOURCES$C`, valeurs `LOAD_STATUS`, noms des `REGISTER_0x`.
+  - Transcrire 3 à 5 incidents de l'Excel en `decision/*.md`, puis lancer `decision.toml`.
+  - Lancer `impact.toml` et `format-lignage.toml`, puis choisir entre lignage v1 et v2.
+  - Relire les 3 `A-RELIRE-*.md` et décider. Merger `claude/pensive-bell-74szcm`.
+- **Reminders**
+  - Demander : l'ordonnanceur suit-il TRAC ? `REPLACEINC`/`DELETE_FROM` évitent-ils de dépiler ?
+  - Moteur ETL : `SELECT` sans alias, à lire dans `ALL_SOURCE` ; ne pas ranger par position.
+  - Sous-agent sur un autre modèle : sans les skills, à observer en vrai.
+  - Rien n'a tourné sur un vrai LLM pour `decision/`, ni sur la prod.
+  - `MEETING.md` : informer CLG (user dédié avec droits), infos d'usage (`make usage`).

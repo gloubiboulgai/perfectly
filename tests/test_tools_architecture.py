@@ -60,7 +60,7 @@ class ToolInterfaceTests(unittest.IsolatedAsyncioTestCase):
 
     def test_prompts_and_skills_name_real_tools_and_skills(self) -> None:
         exposed = {t.name for t in self.tools} | OPEN_WEBUI_TOOLS
-        declared = {s["id"] for s in harness.skills().values()}
+        declared = {s["id"] for s in harness.skills(harness.declared()).values()}
         texts = [
             *Path("src/openwebui/prompts").glob("*.md"),
             *Path("src/openwebui/skills").glob("*/SKILL.md"),

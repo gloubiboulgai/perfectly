@@ -3,9 +3,10 @@
 La campagne est un fichier TOML (`benchmark_campaigns/`, cles de `Campaign`), seule
 configuration du bench : versionnee, elle se rejoue telle quelle. Un candidat nomme ce qu'il
 mesure -- le modele et son endpoint (`qwen3:8b@local`), le prompt systeme, le serveur MCP et ses
-outils, les sous-agents, la temperature. Le juge garde son endpoint quel que soit celui du
-candidat. Chaque combinaison de `models`, `servers` et `prompts` est un run, ecrit dans son
-fichier de artifacts/bench/runs/, puis les runs sont compares (`vivia.bench.compare`). Comparer
+outils, les skills, les sous-agents, la temperature. Le juge garde son endpoint quel que soit
+celui du candidat. Chaque combinaison de `models`, `servers`, `prompts` et `skills` est un run,
+ecrit dans artifacts/bench/runs/ sous un nom qui dit sa campagne et ce qui le distingue des
+autres runs, puis les runs sont compares (`vivia.bench.compare`). Comparer
 n'a de sens que sur le meme dataset : c'est pour cela que `benchmark_questions/` est commite.
 Le deroulement de la campagne, appel par appel, est dans son journal (`vivia.bench.journal`).
 """
@@ -39,13 +40,14 @@ LOGS = Path("artifacts/bench/logs")  # hors de RUNS : `runs/<horodatage>-*.json`
 MESURES = ("exactitude", "honnetete", "latence_s")
 # Une question de donnees (dossier `donnees/`) est aussi notee sur ses lignes et ses colonnes.
 MESURES_DONNEES = ("lignes", "colonnes", "concision")
+GRILLE = ("modele", "serveur", "prompt", "skills")  # les axes croises, qui nomment les runs
 
 log = logging.getLogger(__name__)
 
 
 class Campaign(BaseModel):
     """Ce que mesure une campagne ; une cle absente du fichier prend la valeur ci-dessous, une
-    cle inconnue arrete tout. `models`, `servers` et `prompts` se croisent : un run par
+    cle inconnue arrete tout. `models`, `servers`, `prompts` et `skills` se croisent : un run par
     combinaison."""
 
     model_config = ConfigDict(extra="forbid")
@@ -56,6 +58,10 @@ class Campaign(BaseModel):
     # Serveurs MCP (chemin Python de l'objet) et prompts systeme (fichiers).
     servers: list[str] = Field(default=[harness.SERVER], min_length=1)
     prompts: list[str] = Field(default=[str(harness.PROMPT)], min_length=1)
+    # Jeux de skills, chacun une liste de dossiers (defaut : celui de vivia.toml) ; [] : aucun.
+    skills: list[list[str]] = Field(
+        default_factory=lambda: [list(harness.declared())], min_length=1
+    )
     tools: list[str] | None = None  # outils offerts (defaut : tous ceux du serveur)
     subagents: bool = True  # `delegate_task` offert, comme en prod
     questions: str = "*"  # motif sur l'id des questions (ex. 'donnees/incident/*')
@@ -207,28 +213,46 @@ def summary(results: list[dict]) -> dict:
 
 
 def candidates(config: Campaign, path: Path) -> list[tuple[harness.Candidate, dict]]:
-    """Chaque combinaison de `models`, `servers` et `prompts`, avec la meta de son run, qui garde
-    toute la campagne (`path` et ses valeurs, defauts compris) : le run dit comment il a ete
-    produit, meme si le fichier change ensuite. Tout est verifie avant la premiere question
-    (endpoints connus, serveurs importables, outils connus, prompts lisibles) : une faute de
-    frappe n'arrete pas la grille au milieu de la nuit."""
+    """Chaque combinaison de `models`, `servers`, `prompts` et `skills`, avec la meta de son run,
+    qui garde toute la campagne (`path` et ses valeurs, defauts compris) : le run dit comment il
+    a ete produit, meme si le fichier change ensuite. Tout est verifie avant la premiere question
+    (endpoints connus, serveurs importables, outils connus, prompts et skills lisibles) : une
+    faute de frappe n'arrete pas la grille au milieu de la nuit."""
     for target in [*config.models, config.judge]:
         llm.target(target)
     servers = config.servers
     offered = {s: [t["function"]["name"] for t in harness.tools(config.tools, path=s)]
                for s in servers}  # fmt: skip
     prompts = {p: Path(p).read_text(encoding="utf-8") for p in config.prompts}
+    skills = {tuple(s): list(harness.skill_tools(tuple(s))) for s in config.skills}
     found = []
-    for model, server, prompt in product(config.models, servers, prompts):
+    for model, server, prompt, folders in product(config.models, servers, prompts, skills):
         candidate = harness.Candidate(model, prompts[prompt], server, config.tools,
-                                      config.subagents, config.temperature)  # fmt: skip
+                                      config.subagents, config.temperature, folders)  # fmt: skip
         meta = {"modele": model, "juge": config.judge, "serveur": server, "prompt": prompt,
-                "outils": offered[server], "sous_agents": config.subagents,
-                "temperature": config.temperature, "essais": config.repeat,
-                "questions": config.questions,
+                "skills": list(folders), "outils": offered[server] + skills[folders],
+                "sous_agents": config.subagents, "temperature": config.temperature,
+                "essais": config.repeat, "questions": config.questions,
                 "campagne": {"fichier": str(path), **config.model_dump()}}  # fmt: skip
         found.append((candidate, meta))
     return found
+
+
+def names(path: Path, metas: list[dict]) -> list[str]:
+    """Le nom de chaque run, sans son horodatage : la campagne (le nom de son fichier), puis,
+    dans une grille, son numero et la valeur de chaque axe qui change d'un run a l'autre
+    (`local-vs-cluster-2-qwen3.6-35b@cluster`). Un prompt s'y nomme par son fichier, sans
+    dossier ; un caractere interdit dans un nom de fichier Windows (`:`, `/`) devient `-`."""
+    if len(metas) == 1:
+        return [path.stem]
+
+    def value(meta: dict, axe: str) -> str:
+        found = Path(meta[axe]).stem if axe == "prompt" else compare.axis(meta, axe)
+        return re.sub(r"[^\w.@+-]+", "-", found)
+
+    varying = [a for a in GRILLE if len({value(m, a) for m in metas}) > 1]
+    return ["-".join([path.stem, str(k), *(value(m, a) for a in varying)])
+            for k, m in enumerate(metas, 1)]  # fmt: skip
 
 
 def main() -> None:
@@ -245,16 +269,18 @@ def main() -> None:
     runs = candidates(config, path)
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    journal.start(logs := LOGS / f"{stamp}.log.json")
+    journal.start(logs := LOGS / f"{stamp}-{path.stem}.log.json")
     log.info("%s : %d run(s) x %d questions x %d essai(s) = %d reponses, journal %s", path,
              len(runs), len(asked), config.repeat, len(runs) * len(asked) * config.repeat,
              logs)  # fmt: skip
     RUNS.mkdir(parents=True, exist_ok=True)
     done: list[tuple[str, dict]] = []
-    for k, (candidate, meta) in enumerate(runs, 1):
-        out = RUNS / f"{stamp}-{k}.json"
-        log.info("run %d/%d : modele %s, serveur %s, prompt %s, sous-agents %s, temperature %s",
-                 k, len(runs), meta["modele"], meta["serveur"], meta["prompt"],
+    labels = names(path, [meta for _, meta in runs])
+    for k, ((candidate, meta), label) in enumerate(zip(runs, labels, strict=True), 1):
+        out = RUNS / f"{stamp}-{label}.json"
+        log.info("run %d/%d (%s) : modele %s, serveur %s, prompt %s, skills %s, sous-agents %s, "
+                 "temperature %s", k, len(runs), label, meta["modele"], meta["serveur"],
+                 meta["prompt"], compare.axis(meta, "skills"),
                  "oui" if candidate.subagents else "non", candidate.temperature)  # fmt: skip
         # Ecrit a chaque question : un timeout a la derniere ne doit pas emporter le run.
         results: list[dict] = []

@@ -5,9 +5,10 @@ meme (`call_tool`, sans reseau) : le modele recoit la meme validation d'argument
 production -- un type errone revient en message lisible, pas en erreur Oracle. Le serveur est
 celui du depot par defaut ; un autre jeu d'outils (`vivia_old.mcp.server`) se compare au sien.
 
-`view_skill` et `read_skill_file` sont fournis en plus, comme le fait Open WebUI 0.13.5 : sans
-eux le modele appellerait des outils inexistants, puisque le prompt systeme lui demande de
-charger le skill avant d'ecrire du SQL. `delegate_task` l'est aussi quand les sous-agents sont
+`view_skill` et `read_skill_file` sont fournis en plus, sur les skills du candidat (ceux de
+vivia.toml par defaut), comme le fait Open WebUI 0.13.5 : sans eux le modele appellerait des
+outils inexistants, puisque le prompt systeme lui demande de charger le skill avant d'ecrire du
+SQL. `delegate_task` l'est aussi quand les sous-agents sont
 offerts : c'est l'axe A/B des sous-agents. Le serveur MCP ne porte aucun de ces trois outils.
 """
 
@@ -19,7 +20,7 @@ import re
 import time
 import tomllib
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
 from uuid import uuid4
@@ -62,7 +63,7 @@ class Candidate:
     texte du prompt systeme ; `server` : le serveur MCP dont les outils sont offerts, `only` en
     restreint la liste (defaut : tous) ; `subagents` : `delegate_task` en plus. `temperature` 0
     rend deux essais presque identiques, celle de la production mesure la stabilite des
-    reponses."""
+    reponses. `skills` : les dossiers des skills offerts (defaut : ceux de vivia.toml)."""
 
     model: str
     prompt: str
@@ -70,10 +71,11 @@ class Candidate:
     only: list[str] | None = None
     subagents: bool = False
     temperature: float = 0.0
+    skills: tuple[str, ...] = field(default_factory=lambda: declared())
 
 
 # Un outil que le serveur MCP ne porte pas : sa spec pour le modele, et la fonction qui recoit
-# ses arguments decodes. Ceux de skill sont toujours offerts ; un appelant en ajoute (`extra`).
+# ses arguments decodes. `ask` offre ceux de skill et `delegate_task` ; un appelant en ajoute.
 Local = tuple[dict, Callable[[dict], str]]
 
 # `delegate_task` d'Open WebUI 0.13.5 (tools/builtin.py, utils/subagents.py), en avant-plan :
@@ -107,18 +109,36 @@ _DELEGATE_ARGS = {
 }
 
 
-@cache
-def skills() -> dict[str, dict]:
-    """Les skills de vivia.toml par id, comme `make configure` les declare a Open WebUI."""
+def declared() -> tuple[str, ...]:
+    """Les dossiers des `[[skills]]` de vivia.toml : les skills de la prod."""
     cfg = tomllib.loads(Path("vivia.toml").read_text(encoding="utf-8"))
-    found = [read_skill(Path(entry["path"])) for entry in cfg["skills"]]
-    return {s["id"]: s for s in found}
+    return tuple(entry["path"] for entry in cfg["skills"])
 
 
-def skill_tools() -> dict[str, Local]:
-    """`view_skill` et `read_skill_file`. L'enum de `id` tient lieu de la liste des skills
-    qu'Open WebUI donne au modele (<available_skills>)."""
-    skill_id = {"type": "string", "enum": list(skills()), "description": "Skill ID."}
+@cache
+def skills(folders: tuple[str, ...]) -> dict[str, dict]:
+    """Les skills des dossiers `folders` par id, lus comme `make configure` les declare a Open
+    WebUI. Un dossier sans SKILL.md lisible, ou deux skills au meme id, arretent la campagne."""
+    found: dict[str, dict] = {}
+    for folder in folders:
+        try:
+            skill = read_skill(Path(folder))
+        except (OSError, ValueError, KeyError) as err:
+            raise SystemExit(f"skill {folder} illisible ({err}) : un dossier avec son SKILL.md "
+                             "et son frontmatter (name, description)") from err  # fmt: skip
+        if skill["id"] in found:
+            raise SystemExit(f"skill {skill['id']} deux fois dans {', '.join(folders)}")
+        found[skill["id"]] = skill
+    return found
+
+
+def skill_tools(folders: tuple[str, ...]) -> dict[str, Local]:
+    """`view_skill` et `read_skill_file` sur les skills de `folders` ; sans skill, aucun outil.
+    L'enum de `id` tient lieu de la liste des skills qu'Open WebUI donne au modele
+    (<available_skills>)."""
+    if not folders:
+        return {}
+    skill_id = {"type": "string", "enum": list(skills(folders)), "description": "Skill ID."}
     file = {
         "id": skill_id,
         "path": {"type": "string", "description": "Relative path within the skill."},
@@ -134,18 +154,13 @@ def skill_tools() -> dict[str, Local]:
     return {
         VIEW_SKILL: (
             spec(VIEW_SKILL, "Read skill instructions and file list.", view),
-            lambda args: read_skill_tool(VIEW_SKILL, args),
+            lambda args: read_skill_tool(VIEW_SKILL, args, folders),
         ),
         READ_SKILL_FILE: (
             spec(READ_SKILL_FILE, "Read a skill file from the loaded snapshot.", read),
-            lambda args: read_skill_tool(READ_SKILL_FILE, args),
+            lambda args: read_skill_tool(READ_SKILL_FILE, args, folders),
         ),
     }
-
-
-def local_tools(extra: dict[str, Local] | None) -> dict[str, Local]:
-    """Les outils de skill, plus ceux de l'appelant."""
-    return {**skill_tools(), **(extra or {})}
 
 
 @cache
@@ -190,9 +205,9 @@ def delegate(
     return f"Subagent chat: {chat}\n\n{summary or 'Sub-agent produced no output.'}"
 
 
-def read_skill_tool(name: str, args: dict) -> str:
-    """La reponse d'Open WebUI a `view_skill` ou `read_skill_file`."""
-    loaded = skills().get(str(args.get("id")))
+def read_skill_tool(name: str, args: dict, folders: tuple[str, ...]) -> str:
+    """La reponse d'Open WebUI a `view_skill` ou `read_skill_file`, sur les skills de `folders`."""
+    loaded = skills(folders).get(str(args.get("id")))
     if loaded is None:
         return json.dumps({"error": f"Skill '{args.get('id')}' not found"})
     files = {f["path"]: f["content"] for f in loaded["files"]}
@@ -238,11 +253,8 @@ def server(path: str) -> FastMCP:
 def tools(
     only: list[str] | None = None, extra: dict[str, Local] | None = None, path: str = SERVER
 ) -> list[dict]:
-    """Les outils offerts au modele.
-
-    `only` restreint les outils du serveur `path` ; les outils locaux restent toujours la, le
-    prompt systeme depend de ceux de skill.
-    """
+    """Les outils offerts au modele : ceux du serveur `path`, restreints a `only`, puis les
+    outils locaux `extra`, toujours offerts."""
     catalogue = asyncio.run(server(path).list_tools())
     # Un nom mal orthographie passerait inapercu : le modele perdrait ses outils en silence,
     # et la campagne ressemblerait a une regression du prompt.
@@ -254,7 +266,7 @@ def tools(
 
     chosen = [t for t in catalogue if only is None or t.name in only]
     specs = [spec(t.name, t.description or "", t.parameters) for t in chosen]
-    return [*specs, *(local_spec for local_spec, _ in local_tools(extra).values())]
+    return [*specs, *(local_spec for local_spec, _ in (extra or {}).values())]
 
 
 def parse(text: str) -> object:
@@ -275,7 +287,7 @@ def call(
         args = json.loads(arguments or "{}")
     except json.JSONDecodeError as err:
         return f"Erreur : arguments JSON invalides pour {name} ({err})."
-    if local := local_tools(extra).get(name):
+    if local := (extra or {}).get(name):
         return local[1](args)
     try:
         result = asyncio.run(server(path).call_tool(name, args))
@@ -334,17 +346,17 @@ def ask(
     nouveaux essais de `llm.chat`, `duree` : `deadline` passee, l'appel en cours coupe), None si
     le modele a conclu seul ; `erreur` : la reponse du serveur pour `contexte` et `serveur`.
     `tokens` : ceux de chaque appel au modele, entree et sortie, sous-agents compris. `extra` :
-    des outils locaux en plus de ceux de skill. Les sous-agents tournent l'un apres l'autre,
-    quand Open WebUI en lance jusqu'a 3 a la fois : la latence mesuree est plus forte."""
+    des outils locaux en plus de ceux de skill du candidat. Les sous-agents tournent l'un apres
+    l'autre, quand Open WebUI en lance jusqu'a 3 a la fois : la latence mesuree est plus forte."""
     calls: list[dict] = []
     tokens: list[int] = []
+    extra = {**skill_tools(candidate.skills), **(extra or {})}
     if candidate.subagents:
         parameters = {"type": "object", "properties": _DELEGATE_ARGS, "required": ["task"]}
-        delegation = (
+        extra[DELEGATE] = (
             spec(DELEGATE, DELEGATE_DESCRIPTION, parameters),
             lambda args: delegate(args, candidate, calls, tokens, deadline),
         )
-        extra = {**(extra or {}), DELEGATE: delegation}
     specs = tools(candidate.only, extra, candidate.server)
     system = {"role": "system", "content": candidate.prompt}
     messages = [system, {"role": "user", "content": question}]

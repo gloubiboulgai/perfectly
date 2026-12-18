@@ -1,5 +1,19 @@
 # Journal des changements
 
+## 18/12/2026 — vivia-bench : axe `skills`, runs nommes par ce qui les distingue
+
+- Cle de campagne `skills` : des jeux de skills, chacun une liste de dossiers (defaut : les
+  `[[skills]]` de vivia.toml ; `[]` : aucun skill, ni `view_skill` ni `read_skill_file`). Les
+  jeux se croisent avec `models`, `servers` et `prompts` : un run par combinaison. Une variante
+  d'un skill est un autre dossier, au meme `name`. Sous-agents compris. Un dossier illisible ou
+  deux skills au meme nom arretent la grille avant la premiere question.
+- `meta.skills` dans chaque run ; `vivia-bench-compare` le montre quand il change
+  (`oracle-elt+analyse-impact`, `aucun`).
+- Un run s'appelle `<horodatage>-<campagne>.json`, et dans une grille
+  `<horodatage>-<campagne>-<n>-<axes qui changent>.json`
+  (`20261218-230000-local-vs-cluster-2-qwen3.6-35b@cluster.json`) au lieu de
+  `<horodatage>-<n>.json`. Le journal, `<horodatage>-<campagne>.log.json`.
+
 ## 18/12/2026 — find_impacts : toute une table avec `TABLE.*`
 
 - `find_impacts("SCHEMA.TABLE.*")` (ou `TABLE.*`) liste les impacts de toutes les colonnes de la

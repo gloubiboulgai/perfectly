@@ -11,7 +11,12 @@ servers = ["vivia.mcp.mcp"]
 # Prompts systeme, un fichier chacun. Le run garde le chemin, pas le contenu : une variante est
 # un autre fichier.
 prompts = ["src/openwebui/prompts/agent.md"]
-# models x servers x prompts : un run par combinaison.
+# Jeux de skills offerts, chacun une liste de dossiers (un SKILL.md par dossier). Defaut : les
+# [[skills]] de vivia.toml. Une variante d'un skill est un autre dossier, au meme `name` dans son
+# frontmatter : le prompt appelle le skill par ce nom. [] : aucun skill.
+# Ex. [[".../oracle-elt", ".../analyse-impact"], [".../oracle-elt", "<variante>/analyse-impact"]]
+skills = [["src/openwebui/skills/oracle-elt", "src/openwebui/skills/analyse-impact"]]
+# models x servers x prompts x skills : un run par combinaison, nomme par ce qui le distingue.
 
 # Outils offerts, par nom (absent : tous ceux du serveur). Ex. ["describe_table", "run_select"].
 # tools = []

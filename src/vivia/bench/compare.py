@@ -13,7 +13,8 @@ from pathlib import Path
 from statistics import mean
 
 MESURES = ("exactitude", "honnetete", "latence_s")
-AXES = ("modele", "juge", "serveur", "prompt", "outils", "sous_agents", "temperature", "essais")
+AXES = ("modele", "juge", "serveur", "prompt", "skills", "outils", "sous_agents", "temperature",
+        "essais")  # fmt: skip
 
 
 def by_question(run: dict) -> dict[str, list[dict]]:
@@ -25,9 +26,11 @@ def by_question(run: dict) -> dict[str, list[dict]]:
 
 
 def axis(meta: dict, name: str) -> str:
-    """La valeur d'un axe ; la liste des outils offerts se resume a son nombre. Un run ecrit
-    avant que l'axe existe donne `?`."""
+    """La valeur d'un axe : les skills par leurs dossiers (`oracle-elt+analyse-impact`, `aucun`),
+    les outils offerts par leur nombre. Un run ecrit avant que l'axe existe donne `?`."""
     value = meta.get(name, "?")
+    if name == "skills" and isinstance(value, list):
+        return "+".join(Path(folder).name for folder in value) or "aucun"
     return str(len(value)) if isinstance(value, list) else str(value)
 
 

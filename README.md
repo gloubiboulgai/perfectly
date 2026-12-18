@@ -274,7 +274,7 @@ Categories (`Categorie`, decrites dans `prompts/system.j2`) : `donnees`, `struct
 
 ## Bench
 
-`vivia-bench` mesure l'effet d'un modèle, d'un prompt système et d'un jeu d'outils : le
+`vivia-bench` mesure l'effet d'un modèle, d'un prompt système, d'un jeu d'outils et de skills : le
 modèle est interrogé directement sur son API OpenAI-compatible, sans Open WebUI, avec le prompt
 système du dépôt (`src/openwebui/prompts/agent.md`) et les outils du serveur MCP du dépôt
 (`vivia.mcp.mcp`), importé et appelé sans réseau. La boucle d'appels d'outils tourne dans
@@ -288,8 +288,7 @@ toute la campagne dans sa `meta` (fichier et valeurs, défauts compris).
 ```sh
 make bench                                                    # benchmark_campaigns/default.toml
 uv run vivia-bench benchmark_campaigns/local-vs-cluster.toml
-uv run vivia-bench-compare artifacts/bench/runs/20261208-230000-1.json \
-                           artifacts/bench/runs/20261208-230000-2.json   # après coup
+uv run vivia-bench-compare artifacts/bench/runs/20261208-230000-local-vs-cluster-*.json  # après coup
 ```
 
 `default.toml` montre toutes les clés avec leur valeur par défaut (un test vérifie qu'il ne
@@ -308,6 +307,7 @@ repeat = 3
 | `judge` | `"qwen3.6:35b@local"` | le juge, plus fort que les candidats ; il garde son endpoint |
 | `servers` | `["vivia.mcp.mcp"]` | serveurs MCP dont les outils sont offerts |
 | `prompts` | `["src/openwebui/prompts/agent.md"]` | prompts système, un fichier chacun |
+| `skills` | les `[[skills]]` de `vivia.toml` | jeux de skills, chacun une liste de dossiers ; `[]` : aucun |
 | `tools` | tous | outils offerts, par nom |
 | `subagents` | `true` | `delegate_task` offert, comme en prod |
 | `questions` | `"*"` | motif sur l'id des questions (`"donnees/incident/*"`) |
@@ -320,8 +320,8 @@ Un modèle se désigne `modele@endpoint` : l'endpoint est un label de `src/vivia
 nomme l'endpoint, toujours : `qwen3:8b` seul arrête la grille avant la première question.
 `.env` dit où sont les LLM, la campagne ce qu'on mesure.
 
-`models`, `servers` et `prompts` se croisent : chaque combinaison est un run, et les runs sont
-comparés à la fin.
+`models`, `servers`, `prompts` et `skills` se croisent : chaque combinaison est un run, et les
+runs sont comparés à la fin.
 
 - `servers` prend le chemin Python d'un objet `FastMCP`. Le paquet doit être importable :
   `src/vivia_old/` l'est directement (installation éditable), un `vivia_old/` à la racine du
@@ -338,10 +338,16 @@ comparés à la fin.
   chaque serveur.
 - Le run garde le chemin du prompt, pas son contenu : une variante de prompt est un autre
   fichier, `agent.md` ne bouge pas pendant les essais.
+- `skills` : chaque jeu est la liste des dossiers de skills offerts au candidat (`view_skill`,
+  `read_skill_file`), sous-agents compris. Une variante d'un skill est un autre dossier, au même
+  `name` dans son frontmatter : le prompt appelle le skill par ce nom. Comparer un skill et sa
+  variante : `skills = [[".../oracle-elt", ".../analyse-impact"], [".../oracle-elt",
+  "<variante>/analyse-impact"]]`. Un dossier sans `SKILL.md`, ou deux skills au même nom dans un
+  jeu, arrêtent la grille avant la première question.
 - `temperature` vaut 0 par défaut : les essais répétés sont alors presque identiques, et
   `repeat` ne mesure que le bruit du serveur. Avec la température de la prod, il mesure la
   stabilité des réponses (le rapport compte les questions `instables`).
-- La durée se multiplie : modèles × serveurs × prompts × essais × questions. La console annonce
+- La durée se multiplie : modèles × serveurs × prompts × skills × essais × questions. La console annonce
   le nombre de réponses avant de commencer ; une grille complète est un run de nuit.
 
 Les questions sont dans `benchmark_questions/`, un Markdown par question, rangé par type puis,
@@ -497,8 +503,13 @@ Pour une question de données, il voit le résultat de la référence (100 ligne
 SQL : l'agent ne recopie pas le tableau que l'utilisateur voit, le juge vérifie seulement que
 son texte ne le contredit pas, et l'exécution tranche le reste. Le rapport donne les moyennes par type de question (sur tous les essais) et, avec
 plusieurs essais (`repeat`), combien d'essais chaque question a ratés (`! id (2/3) : raison`).
-Chaque run s'écrit au fil de l'eau dans `artifacts/bench/runs/<horodatage>-<n>.json`, sa `meta`
-nomme le candidat (modèle et endpoint, juge, serveur, prompt, outils, sous-agents, température,
+Chaque run s'écrit au fil de l'eau dans `artifacts/bench/runs/`, nommé par l'horodatage de la
+campagne, le nom de son fichier, puis, dans une grille, le numéro du run et la valeur de chaque
+axe qui change d'un run à l'autre (modèle, serveur, prompt par son fichier, skills par leurs
+dossiers) : `20261218-230000-impact.json`,
+`20261218-230000-local-vs-cluster-2-qwen3.6-35b@cluster.json` (`:` et `/` deviennent `-`). Le
+journal est `artifacts/bench/logs/<horodatage>-<campagne>.log.json`. Sa `meta`
+nomme le candidat (modèle et endpoint, juge, serveur, prompt, skills, outils, sous-agents, température,
 essais) et garde la campagne (`campagne` : fichier et valeurs). Elle commence par
 `synthese` : questions, réponses (une par essai), réponses exactes et honnêtes, puis par
 réponse la latence, les tokens (entrée et sortie de chaque appel au modèle, sous-agents compris,

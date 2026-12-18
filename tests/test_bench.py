@@ -17,6 +17,7 @@ import httpx
 from vivia.bench import cli, compare, harness, journal, judge
 
 CANDIDAT = harness.Candidate("m@local", "p")
+ELT, IMPACT = "src/openwebui/skills/oracle-elt", "src/openwebui/skills/analyse-impact"
 LLM = httpx.Request("POST", "http://localhost:11434/v1/chat/completions")  # l'endpoint `local`
 # Un second serveur MCP, comme `vivia_old.mcp.server` : un autre paquet, d'autres outils.
 OLD_SERVER = """
@@ -105,9 +106,10 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(fait["arguments"], {"table": "D_TIERS"})  # du JSON, pas une chaine
         self.assertEqual((fait["caracteres"], fait["extrait"]), (10, "## D_TIERS"))
         self.assertIsInstance(fait["duree_s"], float)
-        self.assertEqual(
-            outil.call_args.args, ("describe_table", '{"table": "D_TIERS"}', None, harness.SERVER)
-        )
+        name, arguments, extra, server = outil.call_args.args
+        self.assertEqual((name, arguments, server),
+                         ("describe_table", '{"table": "D_TIERS"}', harness.SERVER))  # fmt: skip
+        self.assertEqual(list(extra), ["view_skill", "read_skill_file"])  # skills du candidat
         # Le resultat de l'outil est renvoye au modele, le prompt systeme est bien le premier.
         self.assertEqual(chat.call_args_list[0].kwargs["temperature"], 0.0)
         messages = chat.call_args_list[1].args[1]
@@ -208,18 +210,19 @@ class HarnessTests(unittest.TestCase):
 
     def test_le_skill_n_est_lu_qu_une_fois(self) -> None:
         with mock.patch.object(harness, "read_skill", wraps=harness.read_skill) as lu:
-            harness.tools(only=[])
+            skill = harness.skill_tools(harness.declared())
             montage = lu.call_count
-            harness.call("view_skill", '{"id": "oracle-elt"}')
-            harness.call("read_skill_file", '{"id": "oracle-elt", "path": "references/plsql.md"}')
-        self.assertEqual(lu.call_count, montage)
+            harness.call("view_skill", '{"id": "oracle-elt"}', skill)
+            plsql = '{"id": "oracle-elt", "path": "references/plsql.md"}'
+            harness.call("read_skill_file", plsql, skill)
+        self.assertEqual((montage, lu.call_count), (2, 2))
 
     def test_un_outil_local_de_l_appelant_est_offert_et_appele(self) -> None:
         extra: dict[str, harness.Local] = {
             "try_flow": (harness.spec("try_flow", "Essaie.", {"type": "object"}), str)
         }
         names = [s["function"]["name"] for s in harness.tools(only=[], extra=extra)]
-        self.assertEqual(names, ["view_skill", "read_skill_file", "try_flow"])
+        self.assertEqual(names, ["try_flow"])
         self.assertEqual(harness.call("try_flow", '{"a": 1}', extra), "{'a': 1}")
 
     def test_un_sous_agent_tourne_comme_dans_open_webui(self) -> None:
@@ -368,35 +371,64 @@ class HarnessTests(unittest.TestCase):
         self.assertIsInstance(config["SUBAGENTS_MAX_ITERATIONS"], int)
 
     def test_les_outils_de_skill_sont_offerts_a_cote_des_outils_du_mcp(self) -> None:
-        specs = harness.tools(only=["describe_table"])
+        skill = harness.skill_tools(harness.declared())  # ceux de vivia.toml
+        specs = harness.tools(only=["describe_table"], extra=skill)
         self.assertEqual(sorted(s["function"]["name"] for s in specs),
                          ["describe_table", "read_skill_file", "view_skill"])  # fmt: skip
+
+        def call(name: str, arguments: str) -> str:
+            return harness.call(name, arguments, skill)
+
         # Comme Open WebUI : SKILL.md et la liste des fichiers, puis un fichier a la demande.
-        vu = json.loads(harness.call("view_skill", '{"id": "oracle-elt"}'))
+        vu = json.loads(call("view_skill", '{"id": "oracle-elt"}'))
         self.assertTrue(vu["content"].startswith("---\nname: oracle-elt"))
         self.assertIn("references/plsql.md", [f["path"] for f in vu["files"]])
-        lu = harness.call("read_skill_file", '{"id": "oracle-elt", "path": "references/plsql.md"}')
+        lu = call("read_skill_file", '{"id": "oracle-elt", "path": "references/plsql.md"}')
         self.assertIn("PL/SQL", json.loads(lu)["content"])
-        self.assertIn("not found", harness.call("view_skill", '{"id": "absent"}'))
-        impact = json.loads(harness.call("view_skill", '{"id": "analyse-impact"}'))
+        self.assertIn("not found", call("view_skill", '{"id": "absent"}'))
+        impact = json.loads(call("view_skill", '{"id": "analyse-impact"}'))
         self.assertTrue(impact["content"].startswith("---\nname: analyse-impact"))
         # Un long fichier se lit par pages de 10 000 caracteres, comme dans Open WebUI.
         long = '{"id": "oracle-elt", "path": "references/erreurs-ora.md"}'
-        debut = json.loads(harness.call("read_skill_file", long))
+        debut = json.loads(call("read_skill_file", long))
         self.assertEqual((len(debut["content"]), debut["next_offset"]), (10_000, 10_000))
         suite = long[:-1] + ', "offset": 10000}'
-        self.assertIsNone(json.loads(harness.call("read_skill_file", suite))["next_offset"])
+        self.assertIsNone(json.loads(call("read_skill_file", suite))["next_offset"])
         absent = '{"id": "oracle-elt", "path": "references/absent.md"}'
-        self.assertIn("not found", harness.call("read_skill_file", absent))
+        self.assertIn("not found", call("read_skill_file", absent))
         schema = next(s for s in specs if s["function"]["name"] == "describe_table")
         self.assertIn("table", schema["function"]["parameters"]["properties"])
+
+    def offered(self, candidat: harness.Candidate) -> dict[str, dict]:
+        """Les outils offerts a `candidat`, par nom, a sa premiere question."""
+        with mock.patch.object(harness.llm, "chat", return_value=body({"content": "R"})) as chat:
+            harness.ask("Q", candidat)
+        return {s["function"]["name"]: s["function"] for s in chat.call_args.kwargs["tools"]}
+
+    def test_le_candidat_n_a_que_ses_skills(self) -> None:
+        self.assertEqual(CANDIDAT.skills, (ELT, IMPACT))  # ceux de vivia.toml par defaut
+        offerts = self.offered(harness.Candidate("m@local", "p", only=[], skills=(ELT,)))
+        enum = offerts["view_skill"]["parameters"]["properties"]["id"]["enum"]
+        self.assertEqual(enum, ["oracle-elt"])
+        self.assertEqual(self.offered(harness.Candidate("m@local", "p", only=[], skills=())), {})
+
+    def test_une_variante_de_skill_est_un_autre_dossier_au_meme_nom(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            texte = "---\nname: analyse-impact\ndescription: variante\n---\n\nVARIANTE"
+            (Path(tmp) / "SKILL.md").write_text(texte, encoding="utf-8")
+            skill = harness.skill_tools((ELT, tmp))
+            vu = json.loads(harness.call("view_skill", '{"id": "analyse-impact"}', skill))
+            self.assertTrue(vu["content"].endswith("VARIANTE"))
+            for fautifs in ((ELT, ELT), (ELT, str(Path(tmp) / "absent"))):
+                with self.subTest(fautifs), self.assertRaises(SystemExit):
+                    harness.skills(fautifs)
 
 
 class ServerTests(unittest.TestCase):
     def test_un_autre_serveur_mcp_offre_ses_propres_outils(self) -> None:
         with old_server() as path:
             names = [s["function"]["name"] for s in harness.tools(path=path)]
-            self.assertEqual(names, ["old_tool", "view_skill", "read_skill_file"])
+            self.assertEqual(names, ["old_tool"])
             self.assertEqual(harness.call("old_tool", '{"table": "T"}', path=path), "old T")
             self.assertIn("describe_table", harness.call("describe_table", "{}", path=path))
             with self.assertRaises(SystemExit) as erreur:
@@ -734,6 +766,7 @@ class CampaignTests(unittest.TestCase):
         self.assertTrue(candidat.subagents)  # comme en prod
         self.assertEqual(meta["outils"], ["old_tool", "view_skill", "read_skill_file"])
         self.assertEqual((meta["prompt"], meta["essais"]), (str(harness.PROMPT), 1))
+        self.assertEqual((candidat.skills, meta["skills"]), ((ELT, IMPACT), [ELT, IMPACT]))
         self.assertEqual(meta["juge"], "qwen3.6:35b@local")
         # Le run garde toute la campagne, defauts compris.
         self.assertEqual(meta["campagne"], {"fichier": "c.toml", **config.model_dump()})
@@ -743,12 +776,38 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual((seul.model, seul.server), ("qwen3:8b@local", harness.SERVER))
         self.assertEqual((seul.subagents, seul.temperature), (False, 0.7))
 
+    def test_la_grille_croise_aussi_les_jeux_de_skills(self) -> None:
+        config = cli.Campaign(skills=[[ELT, IMPACT], [ELT], []])
+        found = cli.candidates(config, Path("c.toml"))
+        self.assertEqual([c.skills for c, _ in found], [(ELT, IMPACT), (ELT,), ()])
+        self.assertEqual([m["skills"] for _, m in found], [[ELT, IMPACT], [ELT], []])
+        self.assertNotIn("view_skill", found[2][1]["outils"])  # aucun skill, aucun outil de skill
+        self.assertEqual([compare.axis(m, "skills") for _, m in found],
+                         ["oracle-elt+analyse-impact", "oracle-elt", "aucun"])  # fmt: skip
+
+    def test_un_run_se_nomme_par_sa_campagne_et_ce_qui_le_distingue(self) -> None:
+        meta = {"modele": "qwen3:8b@local", "serveur": harness.SERVER,
+                "prompt": str(harness.PROMPT), "skills": [ELT, IMPACT]}  # fmt: skip
+        campagne = Path("benchmark_campaigns/local-vs-cluster.toml")
+        self.assertEqual(cli.names(campagne, [meta]), ["local-vs-cluster"])
+        cluster = {**meta, "modele": "qwen/qwen3.6-35b@cluster"}  # `:` et `/` : interdits
+        self.assertEqual(cli.names(campagne, [meta, cluster]), [
+            "local-vs-cluster-1-qwen3-8b@local",
+            "local-vs-cluster-2-qwen-qwen3.6-35b@cluster",
+        ])  # fmt: skip
+        variante = {**meta, "prompt": "bench/v2.md", "skills": [ELT]}
+        self.assertEqual(cli.names(Path("c.toml"), [meta, variante]), [
+            "c-1-agent-oracle-elt+analyse-impact",
+            "c-2-v2-oracle-elt",
+        ])  # fmt: skip
+
     def test_une_grille_fautive_s_arrete_avant_la_premiere_question(self) -> None:
         with mock.patch.object(cli.harness, "ask") as ask:
             for options in ({"servers": [harness.SERVER, "vivia_old.mcp.serveur"]},
                             {"tools": ["describ_table"]}, {"models": ["qwen3:8b"]},
                             {"models": ["qwen3:8b@absent"]},
-                            {"judge": "qwen3.6:35b"}):  # fmt: skip
+                            {"judge": "qwen3.6:35b"}, {"skills": [[ELT], ["absent"]]},
+                            {"skills": [[ELT, ELT]]}):  # fmt: skip
                 with self.subTest(options), self.assertRaises(SystemExit):
                     cli.candidates(cli.Campaign.model_validate(options), Path("c.toml"))
             with self.assertRaises(FileNotFoundError):

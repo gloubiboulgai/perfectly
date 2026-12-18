@@ -271,6 +271,19 @@ class FoldViewsTests(unittest.TestCase):
             read("SDEINT.V_MID.X", "DMDTRG.R.N"),
         ])  # fmt: skip
 
+    def test_interface_views_that_read_each_other_do_not_loop(self) -> None:
+        def view(source: str, target: str) -> build.Edge:
+            return build.Edge(source, target, build.VIEW, target.rsplit(".", 1)[0], 0, "valeur")
+
+        reader = build.Edge("SDEINT.V_T$C.A", "DMDTRG.R.M", "CH", "F_R", 1, "valeur")
+        edges = [
+            view("SDETRG.T.A", "SDEINT.V_T.A"),
+            view("SDEINT.V_T$C.A", "SDEINT.V_T.A"),  # V_T et V_T$C se lisent l'une l'autre
+            view("SDEINT.V_T.A", "SDEINT.V_T$C.A"),
+            reader,
+        ]
+        self.assertEqual(build.fold_views(edges), [reader._replace(source="SDETRG.T.A")])
+
 
 class SameTablesTests(unittest.TestCase):
     def test_a_variant_of_a_table_takes_the_name_of_the_table(self) -> None:

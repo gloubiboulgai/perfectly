@@ -1,5 +1,11 @@
 # Journal des changements
 
+## 18/12/2026 — vivia-lineage-build : plus de RecursionError sur des vues qui se lisent
+
+- Deux vues d'interface repliees qui se lisent l'une l'autre (V_T lit V_T$C qui lit V_T)
+  faisaient boucler `fold_views` jusqu'a `RecursionError`, a l'ecriture de `edges.csv`. La
+  remontee s'arrete maintenant a une vue deja traversee.
+
 ## 17/12/2026 — trac_ecarts.csv : colonne `chaine`
 
 - `vivia-lineage-coverage` ecrit `chaine` en premiere colonne de `trac_ecarts.csv` : les chaines

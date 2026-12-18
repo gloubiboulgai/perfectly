@@ -316,18 +316,22 @@ def fold_views(edges: list[Edge]) -> list[Edge]:
         if base_name(view) != view.rpartition(".")[2] and base_name(view) in names
     }
 
-    def through(e: Edge) -> list[Edge]:
-        """`e`, lue a la source : a travers les vues repliees, jusqu'aux tables."""
+    def through(e: Edge, path: frozenset[str] = frozenset()) -> list[Edge]:
+        """`e`, lue a la source : a travers les vues repliees, jusqu'aux tables. `path` : les vues
+        deja traversees ; une vue qui se relit par une autre (V_T lit V_T$C qui lit V_T) arrete
+        cette branche, qui n'apporte rien de plus."""
         view, _, column = e.source.rpartition(".")
         if view not in folded:
             return [e]
+        if view in path:
+            return []
         hops = own[view]
         found = (
             [h for written in hops.values() for h in written]
             if column == "*"
             else hops.get(e.source, []) + hops.get(f"{view}.*", [])
         )
-        return [x for h in found for x in through(_through(h, e))]
+        return [x for h in found for x in through(_through(h, e), path | {view})]
 
     kept = (e for e in edges if not (e.chain == VIEW and _table(e.target) in folded))
     return list(dict.fromkeys(x for e in kept for x in through(e)))

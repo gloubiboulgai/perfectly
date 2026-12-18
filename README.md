@@ -651,7 +651,9 @@ et `to_mermaid(edges, columns)` le bloc Markdown correspondant.
   et detaille avec `zoom="CHAINE"`, puis `zoom="CHAINE.FLUX"` ; l'utilisateur voit tous les liens
   du zoom, ceux de valeur en graphe de colonnes (replie par table puis par zone), tous dans le
   tableau a cote. Le graphe (colonnes, ou tables de `get_code_dependencies`) masque sur demande
-  les etapes de passage : ce qu'elles reliaient reste relie, en pointille. Les vues d'interface
+  les etapes de passage : ce qu'elles reliaient reste relie, en pointille ; « Origines seules »
+  (« Colonnes finales seules » vers l'aval) ne garde que le depart et les noeuds sans source (qui
+  n'alimentent rien), quelle que soit leur profondeur. Les vues d'interface
   n'y sont pas : le build les replie sur leur table, et leur nom designe cette table. Ils lisent
   `artifacts/lineage/edges.csv` (code partage : `vivia/lineage/graph.py`), ecrit par un run
   complet de `vivia-lineage-build` et monte en lecture seule dans `mcp-ha` et `mcp-ai` ; un

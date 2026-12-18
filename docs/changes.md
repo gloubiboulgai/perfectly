@@ -6,6 +6,22 @@
   faisaient boucler `fold_views` jusqu'a `RecursionError`, a l'ecriture de `edges.csv`. La
   remontee s'arrete maintenant a une vue deja traversee.
 
+## 18/12/2026 — graphe de lignage : origines seules
+
+- Bouton « Origines seules (N) » dans le graphe d'un lignage vers l'amont (`trace_column`,
+  `get_dependencies` et `get_code_dependencies` en `direction="up"`) : ne restent que le depart
+  et les tables ou colonnes sans source, chacune reliee au depart par un lien direct (en
+  pointille s'il passe par des noeuds masques), en une seule colonne. Vers l'aval
+  (`find_impacts`, tables alimentees) : « Colonnes finales seules » ou « Tables finales seules »,
+  celles qui n'alimentent rien. « Tout le lignage » revient au graphe entier.
+- Une origine n'est pas le dernier niveau : une colonne sans source peut etre au niveau 2 quand
+  d'autres chemins vont au niveau 5. Une table qui ne lit qu'elle-meme (↻) en est une. Graphe
+  zoome : les origines du zoom (ce que la chaine lit) ; graphe coupe : celles qui restent.
+- Le bouton se combine aux zones de la legende (les origines des zones choisies) ; « Masquer les
+  passages » est sans effet et grise pendant ce temps. Absent quand tout noeud est une origine.
+- La carte de survol d'une boite donne son niveau dans le lignage, plus celui recompte quand des
+  noeuds sont masques (passages, origines seules) ; un groupe ainsi forme, « niveau 2 a 5 ».
+
 ## 17/12/2026 — trac_ecarts.csv : colonne `chaine`
 
 - `vivia-lineage-coverage` ecrit `chaine` en premiere colonne de `trac_ecarts.csv` : les chaines

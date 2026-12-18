@@ -6,7 +6,8 @@
                 upstream, cut, detail?}
                graphe par niveau, de tables ou de colonnes (`table` : colonnes regroupees par
                table, puis par zone), groupes a deplier, zones choisies par la legende, etapes
-               de passage masquables, `detail` (un `table`) montre sur demande, CSV
+               de passage masquables, extremites seules (origines, ou finales vers l'aval),
+               `detail` (un `table`) montre sur demande, CSV
      Sans `_meta` (erreur, resultat vide) : le texte tel quel. Protocole MCP Apps en JSON-RPC
      sur postMessage, sans SDK : l'iframe d'Open WebUI interdit tout chargement externe. -->
 <html lang="fr">
@@ -493,8 +494,8 @@
       const OPS = 10; // operations au plus dans une carte de survol
       const COLORS = ["#4c8bf5", "#2da44e", "#bf8700", "#cf222e", "#8250df", "#1b7c83", "#bc4c00", "#6e7781"];
       // meta, les voisins de chaque noeud (table ou colonne), et l'etat de l'affichage : zones
-      // choisies, passages masques, groupes ouverts, recherche, boite epinglee, mode ajuste ;
-      // `at` et `drawn` sont refaits a chaque rendu.
+      // choisies, passages masques, extremites seules, groupes ouverts, recherche, boite
+      // epinglee, mode ajuste ; `at` et `drawn` sont refaits a chaque rendu.
       let graph = null;
 
       const zoneOf = (n) => n.zone || "?";
@@ -527,19 +528,25 @@
           const [up, more] = ups.get(n.id);
           return n.table && n.level > 0 && up && !more && name(up) === name(n.id) && downs.get(n.id).length === 1;
         };
+        // Une extremite : sans source vers l'amont (une origine), n'alimente rien vers l'aval
+        // (une finale). Une table qui ne lit qu'elle-meme en est une.
+        const far = meta.upstream ? ups : downs;
         graph = {
           ...meta,
           ops,
           filters,
           tableOf: new Map(meta.nodes.map((n) => [n.id, n.table])),
+          depth: new Map(meta.nodes.map((n) => [n.id, n.level])),
           ups,
           downs,
           unit: meta.nodes.some((n) => n.table) ? "colonne" : "table",
           zones: [...new Set(meta.nodes.map(zoneOf))].sort(),
           loops: new Set(meta.edges.filter(([s, t]) => s === t).map(([s]) => s)),
           passages: new Set(meta.nodes.filter(passage).map((n) => n.id)),
+          ends: new Set(meta.nodes.filter((n) => n.level > 0 && !far.get(n.id).length).map((n) => n.id)),
           only: new Set(), // zones choisies dans la legende ; vide : toutes
           bare: false, // etapes de passage masquees
+          endsOnly: false, // seules les extremites, et le depart
           open: new Set(),
           query: "",
           pinned: null,
@@ -549,15 +556,16 @@
       }
 
       // Les noeuds des zones choisies (toutes si aucune), sans les etapes de passage si elles sont
-      // masquees, et toujours le noeud de depart. Un chemin qui passe par des noeuds masques
-      // devient un lien direct entre ses extremites visibles, marque `via` : [source, cible, via].
-      // Passages masques (graphes du lignage du code seulement), les niveaux sont recomptes sur
-      // ces liens : un chemin raccourci va d'une colonne a la suivante, au lieu de n'etre dessine
-      // qu'au survol.
+      // masquees, seulement les extremites si demande, et toujours le noeud de depart. Un chemin
+      // qui passe par des noeuds masques devient un lien direct entre ses extremites visibles,
+      // marque `via` : [source, cible, via]. Passages masques ou extremites seules, les niveaux
+      // sont recomptes sur ces liens : un chemin raccourci va d'une colonne a la suivante, au
+      // lieu de n'etre dessine qu'au survol ; les extremites font une seule colonne.
       function shown() {
         const zone = (n) => !graph.only.size || graph.only.has(zoneOf(n));
         const bare = (n) => graph.bare && graph.passages.has(n.id);
-        const nodes = graph.nodes.filter((n) => n.level === 0 || (zone(n) && !bare(n)));
+        const end = (n) => !graph.endsOnly || graph.ends.has(n.id);
+        const nodes = graph.nodes.filter((n) => n.level === 0 || (zone(n) && !bare(n) && end(n)));
         if (nodes.length === graph.nodes.length) return { nodes, edges: graph.edges };
         const ids = new Set(nodes.map((n) => n.id));
         const edges = [];
@@ -572,7 +580,7 @@
             else todo.push(...graph.downs.get(t).map((u) => [u, true]));
           }
         }
-        if (!graph.bare) return { nodes, edges };
+        if (!graph.bare && !graph.endsOnly) return { nodes, edges };
         const next = new Map(nodes.map((n) => [n.id, []])); // vers le plus lointain
         for (const [s, t] of edges) graph.upstream ? next.get(t).push(s) : next.get(s).push(t);
         const order = [nodes.find((n) => n.level === 0).id];
@@ -726,6 +734,7 @@
         const total = graph.edges.filter(([s, t]) => s !== t).length;
         const hidden = edges.filter((e) => e.extra).reduce((sum, e) => sum + e.pairs.length, 0);
         const folded = [...at.values()].filter(({ b }) => b.group).length;
+        const ends = graph.upstream ? "Origines" : `${graph.unit === "table" ? "Tables" : "Colonnes"} finales`;
         app.className = "";
         app.innerHTML = `
           <div class="bar">
@@ -738,9 +747,18 @@
             ${graph.open.size ? `<button id="fold">Regrouper</button>` : ""}
             ${
               graph.passages.size
-                ? `<button id="bare" title="Colonnes recopiées (même nom que leur seule source, une seule colonne alimentée) : remplacées par un lien direct en pointillé">${
+                ? `<button id="bare" ${graph.endsOnly ? "disabled" : ""} title="Colonnes recopiées (même nom que leur seule source, une seule colonne alimentée) : remplacées par un lien direct en pointillé">${
                     graph.bare ? "Afficher" : "Masquer"
                   } les passages (${graph.passages.size})</button>`
+                : ""
+            }
+            ${
+              graph.ends.size < graph.nodes.length - 1
+                ? `<button id="ends" title="N'afficher que le départ et les ${graph.unit}s ${
+                    graph.upstream ? "sans source" : "qui n'alimentent rien"
+                  } : un chemin devient un lien direct, en pointillé">${
+                    graph.endsOnly ? "Tout le lignage" : `${ends} seules (${graph.ends.size})`
+                  }</button>`
                 : ""
             }
             <button id="fit">${graph.fit ? "Taille réelle" : "Ajuster"}</button>
@@ -809,6 +827,10 @@
         });
         app.querySelector("#bare")?.addEventListener("click", () => {
           graph.bare = !graph.bare;
+          renderLineage();
+        });
+        app.querySelector("#ends")?.addEventListener("click", () => {
+          graph.endsOnly = !graph.endsOnly;
           renderLineage();
         });
         app.querySelector("#fit").onclick = () => {
@@ -904,7 +926,10 @@
       // Ce qui alimente la boite (sources), ce qu'elle alimente, les operations qui l'ecrivent et,
       // pour une colonne, les filtres et jointures qui choisissent les lignes de sa table.
       function boxCard(b) {
-        const where = `${b.zone} · niveau ${b.level}${b.level === 0 ? " · départ" : ""}`;
+        // Le niveau dans le lignage, pas celui recompte quand des noeuds sont masques.
+        const depths = b.members.map((m) => graph.depth.get(m));
+        const [low, high] = [Math.min(...depths), Math.max(...depths)];
+        const where = `${b.zone} · niveau ${low === high ? low : `${low} à ${high}`}${low === 0 ? " · départ" : ""}`;
         const inside = new Set(b.members);
         const ups = [...new Set(b.members.flatMap((m) => graph.ups.get(m)))].filter((m) => !inside.has(m));
         const downs = [...new Set(b.members.flatMap((m) => graph.downs.get(m)))].filter((m) => !inside.has(m));

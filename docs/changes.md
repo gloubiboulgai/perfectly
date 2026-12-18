@@ -1,5 +1,18 @@
 # Journal des changements
 
+## 18/12/2026 — display : le SQL de `run_select` mis en forme et colore
+
+- En tete du tableau de `run_select`, le SQL est mis en forme par l'app : une clause par ligne
+  (SELECT, FROM, JOIN, WHERE, GROUP BY, ORDER BY, UNION...), AND et OR d'une clause en retrait
+  dessous (pas celui d'un BETWEEN), une sous-requete ou une CTE en retrait entre ses
+  parentheses. Rien ne bouge dans une fonction, un IN, un OVER ou un CASE.
+- Colore : mots-cles, chaines, nombres, commentaires, dans les deux themes.
+- Les 3 premieres lignes, puis « ▾ N ligne(s) de plus » ; deplie, il le reste au filtre, au tri
+  et aux pages. Remplace la ligne coupee qui se depliait.
+- Seuls les blancs changent, hors chaines et commentaires : `title` reste le SQL tel
+  qu'execute, et le texte affiche en a les memes jetons. Un titre qui ne commence pas par
+  SELECT ou WITH (commentaires et parentheses sautes), celui d'un lignage, reste tel quel.
+
 ## 18/12/2026 — vivia-lineage-build : plus de RecursionError sur des vues qui se lisent
 
 - Deux vues d'interface repliees qui se lisent l'une l'autre (V_T lit V_T$C qui lit V_T)
